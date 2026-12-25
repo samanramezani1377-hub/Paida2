@@ -174,12 +174,48 @@ pub struct Storage {
     connection: Mutex<Connection>,
 }
 
+
+/// Apply only Paida2's own numbered schema changes. This never reads or imports
+/// another application's files, databases, snapshots, or artifacts.
+fn apply_schema_migrations(connection: &mut Connection) -> Result<()> {
+    let current: String = connection.query_row(
+        "SELECT value FROM system_meta WHERE key='schema_version'",
+        [],
+        |row| row.get(0),
+    )?;
+    let mut version = current.parse::<u32>()
+        .context("invalid Paida2 schema version")?;
+
+    if version < 2 {
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let has_active: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('media') WHERE name='active'",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_active == 0 {
+            tx.execute_batch(
+                "ALTER TABLE media ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1));"
+            )?;
+        }
+        tx.execute(
+            "UPDATE system_meta SET value='2' WHERE key='schema_version'",
+            [],
+        )?;
+        tx.commit()?;
+        version = 2;
+    }
+
+    anyhow::ensure!(version == 2, "database schema version {version} is newer than this binary");
+    Ok(())
+}
+
 impl Storage {
     pub fn open(data_dir: &Path) -> Result<Self> {
         std::fs::create_dir_all(data_dir)
             .with_context(|| format!("could not create data directory {}", data_dir.display()))?;
         let path = data_dir.join("paida.db");
-        let connection = Connection::open(&path)
+        let mut connection = Connection::open(&path)
             .with_context(|| format!("could not open database {}", path.display()))?;
         connection.busy_timeout(Duration::from_secs(5))?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
@@ -187,6 +223,7 @@ impl Storage {
         connection.pragma_update(None, "foreign_keys", "ON")?;
         connection.pragma_update(None, "temp_store", "MEMORY")?;
         connection.execute_batch(SCHEMA)?;
+        apply_schema_migrations(&mut connection)?;
         Ok(Self {
             path,
             connection: Mutex::new(connection),
@@ -701,6 +738,23 @@ mod tests {
             fetched_at,
             http_status: 200,
         }
+    }
+
+    #[test]
+    fn applies_numbered_paida2_schema_migrations() {
+        let (_dir, db) = storage();
+        let version: String = db.conn().unwrap().query_row(
+            "SELECT value FROM system_meta WHERE key='schema_version'",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(version, "2");
+        let has_active: i64 = db.conn().unwrap().query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('media') WHERE name='active'",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(has_active, 1);
     }
 
     #[test]

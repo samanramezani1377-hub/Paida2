@@ -391,5 +391,15 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+
+        // A recrawl that no longer exposes this image must remove the old search result.
+        storage.save_edges(
+            "https://example.test/fa/0",
+            &[],
+            &[],
+            12,
+        ).unwrap();
+        assert_eq!(index.index_pending(&storage, 10, 13).unwrap(), 1);
+        assert!(index.search_media("جلد کتاب", "image", 0, 10).unwrap().is_empty());
     }
 }
