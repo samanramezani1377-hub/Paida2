@@ -4,58 +4,154 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>پیدا - جست‌وجوی وب</title>
+  <meta name="description" content="موتور جست‌وجوی مستقل پیدا">
+  <title>پیدا | جست‌وجو</title>
   <style>
-    :root{font-family:Tahoma,Arial,sans-serif;color-scheme:light dark}
-    body{max-width:760px;margin:12vh auto;padding:24px;line-height:1.8}
-    h1{font-size:2.4rem;margin-bottom:8px}
-    form{display:flex;gap:8px;margin:28px 0}
-    input{flex:1;min-width:0;padding:14px;border:1px solid #87958e;border-radius:12px;font:inherit}
-    button{padding:12px 22px;border:0;border-radius:12px;font:inherit;cursor:pointer}
-    #results article{padding:16px 0;border-bottom:1px solid #8886}
-    #results a{font-size:1.12rem}
-    #results p{margin:6px 0}
-    .muted{opacity:.7}
+    :root{font-family:Vazirmatn,Tahoma,Arial,sans-serif}
+    body{margin:0;min-height:100vh;background:Canvas;color:CanvasText}
+    main{max-width:920px;margin:0 auto;padding:clamp(20px,5vw,56px) 18px}
+    header{text-align:center;margin:3vh 0 34px}
+    h1{font-size:clamp(2.4rem,8vw,4.2rem);margin:0;letter-spacing:-.04em}
+    .sub{opacity:.68}
+    form{display:grid;grid-template-columns:1fr auto;gap:10px;max-width:760px;margin:0 auto}
+    input,select,button{font:inherit;border:1px solid color-mix(in srgb,CanvasText 25%,transparent);border-radius:12px;padding:13px 15px;background:Canvas;color:CanvasText}
+    input{grid-column:1/-1;width:100%;box-sizing:border-box;font-size:1.05rem}
+    select{min-width:135px}
+    button{cursor:pointer;background:CanvasText;color:Canvas;font-weight:600}
+    button:disabled{opacity:.5;cursor:wait}
+    #status{min-height:2em;text-align:center;margin:18px 0}
+    #results{display:grid;gap:14px}
+    article{border:1px solid color-mix(in srgb,CanvasText 15%,transparent);border-radius:14px;padding:16px;overflow-wrap:anywhere}
+    article h2{font-size:1.05rem;margin:0 0 8px}
+    article a{color:LinkText;text-decoration:none}
+    article a:hover{text-decoration:underline}
+    .url,.meta{font-size:.82rem;opacity:.65;direction:ltr;text-align:left}
+    .description{line-height:1.9;white-space:pre-wrap}
+    nav{display:flex;justify-content:center;gap:12px;align-items:center;margin:22px}
+    nav button{min-width:90px}
+    footer{text-align:center;opacity:.55;font-size:.8rem;margin:45px 0 12px}
+    @media(min-width:650px){form{grid-template-columns:1fr 160px auto}input{grid-column:auto}}
   </style>
 </head>
 <body>
-  <h1>پیدا</h1>
-  <p class="muted">جست‌وجوی مستقل وب فارسی</p>
+<main>
+  <header>
+    <h1>پیدا</h1>
+    <p class="sub">جست‌وجوی مستقل وب فارسی</p>
+  </header>
   <form id="search-form">
-    <input id="query" name="q" type="search" maxlength="256" placeholder="عبارت مورد جست‌وجو…" required autofocus>
-    <button type="submit">جست‌وجو</button>
+    <input id="query" name="q" maxlength="256" placeholder="دنبال چه چیزی می‌گردی؟" autocomplete="off" required>
+    <select id="kind" aria-label="نوع جست‌وجو">
+      <option value="search">وب</option>
+      <option value="news">خبر</option>
+      <option value="images">تصویر</option>
+      <option value="videos">ویدئو</option>
+    </select>
+    <button id="submit" type="submit">جست‌وجو</button>
   </form>
-  <p id="status" class="muted" role="status"></p>
-  <section id="results" aria-live="polite"></section>
-  <script>
-    const form=document.querySelector("#search-form");
-    const query=document.querySelector("#query");
-    const status=document.querySelector("#status");
-    const results=document.querySelector("#results");
-    form.addEventListener("submit",async event=>{
-      event.preventDefault();
-      const q=query.value.trim();
-      if(!q)return;
-      status.textContent="در حال جست‌وجو…";
-      results.replaceChildren();
-      try{
-        const response=await fetch("/search?q="+encodeURIComponent(q));
-        if(!response.ok)throw new Error("جست‌وجو ناموفق بود");
-        const data=await response.json();
-        status.textContent=data.results.length+" نتیجه";
-        for(const hit of data.results){
-          const article=document.createElement("article");
-          const link=document.createElement("a");
-          const snippet=document.createElement("p");
-          const host=document.createElement("small");
-          link.href=hit.url;link.textContent=hit.title||hit.url;
-          link.rel="noopener noreferrer";link.target="_blank";
-          snippet.textContent=hit.description||"";
-          host.textContent=hit.host||"";
-          article.append(link,snippet,host);results.append(article);
-        }
-      }catch(error){status.textContent=error.message}
-    });
-  </script>
+  <p id="status" role="status" aria-live="polite"></p>
+  <section id="results" aria-label="نتایج جست‌وجو"></section>
+  <nav aria-label="صفحه‌بندی">
+    <button id="prev" type="button" disabled>قبلی</button>
+    <span id="page-label">صفحه ۱</span>
+    <button id="next" type="button" disabled>بعدی</button>
+  </nav>
+  <footer>Paida2 · دادهٔ جست‌وجو با موتور مستقل پیدا پردازش می‌شود.</footer>
+</main>
+<script>
+(() => {
+  const form=document.querySelector("#search-form");
+  const queryInput=document.querySelector("#query");
+  const kindInput=document.querySelector("#kind");
+  const submit=document.querySelector("#submit");
+  const status=document.querySelector("#status");
+  const results=document.querySelector("#results");
+  const prev=document.querySelector("#prev");
+  const next=document.querySelector("#next");
+  const pageLabel=document.querySelector("#page-label");
+  let page=1;
+  let activeController=null;
+
+  function addText(parent,tag,value,className){
+    const node=document.createElement(tag);
+    if(className)node.className=className;
+    node.textContent=value||"";
+    parent.append(node);
+    return node;
+  }
+
+  function resultCard(item,kind){
+    const card=document.createElement("article");
+    const isMedia=kind==="images"||kind==="videos";
+    const target=isMedia?item.media_url:item.url;
+    const title=item.title||target||"بدون عنوان";
+    const heading=document.createElement("h2");
+    const link=document.createElement("a");
+    link.textContent=title;
+    if(target){
+      link.href=target;
+      link.target="_blank";
+      link.rel="noopener noreferrer";
+    }
+    heading.append(link);
+    card.append(heading);
+    if(target)addText(card,"p",target,"url");
+    if(item.description)addText(card,"p",item.description,"description");
+    if(item.host)addText(card,"p",item.host,"meta");
+    if(item.published_at){
+      const date=new Date(item.published_at*1000);
+      if(!Number.isNaN(date.getTime()))addText(card,"p",date.toLocaleString("fa-IR"),"meta");
+    }
+    if(isMedia){
+      const dimensions=[item.width,item.height].filter(Boolean).join(" × ");
+      if(dimensions)addText(card,"p",dimensions,"meta");
+      if(item.page_url)addText(card,"p","صفحهٔ منبع: "+item.page_url,"meta");
+    }
+    return card;
+  }
+
+  async function search(){
+    const q=queryInput.value.trim();
+    if(!q)return;
+    const kind=kindInput.value;
+    pageLabel.textContent="صفحه "+page;
+    submit.disabled=true;
+    prev.disabled=true;
+    next.disabled=true;
+    status.textContent="در حال جست‌وجو…";
+    results.replaceChildren();
+    if(activeController)activeController.abort();
+    activeController=new AbortController();
+    try{
+      const params=new URLSearchParams({q,page:String(page),limit:"10"});
+      const response=await fetch("/"+kind+"?"+params.toString(),{
+        headers:{Accept:"application/json"},
+        signal:activeController.signal
+      });
+      if(!response.ok)throw new Error("خطای سرویس: "+response.status);
+      const data=await response.json();
+      const items=Array.isArray(data.results)?data.results:[];
+      if(items.length===0){
+        status.textContent="نتیجه‌ای پیدا نشد.";
+      }else{
+        status.textContent=items.length+" نتیجه";
+        for(const item of items)results.append(resultCard(item,kind));
+      }
+      prev.disabled=page<=1;
+      next.disabled=items.length<10||page>=100;
+      pageLabel.textContent="صفحه "+page;
+    }catch(error){
+      if(error.name!=="AbortError")status.textContent="ارتباط با سرویس برقرار نشد: "+error.message;
+    }finally{
+      submit.disabled=false;
+    }
+  }
+
+  form.addEventListener("submit",event=>{event.preventDefault();page=1;search()});
+  prev.addEventListener("click",()=>{if(page>1){page--;search()}});
+  next.addEventListener("click",()=>{if(page<100){page++;search()}});
+  kindInput.addEventListener("change",()=>{if(queryInput.value.trim()){page=1;search()}});
+})();
+</script>
 </body>
 </html>
