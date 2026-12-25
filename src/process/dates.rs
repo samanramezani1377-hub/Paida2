@@ -87,8 +87,7 @@ fn parse_numeric_prefix(value: &str) -> Option<(CalendarDate, usize)> {
     let first = parts.next()?;
     let second = parts.next()?;
     let remainder = parts.next()?;
-    if !first.chars().all(|ch| ch.is_ascii_digit())
-        || !second.chars().all(|ch| ch.is_ascii_digit())
+    if !first.chars().all(|ch| ch.is_ascii_digit()) || !second.chars().all(|ch| ch.is_ascii_digit())
     {
         return None;
     }
@@ -134,16 +133,16 @@ fn parse_named_month(value: &str) -> Option<(CalendarDate, usize)> {
         let month_token = tokens[month_index]
             .trim_matches(|ch: char| !ch.is_alphanumeric() && !('آ'..='ی').contains(&ch));
         let persian_month = PERSIAN_MONTHS.iter().position(|name| *name == month_token);
-        let month = persian_month
-            .map(|index| (index + 1) as u32)
-            .or_else(|| {
-                ENGLISH_MONTHS
-                    .iter()
-                    .position(|name| *name == month_token.to_ascii_lowercase())
-                    .map(|index| (index + 1) as u32)
-            });
+        let month = persian_month.map(|index| (index + 1) as u32).or_else(|| {
+            ENGLISH_MONTHS
+                .iter()
+                .position(|name| *name == month_token.to_ascii_lowercase())
+                .map(|index| (index + 1) as u32)
+        });
         let Some(month) = month else { continue };
-        if month_index == 0 || month_index + 1 >= tokens.len() { continue; }
+        if month_index == 0 || month_index + 1 >= tokens.len() {
+            continue;
+        }
 
         let previous = tokens[month_index - 1];
         let next = tokens[month_index + 1];
@@ -278,7 +277,10 @@ mod tests {
         assert_eq!(parse_date("02/01/1404"), Some(jalali));
         assert_eq!(parse_date("1404/01/02"), Some(jalali));
         assert_eq!(parse_date("1404 فروردین 2"), Some(jalali));
-        assert_eq!(parse_date("2026 March 20"), Some(parse_date("2026-03-20").unwrap()));
+        assert_eq!(
+            parse_date("2026 March 20"),
+            Some(parse_date("2026-03-20").unwrap())
+        );
         let gregorian = parse_date("20 March 2026").unwrap();
         assert_eq!(gregorian, parse_date("2026-03-20").unwrap());
     }
