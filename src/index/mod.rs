@@ -6,11 +6,12 @@ use tantivy::{
     collector::TopDocs,
     doc,
     query::{BooleanQuery, Occur, Query, QueryParser, TermQuery},
-    schema::{Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Value},
+    schema::{Field, IndexRecordOption, FAST, STORED, STRING, Schema, TEXT, Value},
 };
 
 use crate::{
     process::{persian::index_text, query_text},
+    rank::freshness_score,
     storage::{PendingMedia, PendingPage, Storage},
 };
 
@@ -20,6 +21,7 @@ pub struct SearchHit {
     pub host: String,
     pub title: String,
     pub description: String,
+    pub published_at: Option<i64>,
     pub score: f32,
 }
 
@@ -49,6 +51,8 @@ struct Fields {
     media_type: Field,
     width: Field,
     height: Field,
+    published_at: Field,
+    news_flag: Field,
 }
 
 pub struct SearchIndex {
@@ -76,6 +80,8 @@ impl SearchIndex {
                 "kind",
                 "page_url",
                 "media_type",
+                "published_at",
+                "news_flag",
             ] {
                 if actual.get_field(name).is_err() {
                     bail!(
@@ -173,10 +179,49 @@ impl SearchIndex {
                 host: stored_text(&document, self.fields.host).unwrap_or_default(),
                 title: stored_text(&document, self.fields.title).unwrap_or_default(),
                 description: stored_text(&document, self.fields.description).unwrap_or_default(),
+                published_at: document.get_first(self.fields.published_at).and_then(|value| value.as_i64()),
                 score,
             });
         }
         Ok(hits)
+    }
+
+    pub fn search_news(&self, raw_query: &str, offset: usize, limit: usize, now: i64) -> Result<Vec<SearchHit>> {
+        let query = query_text(raw_query);
+        if query.is_empty() { return Ok(Vec::new()); }
+        let searcher = self.reader.searcher();
+        let parser = QueryParser::for_index(&self.index, vec![self.fields.title, self.fields.description, self.fields.body]);
+        let parsed = parser.parse_query(&query).context("invalid news query")?;
+        let page_kind = TermQuery::new(Term::from_field_text(self.fields.kind, "page"), IndexRecordOption::Basic);
+        let news_flag = TermQuery::new(Term::from_field_text(self.fields.news_flag, "yes"), IndexRecordOption::Basic);
+        let combined = BooleanQuery::new(vec![
+            (Occur::Must, parsed),
+            (Occur::Must, Box::new(page_kind) as Box<dyn Query>),
+            (Occur::Must, Box::new(news_flag) as Box<dyn Query>),
+        ]);
+        let candidate_limit = offset.saturating_add(limit.clamp(1, 100)).clamp(1, 5_000);
+        let candidates = searcher.search(&combined, &TopDocs::with_limit(candidate_limit).order_by_score())?;
+        let max_score = candidates.first().map(|(score, _)| *score).unwrap_or(1.0).max(0.0001);
+        let mut hits = Vec::with_capacity(candidates.len());
+        for (relevance, address) in candidates {
+            let document: TantivyDocument = searcher.doc(address)?;
+            let Some(published_at) = document.get_first(self.fields.published_at).and_then(|value| value.as_i64()) else { continue };
+            let normalized_relevance = (relevance / max_score).clamp(0.0, 1.0);
+            let freshness = freshness_score(now, Some(published_at), 14.0);
+            let score = normalized_relevance * 0.82 + freshness * 0.18;
+            let url = stored_text(&document, self.fields.url).unwrap_or_default();
+            if url.is_empty() { continue; }
+            hits.push(SearchHit {
+                url,
+                host: stored_text(&document, self.fields.host).unwrap_or_default(),
+                title: stored_text(&document, self.fields.title).unwrap_or_default(),
+                description: stored_text(&document, self.fields.description).unwrap_or_default(),
+                published_at: Some(published_at),
+                score,
+            });
+        }
+        hits.sort_by(|left, right| right.score.total_cmp(&left.score));
+        Ok(hits.into_iter().skip(offset.min(5_000)).take(limit.clamp(1, 100)).collect())
     }
 
     pub fn search_media(
@@ -258,6 +303,8 @@ fn schema() -> (Schema, Fields) {
     let media_type = builder.add_text_field("media_type", STRING | STORED);
     let width = builder.add_u64_field("width", STORED);
     let height = builder.add_u64_field("height", STORED);
+    let published_at = builder.add_i64_field("published_at", FAST | STORED);
+    let news_flag = builder.add_text_field("news_flag", STRING | STORED);
     (
         builder.build(),
         Fields {
@@ -272,6 +319,8 @@ fn schema() -> (Schema, Fields) {
             media_type,
             width,
             height,
+            published_at,
+            news_flag,
         },
     )
 }
@@ -279,7 +328,7 @@ fn schema() -> (Schema, Fields) {
 fn add_page(writer: &mut IndexWriter, fields: Fields, page: &PendingPage) -> Result<()> {
     let doc_id = format!("page:{}", page.url);
     writer.delete_term(Term::from_field_text(fields.doc_id, &doc_id));
-    writer.add_document(doc!(
+    let mut document = doc!(
         fields.doc_id => doc_id,
         fields.url => page.url.clone(),
         fields.host => page.host.clone(),
@@ -289,7 +338,12 @@ fn add_page(writer: &mut IndexWriter, fields: Fields, page: &PendingPage) -> Res
         fields.kind => "page",
         fields.page_url => page.url.clone(),
         fields.media_type => "",
-    ))?;
+        fields.news_flag => if page.published_at.is_some() { "yes" } else { "no" },
+    );
+    if let Some(published_at) = page.published_at {
+        document.add_i64(fields.published_at, published_at);
+    }
+    writer.add_document(document)?;
     Ok(())
 }
 
@@ -312,6 +366,7 @@ fn add_media(writer: &mut IndexWriter, fields: Fields, item: &PendingMedia) -> R
     document.add_text(fields.kind, "media");
     document.add_text(fields.page_url, item.page_url.clone());
     document.add_text(fields.media_type, item.media_type.clone());
+    document.add_text(fields.news_flag, "no");
     if let Some(width) = item.width {
         document.add_u64(fields.width, width as u64);
     }
