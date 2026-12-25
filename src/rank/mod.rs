@@ -1,3 +1,6 @@
+pub mod duplicates;
+pub mod graph;
+
 use std::collections::HashMap;
 
 use crate::process::tokens;
