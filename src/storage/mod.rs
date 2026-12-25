@@ -295,8 +295,12 @@ impl Storage {
                 media_type: row.get(4)?,
                 title: row.get(5)?,
                 description: row.get(6)?,
-                width: row.get::<_, Option<i64>>(7)?.and_then(|v| u32::try_from(v).ok()),
-                height: row.get::<_, Option<i64>>(8)?.and_then(|v| u32::try_from(v).ok()),
+                width: row
+                    .get::<_, Option<i64>>(7)?
+                    .and_then(|v| u32::try_from(v).ok()),
+                height: row
+                    .get::<_, Option<i64>>(8)?
+                    .and_then(|v| u32::try_from(v).ok()),
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
@@ -304,12 +308,16 @@ impl Storage {
     }
 
     pub fn mark_media_indexed(&self, ids: &[i64], indexed_at: i64) -> Result<()> {
-        if ids.is_empty() { return Ok(()); }
+        if ids.is_empty() {
+            return Ok(());
+        }
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         {
             let mut stmt = tx.prepare("UPDATE media SET indexed_at=?1 WHERE id=?2")?;
-            for id in ids { stmt.execute(params![indexed_at, id])?; }
+            for id in ids {
+                stmt.execute(params![indexed_at, id])?;
+            }
         }
         tx.commit()?;
         Ok(())
