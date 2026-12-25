@@ -86,7 +86,7 @@ async fn health() -> Json<serde_json::Value> {
 
 async fn ready(State(state): State<ApiState>) -> Response {
     let engine = Arc::clone(&state.engine);
-    match tokio::task::spawn_blocking(move || engine.storage.integrity_check()).await {
+    match tokio::task::spawn_blocking(move || engine.storage.ping()).await {
         Ok(Ok(())) => (StatusCode::OK, Json(serde_json::json!({"ready": true}))).into_response(),
         Ok(Err(err)) => (
             StatusCode::SERVICE_UNAVAILABLE,

@@ -610,6 +610,13 @@ impl Storage {
         Ok(())
     }
 
+    pub fn ping(&self) -> Result<()> {
+        let connection = self.conn()?;
+        let value: i64 = connection.query_row("SELECT 1", [], |row| row.get(0))?;
+        anyhow::ensure!(value == 1, "database ping returned an unexpected value");
+        Ok(())
+    }
+
     pub fn integrity_check(&self) -> Result<()> {
         let conn = self.conn()?;
         let result: String = conn.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
