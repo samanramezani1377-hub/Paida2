@@ -83,7 +83,10 @@ pub fn verify_token(data_dir: &Path, candidate: &str) -> bool {
 }
 
 fn token_digest(token: &str) -> String {
-    format!("{:x}", Sha256::digest(token.as_bytes()))
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {

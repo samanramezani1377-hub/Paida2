@@ -47,8 +47,8 @@ impl Engine {
         })
     }
 
-    pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
-        self.index.search(query, limit)
+    pub fn search(&self, query: &str, offset: usize, limit: usize) -> Result<Vec<SearchHit>> {
+        self.index.search(query, offset, limit)
     }
 
     pub fn stats(&self) -> Result<StorageStats> {

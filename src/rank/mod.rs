@@ -50,6 +50,7 @@ mod tests {
             page_quality: 1.0,
             site_authority: 1.0,
             freshness: 1.0,
+            spam_risk: 0.0,
             availability: 1.0,
         }
         .score();

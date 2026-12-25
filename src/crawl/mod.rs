@@ -402,7 +402,10 @@ fn content_hash(title: &str, description: &str, body: &str) -> String {
     hash.update(description.as_bytes());
     hash.update([0]);
     hash.update(body.as_bytes());
-    format!("{:x}", hash.finalize())
+    hash.finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 fn retry_delay(attempts: u32, status: Option<u16>) -> i64 {
     if status == Some(429) {

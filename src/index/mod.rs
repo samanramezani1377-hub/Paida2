@@ -6,7 +6,7 @@ use tantivy::{
     collector::TopDocs,
     doc,
     query::{BooleanQuery, Occur, Query, QueryParser, TermQuery},
-    schema::{Field, IndexRecordOption, STORED, STRING, Schema, TEXT},
+    schema::{Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Value},
 };
 
 use crate::{
