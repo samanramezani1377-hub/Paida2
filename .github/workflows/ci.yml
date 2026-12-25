@@ -59,3 +59,9 @@ jobs:
 
       - name: Release build
         run: cargo build --release --locked
+
+      - name: Synthetic search quality evaluation
+        run: target/release/paida eval
+
+      - name: Synthetic performance smoke benchmark
+        run: target/release/paida bench --rows 1000
