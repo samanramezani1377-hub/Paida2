@@ -239,6 +239,31 @@ pub fn extract(base: &Url, html: &str) -> PageDocument {
         }
     }
 
+    // Video URLs are metadata only. The crawler never downloads media assets.
+    for node in document.select(&select("meta[property='og:video'][content],meta[property='og:video:url'][content],video[src],video source[src]")).take(100) {
+        let raw = node.value().attr("content").or_else(|| node.value().attr("src"));
+        let Some(raw) = raw else { continue };
+        let Some(url) = absolute_http(base, raw).and_then(|u| canonicalize_url(u.as_str())) else { continue };
+        if seen_media.insert(url.clone()) {
+            media.push(ExtractedMedia {
+                url, media_type: "video".into(), title: title.clone(),
+                description: description.clone(), width: None, height: None,
+            });
+        }
+    }
+    for node in document.select(&select("video[poster]")).take(100) {
+        if let Some(raw) = node.value().attr("poster") {
+            if let Some(url) = absolute_http(base, raw).and_then(|u| canonicalize_url(u.as_str())) {
+                if seen_media.insert(url.clone()) {
+                    media.push(ExtractedMedia {
+                        url, media_type: "image".into(), title: title.clone(),
+                        description: description.clone(), width: None, height: None,
+                    });
+                }
+            }
+        }
+    }
+
     let language = document
         .select(&select("html[lang]"))
         .next()
