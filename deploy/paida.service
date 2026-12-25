@@ -1,0 +1,32 @@
+[Unit]
+Description=Paida2 independent web search engine
+Documentation=https://github.com/samanramezani1377-hub/Paida2
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=paida
+Group=paida
+EnvironmentFile=-/etc/paida/paida.env
+ExecStart=/usr/local/bin/paida serve
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillSignal=SIGTERM
+UMask=0027
+
+StateDirectory=paida
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/paida
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/paida
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target
