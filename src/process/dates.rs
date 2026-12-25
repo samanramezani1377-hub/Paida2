@@ -82,19 +82,37 @@ fn normalize_digits(input: &str) -> String {
 }
 
 fn parse_numeric_prefix(value: &str) -> Option<(CalendarDate, usize)> {
-    let bytes = value.as_bytes();
-    if bytes.len() < 8 || !bytes[0].is_ascii_digit() {
+    let separator = value.chars().find(|ch| *ch == '-' || *ch == '/')?;
+    let mut parts = value.splitn(3, separator);
+    let first = parts.next()?;
+    let second = parts.next()?;
+    let remainder = parts.next()?;
+    if !first.chars().all(|ch| ch.is_ascii_digit())
+        || !second.chars().all(|ch| ch.is_ascii_digit())
+    {
         return None;
     }
-    let delimiter = *[b'-', b'/']
-        .iter()
-        .find(|separator| bytes.get(4) == Some(*separator))?;
-    if bytes.get(7) != Some(&delimiter) {
+    let third = remainder.get(0..2)?;
+    if !third.chars().all(|ch| ch.is_ascii_digit()) {
         return None;
     }
-    let year = value.get(0..4)?.parse::<i32>().ok()?;
-    let month = value.get(5..7)?.parse::<u32>().ok()?;
-    let day = value.get(8..10)?.parse::<u32>().ok()?;
+
+    let (year, month, day, consumed) = if first.len() == 4 {
+        (
+            first.parse::<i32>().ok()?,
+            second.parse::<u32>().ok()?,
+            third.parse::<u32>().ok()?,
+            first.len() + second.len() + 2 + 2,
+        )
+    } else {
+        let year = remainder.get(0..4)?.parse::<i32>().ok()?;
+        (
+            year,
+            second.parse::<u32>().ok()?,
+            first.parse::<u32>().ok()?,
+            first.len() + second.len() + 2 + 4,
+        )
+    };
     Some((
         CalendarDate {
             year,
@@ -102,10 +120,9 @@ fn parse_numeric_prefix(value: &str) -> Option<(CalendarDate, usize)> {
             day,
             jalali: (1300..=1600).contains(&year),
         },
-        10,
+        consumed,
     ))
 }
-
 fn parse_named_month(value: &str) -> Option<(CalendarDate, usize)> {
     let normalized = value.replace(',', " ").replace('،', " ");
     let tokens = normalized.split_whitespace().collect::<Vec<_>>();
@@ -116,9 +133,8 @@ fn parse_named_month(value: &str) -> Option<(CalendarDate, usize)> {
     for month_index in 0..tokens.len().min(5) {
         let month_token = tokens[month_index]
             .trim_matches(|ch: char| !ch.is_alphanumeric() && !('آ'..='ی').contains(&ch));
-        let month = PERSIAN_MONTHS
-            .iter()
-            .position(|name| *name == month_token)
+        let persian_month = PERSIAN_MONTHS.iter().position(|name| *name == month_token);
+        let month = persian_month
             .map(|index| (index + 1) as u32)
             .or_else(|| {
                 ENGLISH_MONTHS
@@ -127,45 +143,34 @@ fn parse_named_month(value: &str) -> Option<(CalendarDate, usize)> {
                     .map(|index| (index + 1) as u32)
             });
         let Some(month) = month else { continue };
+        if month_index == 0 || month_index + 1 >= tokens.len() { continue; }
 
-        let (year, day) = if month_index > 0
-            && tokens[month_index - 1]
-                .chars()
-                .all(|ch| ch.is_ascii_digit())
-            && month_index + 1 < tokens.len()
-            && tokens[month_index + 1]
-                .chars()
-                .all(|ch| ch.is_ascii_digit())
+        let previous = tokens[month_index - 1];
+        let next = tokens[month_index + 1];
+        if !previous.chars().all(|ch| ch.is_ascii_digit())
+            || !next.chars().all(|ch| ch.is_ascii_digit())
         {
-            (
-                tokens[month_index + 1].parse::<i32>().ok()?,
-                tokens[month_index - 1].parse::<u32>().ok()?,
-            )
-        } else if month_index == 1
-            && tokens[0].chars().all(|ch| ch.is_ascii_digit())
-            && tokens[2].chars().all(|ch| ch.is_ascii_digit())
-        {
-            (
-                tokens[0].parse::<i32>().ok()?,
-                tokens[2].parse::<u32>().ok()?,
-            )
-        } else {
             continue;
+        }
+        let (year, day) = if previous.len() >= 4 {
+            (previous.parse::<i32>().ok()?, next.parse::<u32>().ok()?)
+        } else {
+            (next.parse::<i32>().ok()?, previous.parse::<u32>().ok()?)
         };
-        let jalali = (1300..=1600).contains(&year) && PERSIAN_MONTHS.contains(&month_token);
-        let date = CalendarDate {
-            year,
-            month,
-            day,
-            jalali,
-        };
-        let consumed = normalized.find(tokens[month_index + 1.min(month_index + 1)])?
-            + tokens[month_index + 1.min(month_index + 1)].len();
-        return Some((date, consumed));
+        let year_token = if previous.len() >= 4 { previous } else { next };
+        let consumed = normalized.find(year_token)? + year_token.len();
+        return Some((
+            CalendarDate {
+                year,
+                month,
+                day,
+                jalali: persian_month.is_some() && (1300..=1600).contains(&year),
+            },
+            consumed,
+        ));
     }
     None
 }
-
 #[derive(Clone, Copy)]
 struct ParsedTime {
     local_seconds: i64,
@@ -271,6 +276,9 @@ mod tests {
     fn parses_day_month_year_and_english_month_names() {
         let jalali = JalaliDate::new(1404, 1, 2).unwrap().to_unix_timestamp();
         assert_eq!(parse_date("02/01/1404"), Some(jalali));
+        assert_eq!(parse_date("1404/01/02"), Some(jalali));
+        assert_eq!(parse_date("1404 فروردین 2"), Some(jalali));
+        assert_eq!(parse_date("2026 March 20"), Some(parse_date("2026-03-20").unwrap()));
         let gregorian = parse_date("20 March 2026").unwrap();
         assert_eq!(gregorian, parse_date("2026-03-20").unwrap());
     }
