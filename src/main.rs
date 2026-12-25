@@ -86,6 +86,7 @@ async fn main() -> Result<()> {
             let indexer =
                 tokio::spawn(Arc::clone(&engine).run_index_maintenance(config.index_batch_size));
             let crawler = tokio::spawn(Arc::clone(&engine).run_crawler(10));
+            let backupter = tokio::spawn(Arc::clone(&engine).run_backup_maintenance());
             let app = paida::api::router(Arc::clone(&engine));
             let result = serve(listener, app)
                 .with_graceful_shutdown(shutdown_signal())
@@ -93,6 +94,7 @@ async fn main() -> Result<()> {
             engine.shutdown();
             indexer.abort();
             crawler.abort();
+            backupter.abort();
             result.context("HTTP server failed")?;
         }
         Command::Seed { url } => {

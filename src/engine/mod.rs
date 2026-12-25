@@ -114,6 +114,47 @@ impl Engine {
         }
     }
 
+    fn create_daily_backup(&self) -> Result<std::path::PathBuf> {
+        let directory = self.data_dir.join("backup");
+        std::fs::create_dir_all(&directory)?;
+        let day = unix_now().div_euclid(86_400);
+        let destination = directory.join(format!("paida-{day}.db"));
+        if !destination.exists() {
+            // backup_to stages a .partial file and validates it before atomic publication.
+            self.storage.backup_to(&destination)?;
+        }
+
+        // Retention cleanup is strictly after a successful, integrity-checked backup.
+        let mut backups = std::fs::read_dir(&directory)?
+            .filter_map(std::result::Result::ok)
+            .filter_map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                (name.starts_with("paida-") && name.ends_with(".db"))
+                    .then_some((name, entry.path()))
+            })
+            .collect::<Vec<_>>();
+        backups.sort_by(|left, right| left.0.cmp(&right.0));
+        let remove_count = backups.len().saturating_sub(7);
+        for (_, path) in backups.into_iter().take(remove_count) {
+            std::fs::remove_file(path)?;
+        }
+        Ok(destination)
+    }
+
+    /// Keep a seven-day rolling set of verified backups of Paida2's own database.
+    pub async fn run_backup_maintenance(self: Arc<Self>) {
+        let mut interval = time::interval(Duration::from_secs(86_400));
+        loop {
+            interval.tick().await;
+            let engine = Arc::clone(&self);
+            match tokio::task::spawn_blocking(move || engine.create_daily_backup()).await {
+                Ok(Ok(path)) => info!(backup = %path.display(), "daily backup verified"),
+                Ok(Err(err)) => error!(error = %err, "daily backup failed; prior backups retained"),
+                Err(err) => error!(error = %err, "daily backup task failed"),
+            }
+        }
+    }
+
     /// Stop the in-memory worker during graceful process shutdown. The persisted desired state
     /// is deliberately left untouched so a service restart can resume the operator's choice.
     pub fn shutdown(&self) {
