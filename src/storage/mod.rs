@@ -174,7 +174,6 @@ pub struct Storage {
     connection: Mutex<Connection>,
 }
 
-
 /// Apply only Paida2's own numbered schema changes. This never reads or imports
 /// another application's files, databases, snapshots, or artifacts.
 fn apply_schema_migrations(connection: &mut Connection) -> Result<()> {
@@ -183,7 +182,8 @@ fn apply_schema_migrations(connection: &mut Connection) -> Result<()> {
         [],
         |row| row.get(0),
     )?;
-    let mut version = current.parse::<u32>()
+    let mut version = current
+        .parse::<u32>()
         .context("invalid Paida2 schema version")?;
 
     if version < 2 {
@@ -206,7 +206,10 @@ fn apply_schema_migrations(connection: &mut Connection) -> Result<()> {
         version = 2;
     }
 
-    anyhow::ensure!(version == 2, "database schema version {version} is newer than this binary");
+    anyhow::ensure!(
+        version == 2,
+        "database schema version {version} is newer than this binary"
+    );
     Ok(())
 }
 
@@ -557,7 +560,9 @@ impl Storage {
             [],
             |r| r.get(0),
         )?;
-        let media: i64 = conn.query_row("SELECT COUNT(*) FROM media WHERE active=1", [], |r| r.get(0))?;
+        let media: i64 = conn.query_row("SELECT COUNT(*) FROM media WHERE active=1", [], |r| {
+            r.get(0)
+        })?;
         let pending_media: i64 = conn.query_row(
             "SELECT COUNT(*) FROM media WHERE indexed_at IS NULL",
             [],
@@ -743,17 +748,25 @@ mod tests {
     #[test]
     fn applies_numbered_paida2_schema_migrations() {
         let (_dir, db) = storage();
-        let version: String = db.conn().unwrap().query_row(
-            "SELECT value FROM system_meta WHERE key='schema_version'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
+        let version: String = db
+            .conn()
+            .unwrap()
+            .query_row(
+                "SELECT value FROM system_meta WHERE key='schema_version'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(version, "2");
-        let has_active: i64 = db.conn().unwrap().query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('media') WHERE name='active'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
+        let has_active: i64 = db
+            .conn()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('media') WHERE name='active'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(has_active, 1);
     }
 
