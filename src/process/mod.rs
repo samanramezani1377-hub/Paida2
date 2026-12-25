@@ -1,3 +1,5 @@
+pub mod persian;
+
 use std::collections::HashSet;
 
 use scraper::{Html, Selector};
@@ -67,11 +69,15 @@ pub fn normalize(input: &str) -> String {
     output.trim().to_owned()
 }
 
+/// Normalized Persian/Latin query expression shared with the indexing analyzer.
+pub fn query_text(input: &str) -> String {
+    persian::query_terms(input).join(" ")
+}
+
 pub fn tokens(input: &str) -> Vec<String> {
-    normalize(input)
-        .split_whitespace()
-        .map(str::to_owned)
-        .filter(|s| s.chars().count() <= 64)
+    persian::query_terms(input)
+        .into_iter()
+        .filter(|token| token.chars().count() <= 64)
         .collect()
 }
 

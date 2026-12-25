@@ -10,7 +10,7 @@ use tantivy::{
 };
 
 use crate::{
-    process::normalize,
+    process::persian::{index_text, query_text},
     storage::{PendingMedia, PendingPage, Storage},
 };
 
@@ -135,7 +135,7 @@ impl SearchIndex {
     }
 
     pub fn search(&self, raw_query: &str, offset: usize, limit: usize) -> Result<Vec<SearchHit>> {
-        let query = normalize(raw_query);
+        let query = query_text(raw_query);
         if query.is_empty() {
             return Ok(Vec::new());
         }
@@ -283,9 +283,9 @@ fn add_page(writer: &mut IndexWriter, fields: Fields, page: &PendingPage) -> Res
         fields.doc_id => doc_id,
         fields.url => page.url.clone(),
         fields.host => page.host.clone(),
-        fields.title => normalize(&page.title),
-        fields.description => normalize(&page.description),
-        fields.body => normalize(&page.body),
+        fields.title => index_text(&page.title),
+        fields.description => index_text(&page.description),
+        fields.body => index_text(&page.body),
         fields.kind => "page",
         fields.page_url => page.url.clone(),
         fields.media_type => "",
@@ -306,8 +306,8 @@ fn add_media(writer: &mut IndexWriter, fields: Fields, item: &PendingMedia) -> R
     document.add_text(fields.doc_id, doc_id);
     document.add_text(fields.url, item.media_url.clone());
     document.add_text(fields.host, item.page_host.clone());
-    document.add_text(fields.title, normalize(&item.title));
-    document.add_text(fields.description, normalize(&item.description));
+    document.add_text(fields.title, index_text(&item.title));
+    document.add_text(fields.description, index_text(&item.description));
     document.add_text(fields.body, "");
     document.add_text(fields.kind, "media");
     document.add_text(fields.page_url, item.page_url.clone());
