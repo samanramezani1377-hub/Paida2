@@ -73,15 +73,29 @@ impl SearchIndex {
             .with_context(|| format!("could not create index directory {}", path.display()))?;
         let (schema, fields) = schema();
         let required_fields = [
-            "doc_id", "url", "host", "title", "description", "body",
-            "kind", "page_url", "media_type", "width", "height",
-            "published_at", "news_flag",
+            "doc_id",
+            "url",
+            "host",
+            "title",
+            "description",
+            "body",
+            "kind",
+            "page_url",
+            "media_type",
+            "width",
+            "height",
+            "published_at",
+            "news_flag",
         ];
 
         let mut rebuild_required = true;
         let index = if path.join("meta.json").exists() {
             match Index::open_in_dir(path) {
-                Ok(opened) if required_fields.iter().all(|name| opened.schema().get_field(name).is_ok()) => {
+                Ok(opened)
+                    if required_fields
+                        .iter()
+                        .all(|name| opened.schema().get_field(name).is_ok()) =>
+                {
                     rebuild_required = false;
                     opened
                 }
@@ -94,7 +108,9 @@ impl SearchIndex {
                         .as_secs();
                     let stale = path.with_file_name(format!(
                         "{}.obsolete-{suffix}",
-                        path.file_name().and_then(|name| name.to_str()).unwrap_or("index")
+                        path.file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("index")
                     ));
                     std::fs::rename(path, &stale).with_context(|| {
                         format!("could not isolate incompatible index at {}", path.display())
@@ -119,7 +135,9 @@ impl SearchIndex {
                         .as_secs();
                     let stale = path.with_file_name(format!(
                         "{}.partial-{suffix}",
-                        path.file_name().and_then(|name| name.to_str()).unwrap_or("index")
+                        path.file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("index")
                     ));
                     std::fs::rename(path, &stale)?;
                     std::fs::create_dir_all(path)?;
