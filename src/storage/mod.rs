@@ -390,6 +390,7 @@ impl Storage {
                         host: row.get(1)?,
                         depth: row.get(2)?,
                         attempts: row.get(3)?,
+                        kind: row.get(4)?,
                     })
                 },
             )?;
