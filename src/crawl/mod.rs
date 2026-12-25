@@ -320,7 +320,7 @@ impl RobotsPolicy {
                 best = Some((specificity, rule.allow));
             }
         }
-        best.map_or(true, |(_, allow)| allow)
+        best.is_none_or(|(_, allow)| allow)
     }
 }
 fn wildcard_match(pattern: &str, value: &str) -> bool {
@@ -614,7 +614,7 @@ pub async fn crawl_batch(
                         content_hash: digest,
                         published_at: None,
                         fetched_at: unix_now(),
-                        http_status: status as u16,
+                        http_status: status,
                     })?;
                     let mut links = Vec::new();
                     if !robots_directive(

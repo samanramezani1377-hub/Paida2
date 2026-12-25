@@ -109,9 +109,7 @@ fn absolute_http(base: &Url, raw: &str) -> Option<Url> {
     {
         return None;
     }
-    if joined.host_str().is_none() {
-        return None;
-    }
+    joined.host_str()?;
     Some(joined)
 }
 

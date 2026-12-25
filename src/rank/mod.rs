@@ -222,21 +222,10 @@ mod tests {
 
     #[test]
     fn simhash_is_stable_and_near_duplicate_aware() {
-        let left = tokens("کتاب فارسی برای یادگیری و مطالعه")
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>();
-        let right = tokens("کتاب فارسی برای یادگیری و مطالعه")
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>();
-        let left_words = left.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
-        let right_words = right.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
+        let left_words = tokens("کتاب فارسی برای یادگیری و مطالعه");
+        let right_words = tokens("کتاب فارسی برای یادگیری و مطالعه");
         assert_eq!(simhash(&left_words), simhash(&right_words));
-        assert_eq!(
-            hamming_distance(simhash(&left_words), simhash(&right_words)),
-            0
-        );
+        assert_eq!(hamming_distance(simhash(&left_words), simhash(&right_words)), 0);
     }
 
     #[test]

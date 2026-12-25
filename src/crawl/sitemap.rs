@@ -28,9 +28,9 @@ fn decoded(bytes: &[u8]) -> Result<Vec<u8>> {
 pub fn is_sitemap_index(bytes: &[u8]) -> bool {
     decoded(bytes)
         .ok()
-        .and_then(|body| {
+        .map(|body| {
             let text = String::from_utf8_lossy(&body).to_ascii_lowercase();
-            Some(text.contains("<sitemapindex"))
+            text.contains("<sitemapindex")
         })
         .unwrap_or(false)
 }
