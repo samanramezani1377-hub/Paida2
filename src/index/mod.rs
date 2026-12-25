@@ -242,7 +242,8 @@ impl SearchIndex {
                 url,
                 host: stored_text(&document, self.fields.host).unwrap_or_default(),
                 title: stored_text(&document, self.fields.title_display).unwrap_or_default(),
-                description: stored_text(&document, self.fields.description_display).unwrap_or_default(),
+                description: stored_text(&document, self.fields.description_display)
+                    .unwrap_or_default(),
                 published_at: document
                     .get_first(self.fields.published_at)
                     .and_then(|value| value.as_i64()),
@@ -312,7 +313,8 @@ impl SearchIndex {
                 url,
                 host: stored_text(&document, self.fields.host).unwrap_or_default(),
                 title: stored_text(&document, self.fields.title_display).unwrap_or_default(),
-                description: stored_text(&document, self.fields.description_display).unwrap_or_default(),
+                description: stored_text(&document, self.fields.description_display)
+                    .unwrap_or_default(),
                 published_at: Some(published_at),
                 score,
             });
