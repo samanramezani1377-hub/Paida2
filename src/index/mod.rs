@@ -154,18 +154,15 @@ impl SearchIndex {
             (Occur::Must, parsed),
             (Occur::Must, Box::new(page_kind) as Box<dyn Query>),
         ]);
-        // Tantivy 0.27 does not expose an offset adapter on TopDocs. Collect only
-        // the bounded prefix needed for this page, then load stored fields for page hits.
-        let candidate_limit = offset.saturating_add(limit.clamp(1, 100)).clamp(1, 5_000);
-        let top_docs = searcher.search(&combined, &TopDocs::with_limit(candidate_limit))?;
-        let page_docs = top_docs
-            .into_iter()
-            .skip(offset)
-            .take(limit.clamp(1, 100))
-            .collect::<Vec<_>>();
+        let top_docs = searcher.search(
+            &combined,
+            &TopDocs::with_limit(limit.clamp(1, 100))
+                .and_offset(offset.min(10_000))
+                .order_by_score(),
+        )?;
 
-        let mut hits = Vec::with_capacity(page_docs.len());
-        for (score, address) in page_docs {
+        let mut hits = Vec::with_capacity(top_docs.len());
+        for (score, address) in top_docs {
             let document: TantivyDocument = searcher.doc(address)?;
             let url = stored_text(&document, self.fields.url).unwrap_or_default();
             if url.is_empty() {
@@ -218,16 +215,15 @@ impl SearchIndex {
             (Occur::Must, Box::new(kind_query) as Box<dyn Query>),
             (Occur::Must, Box::new(type_query) as Box<dyn Query>),
         ]);
-        let candidate_limit = offset.saturating_add(limit.clamp(1, 100)).clamp(1, 5_000);
-        let top_docs = searcher.search(&combined, &TopDocs::with_limit(candidate_limit))?;
-        let page_docs = top_docs
-            .into_iter()
-            .skip(offset)
-            .take(limit.clamp(1, 100))
-            .collect::<Vec<_>>();
+        let top_docs = searcher.search(
+            &combined,
+            &TopDocs::with_limit(limit.clamp(1, 100))
+                .and_offset(offset.min(10_000))
+                .order_by_score(),
+        )?;
 
-        let mut hits = Vec::with_capacity(page_docs.len());
-        for (score, address) in page_docs {
+        let mut hits = Vec::with_capacity(top_docs.len());
+        for (score, address) in top_docs {
             let document: TantivyDocument = searcher.doc(address)?;
             hits.push(MediaHit {
                 media_url: stored_text(&document, self.fields.url).unwrap_or_default(),
