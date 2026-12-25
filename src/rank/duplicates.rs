@@ -9,7 +9,8 @@ pub fn fingerprint(text: &str) -> Option<u64> {
     if words.len() < 50 {
         return None;
     }
-    let shingles = words.windows(3)
+    let shingles = words
+        .windows(3)
         .map(|window| format!("{}\u{1f}{}\u{1f}{}", window[0], window[1], window[2]))
         .collect::<Vec<_>>();
     Some(simhash(&shingles))
