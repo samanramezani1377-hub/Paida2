@@ -597,6 +597,18 @@ impl Storage {
         Ok(())
     }
 
+    /// The Tantivy index is a rebuildable projection of the durable database.
+    /// When it is missing, make every stored page and media row eligible for re-indexing.
+    pub fn reset_index_state(&self) -> Result<()> {
+        let mut connection = self.conn()?;
+        let transaction =
+            connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute("UPDATE pages SET indexed_at=NULL", [])?;
+        transaction.execute("UPDATE media SET indexed_at=NULL", [])?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub fn integrity_check(&self) -> Result<()> {
         let conn = self.conn()?;
         let result: String = conn.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
@@ -693,12 +705,14 @@ impl Storage {
         std::io::copy(&mut source_file, &mut partial_file)?;
         partial_file.sync_all()?;
         drop(partial_file);
-        let verify = Connection::open_with_flags(
-            &partial,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
+        let verify = Connection::open(&partial)?;
+        // A database-only backup deliberately excludes the derived search index.
+        // Clear its cursors so both text and media documents are rebuilt on first start.
+        verify.execute("UPDATE pages SET indexed_at=NULL", [])?;
+        verify.execute("UPDATE media SET indexed_at=NULL", [])?;
         let result: String = verify.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
         if result != "ok" {
+            drop(verify);
             let _ = std::fs::remove_file(&partial);
             bail!("copied restore failed integrity_check: {result}");
         }
@@ -815,12 +829,32 @@ mod tests {
         let (dir, db) = storage();
         db.save_page(&page("https://example.test/a", "synthetic", 10))
             .unwrap();
+        db.save_edges(
+            "https://example.test/a",
+            &[],
+            &[MediaRecord {
+                url: "https://cdn.example.test/photo.jpg".into(),
+                media_type: "image".into(),
+                title: "تصویر آزمایشی".into(),
+                description: String::new(),
+                width: Some(640),
+                height: Some(480),
+            }],
+            10,
+        ).unwrap();
+        db.mark_indexed(&["https://example.test/a".into()], 11).unwrap();
+        db.mark_media_indexed(&[1], 11).unwrap();
+        assert_eq!(db.stats().unwrap().pending_index, 0);
+        assert_eq!(db.stats().unwrap().pending_media, 0);
+
         let backup = dir.path().join("backup.db");
         db.backup_to(&backup).unwrap();
         let restore_dir = dir.path().join("restored");
         Storage::restore_new(&backup, &restore_dir).unwrap();
         let restored = Storage::open(&restore_dir).unwrap();
         assert_eq!(restored.stats().unwrap().pages, 1);
+        assert_eq!(restored.stats().unwrap().pending_index, 1);
+        assert_eq!(restored.stats().unwrap().pending_media, 1);
         assert!(Storage::restore_new(&backup, &restore_dir).is_err());
     }
 }

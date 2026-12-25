@@ -32,10 +32,13 @@ impl Engine {
     ) -> Result<Self> {
         std::fs::create_dir_all(data_dir)?;
         let storage = Arc::new(Storage::open(data_dir)?);
-        let index = Arc::new(SearchIndex::open(
-            &data_dir.join("index"),
-            index_memory_bytes,
-        )?);
+        let index_path = data_dir.join("index");
+        // The database is authoritative. If the derived index is absent after
+        // restore or disk loss, schedule every stored document for a fresh index.
+        if !index_path.join("meta.json").exists() {
+            storage.reset_index_state()?;
+        }
+        let index = Arc::new(SearchIndex::open(&index_path, index_memory_bytes)?);
         let control = Arc::new(EngineControl::default());
         control.set_running(storage.desired_running()?);
         Ok(Self {
