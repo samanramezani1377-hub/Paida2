@@ -7,10 +7,10 @@ use paida::{
     VERSION,
     admin::initialize_token,
     bench::run_synthetic_benchmark,
-    eval::run_synthetic_eval,
     config::Config,
     crawl::{self, FetchLimits},
     engine::Engine,
+    eval::run_synthetic_eval,
     storage::Storage,
 };
 use tracing::info;
