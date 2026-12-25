@@ -127,6 +127,24 @@ pub struct QueueItem {
     pub attempts: u32,
 }
 
+#[derive(Clone, Debug)]
+pub struct LinkRecord {
+    pub url: String,
+    pub anchor: String,
+    pub host: String,
+    pub depth: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct MediaRecord {
+    pub url: String,
+    pub media_type: String,
+    pub title: String,
+    pub description: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
 pub struct Storage {
     path: PathBuf,
     connection: Mutex<Connection>,
@@ -331,6 +349,48 @@ impl Storage {
             .context("could not read cached robots rules")
     }
 
+    pub fn save_edges(&self, source_url: &str, links: &[LinkRecord], media: &[MediaRecord], observed_at: i64) -> Result<()> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        {
+            let mut link_stmt = tx.prepare(
+                "INSERT INTO links(source_url,target_url,anchor_text,observed_at) VALUES (?1,?2,?3,?4)
+                 ON CONFLICT(source_url,target_url) DO UPDATE SET anchor_text=excluded.anchor_text,observed_at=excluded.observed_at"
+            )?;
+            let mut host_stmt = tx.prepare(
+                "INSERT INTO hosts(host,first_seen,last_seen) VALUES (?1,?2,?2)
+                 ON CONFLICT(host) DO UPDATE SET last_seen=excluded.last_seen"
+            )?;
+            let mut queue_stmt = tx.prepare(
+                "INSERT INTO crawl_queue(url,host,depth,priority,scheduled_at) VALUES (?1,?2,?3,0.0,?4)
+                 ON CONFLICT(url) DO NOTHING"
+            )?;
+            for link in links {
+                link_stmt.execute(params![source_url, link.url, link.anchor, observed_at])?;
+                host_stmt.execute(params![link.host, observed_at])?;
+                queue_stmt.execute(params![link.url, link.host, link.depth, observed_at])?;
+            }
+        }
+        {
+            let mut media_stmt = tx.prepare(
+                "INSERT INTO media(page_url,media_url,media_type,title,description,width,height,first_seen,last_seen)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8)
+                 ON CONFLICT(page_url,media_url,media_type) DO UPDATE SET
+                   title=excluded.title,description=excluded.description,width=excluded.width,
+                   height=excluded.height,last_seen=excluded.last_seen"
+            )?;
+            for item in media {
+                if item.media_type != "image" && item.media_type != "video" { continue; }
+                media_stmt.execute(params![
+                    source_url, item.url, item.media_type, item.title, item.description,
+                    item.width, item.height, observed_at
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn stats(&self) -> Result<StorageStats> {
         let conn = self.conn()?;
         let pages: i64 = conn.query_row("SELECT COUNT(*) FROM pages", [], |r| r.get(0))?;
@@ -363,7 +423,7 @@ impl Storage {
     pub fn set_desired_running(&self, running: bool, now: i64) -> Result<()> {
         self.conn()?.execute(
             "UPDATE engine_state SET desired_running=?1,updated_at=?2 WHERE id=1",
-            params![i64::from(running), now],
+            params![if running { 1_i64 } else { 0_i64 }, now],
         )?;
         Ok(())
     }
