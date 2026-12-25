@@ -1,0 +1,438 @@
+use std::{
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard},
+    time::Duration,
+};
+
+use anyhow::{Context, Result, bail};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS system_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS hosts (
+    host TEXT PRIMARY KEY,
+    first_seen INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    last_crawled INTEGER,
+    next_crawl_at INTEGER NOT NULL DEFAULT 0,
+    crawl_delay_ms INTEGER NOT NULL DEFAULT 1000 CHECK(crawl_delay_ms BETWEEN 0 AND 3600000),
+    failure_count INTEGER NOT NULL DEFAULT 0 CHECK(failure_count >= 0),
+    quality_score REAL NOT NULL DEFAULT 0.0,
+    trusted INTEGER NOT NULL DEFAULT 0 CHECK(trusted IN (0,1)),
+    foreign_site INTEGER NOT NULL DEFAULT 0 CHECK(foreign_site IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS pages (
+    id INTEGER PRIMARY KEY,
+    url TEXT NOT NULL UNIQUE,
+    host TEXT NOT NULL,
+    canonical_url TEXT,
+    title TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL DEFAULT '',
+    language TEXT NOT NULL DEFAULT 'und',
+    content_hash TEXT NOT NULL,
+    published_at INTEGER,
+    fetched_at INTEGER NOT NULL,
+    http_status INTEGER NOT NULL,
+    indexed_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS pages_host_idx ON pages(host);
+CREATE INDEX IF NOT EXISTS pages_fetched_idx ON pages(fetched_at);
+CREATE INDEX IF NOT EXISTS pages_pending_index_idx ON pages(indexed_at, id) WHERE indexed_at IS NULL;
+CREATE TABLE IF NOT EXISTS crawl_queue (
+    url TEXT PRIMARY KEY,
+    host TEXT NOT NULL,
+    depth INTEGER NOT NULL DEFAULT 0 CHECK(depth >= 0),
+    priority REAL NOT NULL DEFAULT 0.0,
+    scheduled_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
+    last_error TEXT,
+    claimed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS crawl_queue_due_idx ON crawl_queue(scheduled_at, priority DESC);
+CREATE TABLE IF NOT EXISTS robots (
+    origin TEXT PRIMARY KEY,
+    body BLOB NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS links (
+    source_url TEXT NOT NULL,
+    target_url TEXT NOT NULL,
+    anchor_text TEXT NOT NULL DEFAULT '',
+    observed_at INTEGER NOT NULL,
+    PRIMARY KEY(source_url, target_url)
+);
+CREATE INDEX IF NOT EXISTS links_target_idx ON links(target_url);
+CREATE TABLE IF NOT EXISTS media (
+    id INTEGER PRIMARY KEY,
+    page_url TEXT NOT NULL,
+    media_url TEXT NOT NULL,
+    media_type TEXT NOT NULL CHECK(media_type IN ('image','video')),
+    title TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    width INTEGER,
+    height INTEGER,
+    duration_seconds REAL,
+    first_seen INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    UNIQUE(page_url, media_url, media_type)
+);
+CREATE INDEX IF NOT EXISTS media_type_id_idx ON media(media_type, id);
+CREATE INDEX IF NOT EXISTS media_page_idx ON media(page_url);
+CREATE TABLE IF NOT EXISTS engine_state (
+    id INTEGER PRIMARY KEY CHECK(id = 1),
+    desired_running INTEGER NOT NULL DEFAULT 0 CHECK(desired_running IN (0,1)),
+    updated_at INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO engine_state(id, desired_running, updated_at) VALUES (1, 0, unixepoch());
+INSERT OR IGNORE INTO system_meta(key, value) VALUES ('schema_version', '1');
+"#;
+
+#[derive(Clone, Debug)]
+pub struct PageRecord {
+    pub url: String,
+    pub host: String,
+    pub canonical_url: Option<String>,
+    pub title: String,
+    pub description: String,
+    pub body: String,
+    pub language: String,
+    pub content_hash: String,
+    pub published_at: Option<i64>,
+    pub fetched_at: i64,
+    pub http_status: u16,
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingPage {
+    pub url: String,
+    pub host: String,
+    pub title: String,
+    pub description: String,
+    pub body: String,
+    pub fetched_at: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct QueueItem {
+    pub url: String,
+    pub host: String,
+    pub depth: u32,
+    pub attempts: u32,
+}
+
+pub struct Storage {
+    path: PathBuf,
+    connection: Mutex<Connection>,
+}
+
+impl Storage {
+    pub fn open(data_dir: &Path) -> Result<Self> {
+        std::fs::create_dir_all(data_dir)
+            .with_context(|| format!("could not create data directory {}", data_dir.display()))?;
+        let path = data_dir.join("paida.db");
+        let connection = Connection::open(&path)
+            .with_context(|| format!("could not open database {}", path.display()))?;
+        connection.busy_timeout(Duration::from_secs(5))?;
+        connection.pragma_update(None, "journal_mode", "WAL")?;
+        connection.pragma_update(None, "synchronous", "FULL")?;
+        connection.pragma_update(None, "foreign_keys", "ON")?;
+        connection.pragma_update(None, "temp_store", "MEMORY")?;
+        connection.execute_batch(SCHEMA)?;
+        Ok(Self { path, connection: Mutex::new(connection) })
+    }
+
+    fn conn(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.connection.lock().map_err(|_| anyhow::anyhow!("database mutex poisoned"))
+    }
+
+    pub fn database_path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn save_page(&self, page: &PageRecord) -> Result<()> {
+        let conn = self.conn()?;
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            r#"INSERT INTO pages(
+                url, host, canonical_url, title, description, body, language,
+                content_hash, published_at, fetched_at, http_status, created_at, updated_at
+            ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?10,?10)
+            ON CONFLICT(url) DO UPDATE SET
+                host=excluded.host,
+                canonical_url=excluded.canonical_url,
+                title=excluded.title,
+                description=excluded.description,
+                body=excluded.body,
+                language=excluded.language,
+                content_hash=excluded.content_hash,
+                published_at=excluded.published_at,
+                fetched_at=excluded.fetched_at,
+                http_status=excluded.http_status,
+                indexed_at=CASE
+                    WHEN pages.content_hash <> excluded.content_hash
+                      OR pages.title <> excluded.title
+                      OR pages.description <> excluded.description
+                    THEN NULL ELSE pages.indexed_at END,
+                updated_at=excluded.updated_at"#,
+            params![
+                page.url, page.host, page.canonical_url, page.title, page.description,
+                page.body, page.language, page.content_hash, page.published_at,
+                page.fetched_at, page.http_status
+            ],
+        )?;
+        tx.execute(
+            "INSERT INTO hosts(host, first_seen, last_seen) VALUES (?1,?2,?2)
+             ON CONFLICT(host) DO UPDATE SET last_seen=excluded.last_seen",
+            params![page.host, page.fetched_at],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn pending_pages(&self, limit: usize) -> Result<Vec<PendingPage>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT url, host, title, description, body, fetched_at
+             FROM pages WHERE indexed_at IS NULL ORDER BY id LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit.min(10_000) as i64], |row| {
+            Ok(PendingPage {
+                url: row.get(0)?,
+                host: row.get(1)?,
+                title: row.get(2)?,
+                description: row.get(3)?,
+                body: row.get(4)?,
+                fetched_at: row.get(5)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().context("could not read pending index documents")
+    }
+
+    pub fn mark_indexed(&self, urls: &[String], indexed_at: i64) -> Result<()> {
+        if urls.is_empty() { return Ok(()); }
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        {
+            let mut stmt = tx.prepare("UPDATE pages SET indexed_at=?1 WHERE url=?2")?;
+            for url in urls { stmt.execute(params![indexed_at, url])?; }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn enqueue(&self, url: &str, host: &str, depth: u32, priority: f64, scheduled_at: i64) -> Result<bool> {
+        let conn = self.conn()?;
+        let changed = conn.execute(
+            "INSERT INTO crawl_queue(url,host,depth,priority,scheduled_at)
+             VALUES (?1,?2,?3,?4,?5) ON CONFLICT(url) DO NOTHING",
+            params![url, host, depth, priority, scheduled_at],
+        )?;
+        Ok(changed == 1)
+    }
+
+    pub fn claim_due(&self, now: i64, limit: usize) -> Result<Vec<QueueItem>> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let items = {
+            let mut stmt = tx.prepare(
+                "SELECT url,host,depth,attempts FROM crawl_queue
+                 WHERE scheduled_at <= ?1 AND claimed_at IS NULL
+                 ORDER BY priority DESC, scheduled_at ASC LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![now, limit.min(1000) as i64], |row| {
+                Ok(QueueItem { url: row.get(0)?, host: row.get(1)?, depth: row.get(2)?, attempts: row.get(3)? })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        {
+            let mut stmt = tx.prepare("UPDATE crawl_queue SET claimed_at=?1 WHERE url=?2")?;
+            for item in &items { stmt.execute(params![now, item.url])?; }
+        }
+        tx.commit()?;
+        Ok(items)
+    }
+
+    pub fn finish_queue_item(&self, url: &str) -> Result<()> {
+        self.conn()?.execute("DELETE FROM crawl_queue WHERE url=?1", [url])?;
+        Ok(())
+    }
+
+    pub fn retry_queue_item(&self, url: &str, next_at: i64, error: &str) -> Result<()> {
+        self.conn()?.execute(
+            "UPDATE crawl_queue SET attempts=attempts+1, scheduled_at=?2, claimed_at=NULL, last_error=?3 WHERE url=?1",
+            params![url, next_at, error.chars().take(500).collect::<String>()],
+        )?;
+        Ok(())
+    }
+
+    pub fn save_robots(&self, origin: &str, body: &[u8], fetched_at: i64, expires_at: i64) -> Result<()> {
+        self.conn()?.execute(
+            "INSERT INTO robots(origin,body,fetched_at,expires_at) VALUES (?1,?2,?3,?4)
+             ON CONFLICT(origin) DO UPDATE SET body=excluded.body,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at",
+            params![origin, body, fetched_at, expires_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn robots(&self, origin: &str, now: i64) -> Result<Option<Vec<u8>>> {
+        self.conn()?.query_row(
+            "SELECT body FROM robots WHERE origin=?1 AND expires_at>?2",
+            params![origin, now],
+            |row| row.get(0),
+        ).optional().context("could not read cached robots rules")
+    }
+
+    pub fn stats(&self) -> Result<StorageStats> {
+        let conn = self.conn()?;
+        let pages: i64 = conn.query_row("SELECT COUNT(*) FROM pages", [], |r| r.get(0))?;
+        let hosts: i64 = conn.query_row("SELECT COUNT(*) FROM hosts", [], |r| r.get(0))?;
+        let queued: i64 = conn.query_row("SELECT COUNT(*) FROM crawl_queue", [], |r| r.get(0))?;
+        let pending_index: i64 = conn.query_row("SELECT COUNT(*) FROM pages WHERE indexed_at IS NULL", [], |r| r.get(0))?;
+        Ok(StorageStats { pages, hosts, queued, pending_index })
+    }
+
+    pub fn desired_running(&self) -> Result<bool> {
+        self.conn()?.query_row("SELECT desired_running FROM engine_state WHERE id=1", [], |r| r.get::<_, i64>(0))
+            .map(|v| v != 0).context("could not read engine state")
+    }
+
+    pub fn set_desired_running(&self, running: bool, now: i64) -> Result<()> {
+        self.conn()?.execute(
+            "UPDATE engine_state SET desired_running=?1,updated_at=?2 WHERE id=1",
+            params![i64::from(running), now],
+        )?;
+        Ok(())
+    }
+
+    pub fn integrity_check(&self) -> Result<()> {
+        let conn = self.conn()?;
+        let result: String = conn.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+        if result != "ok" { bail!("SQLite integrity_check failed: {result}"); }
+        Ok(())
+    }
+
+    pub fn backup_to(&self, destination: &Path) -> Result<()> {
+        if destination.exists() { bail!("backup destination already exists: {}", destination.display()); }
+        if let Some(parent) = destination.parent() { std::fs::create_dir_all(parent)?; }
+        let destination_text = destination.to_str().context("backup path is not valid UTF-8")?;
+        self.conn()?.execute("VACUUM INTO ?1", [destination_text])?;
+        let backup = Connection::open(destination)?;
+        let result: String = backup.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+        if result != "ok" {
+            let _ = std::fs::remove_file(destination);
+            bail!("new backup failed integrity_check: {result}");
+        }
+        Ok(())
+    }
+
+    pub fn restore_new(source: &Path, data_dir: &Path) -> Result<()> {
+        let source_db = Connection::open_with_flags(
+            source,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        let result: String = source_db.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+        if result != "ok" { bail!("backup integrity_check failed: {result}"); }
+        let tables: i64 = source_db.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='system_meta'", [],
+            |row| row.get(0),
+        )?;
+        if tables != 1 { bail!("source is not a Paida2 database backup"); }
+        std::fs::create_dir_all(data_dir)?;
+        let target = data_dir.join("paida.db");
+        if target.exists() { bail!("restore target already exists: {}", target.display()); }
+        let partial = data_dir.join("paida.db.restore.partial");
+        if partial.exists() { std::fs::remove_file(&partial)?; }
+        std::fs::copy(source, &partial)?;
+        let verify = Connection::open_with_flags(
+            &partial,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        let result: String = verify.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+        if result != "ok" {
+            let _ = std::fs::remove_file(&partial);
+            bail!("copied restore failed integrity_check: {result}");
+        }
+        drop(verify);
+        drop(source_db);
+        std::fs::rename(partial, target)?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct StorageStats {
+    pub pages: i64,
+    pub hosts: i64,
+    pub queued: i64,
+    pub pending_index: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn storage() -> (tempfile::TempDir, Storage) {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::open(dir.path()).unwrap();
+        (dir, storage)
+    }
+
+    fn page(url: &str, body: &str, fetched_at: i64) -> PageRecord {
+        PageRecord {
+            url: url.into(), host: "example.test".into(), canonical_url: None,
+            title: "عنوان آزمایشی".into(), description: String::new(), body: body.into(),
+            language: "fa".into(), content_hash: format!("hash-{body}"), published_at: None,
+            fetched_at, http_status: 200,
+        }
+    }
+
+    #[test]
+    fn creates_a_fresh_empty_database() {
+        let (_dir, db) = storage();
+        let stats = db.stats().unwrap();
+        assert_eq!(stats.pages, 0);
+        assert_eq!(stats.hosts, 0);
+        assert_eq!(stats.queued, 0);
+        db.integrity_check().unwrap();
+    }
+
+    #[test]
+    fn updates_existing_page_and_marks_changed_content_pending() {
+        let (_dir, db) = storage();
+        db.save_page(&page("https://example.test/a", "first", 10)).unwrap();
+        db.mark_indexed(&["https://example.test/a".into()], 11).unwrap();
+        db.save_page(&page("https://example.test/a", "second", 12)).unwrap();
+        assert_eq!(db.stats().unwrap().pending_index, 1);
+    }
+
+    #[test]
+    fn queue_claim_is_atomic_and_retryable() {
+        let (_dir, db) = storage();
+        assert!(db.enqueue("https://example.test/", "example.test", 0, 1.0, 5).unwrap());
+        assert!(!db.enqueue("https://example.test/", "example.test", 0, 1.0, 5).unwrap());
+        assert_eq!(db.claim_due(5, 10).unwrap().len(), 1);
+        assert!(db.claim_due(5, 10).unwrap().is_empty());
+        db.retry_queue_item("https://example.test/", 20, "temporary").unwrap();
+        assert_eq!(db.claim_due(20, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn backup_and_restore_validate_database_and_never_overwrite() {
+        let (dir, db) = storage();
+        db.save_page(&page("https://example.test/a", "synthetic", 10)).unwrap();
+        let backup = dir.path().join("backup.db");
+        db.backup_to(&backup).unwrap();
+        let restore_dir = dir.path().join("restored");
+        Storage::restore_new(&backup, &restore_dir).unwrap();
+        let restored = Storage::open(&restore_dir).unwrap();
+        assert_eq!(restored.stats().unwrap().pages, 1);
+        assert!(Storage::restore_new(&backup, &restore_dir).is_err());
+    }
+}
