@@ -25,10 +25,17 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn open(data_dir: &Path, index_memory_bytes: usize, fetch_limits: FetchLimits) -> Result<Self> {
+    pub fn open(
+        data_dir: &Path,
+        index_memory_bytes: usize,
+        fetch_limits: FetchLimits,
+    ) -> Result<Self> {
         std::fs::create_dir_all(data_dir)?;
         let storage = Arc::new(Storage::open(data_dir)?);
-        let index = Arc::new(SearchIndex::open(&data_dir.join("index"), index_memory_bytes)?);
+        let index = Arc::new(SearchIndex::open(
+            &data_dir.join("index"),
+            index_memory_bytes,
+        )?);
         let control = Arc::new(EngineControl::default());
         control.set_running(storage.desired_running()?);
         Ok(Self {
@@ -92,7 +99,8 @@ impl Engine {
                 continue;
             }
 
-            match crawl::crawl_batch(&self.storage, &self.fetcher, batch_size, &mut throttle).await {
+            match crawl::crawl_batch(&self.storage, &self.fetcher, batch_size, &mut throttle).await
+            {
                 Ok(0) => time::sleep(Duration::from_millis(500)).await,
                 Ok(count) => info!(completed = count, "crawl batch completed"),
                 Err(err) => {
@@ -111,5 +119,8 @@ impl Engine {
 }
 
 pub fn unix_now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
 }

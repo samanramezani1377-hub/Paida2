@@ -256,8 +256,12 @@ pub fn extract(base: &Url, html: &str) -> PageDocument {
             if let Some(url) = absolute_http(base, raw).and_then(|u| canonicalize_url(u.as_str())) {
                 if seen_media.insert(url.clone()) {
                     media.push(ExtractedMedia {
-                        url, media_type: "image".into(), title: title.clone(),
-                        description: description.clone(), width: None, height: None,
+                        url,
+                        media_type: "image".into(),
+                        title: title.clone(),
+                        description: description.clone(),
+                        width: None,
+                        height: None,
                     });
                 }
             }

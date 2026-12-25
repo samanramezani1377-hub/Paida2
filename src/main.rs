@@ -4,12 +4,12 @@ use anyhow::{Context, Result, bail};
 use axum::serve;
 use clap::{Parser, Subcommand};
 use paida::{
+    VERSION,
     admin::initialize_token,
     config::Config,
     crawl::{self, FetchLimits},
     engine::Engine,
     storage::Storage,
-    VERSION,
 };
 use tracing::info;
 use tracing_subscriber::EnvFilter;
@@ -55,7 +55,9 @@ enum Command {
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
         .init();
 
     let cli = Cli::parse();
@@ -63,7 +65,9 @@ async fn main() -> Result<()> {
         Command::Serve { listen } => {
             let mut config = Config::from_env()?;
             if let Some(listen) = listen {
-                config.listen = listen.parse().context("--listen must be a socket address")?;
+                config.listen = listen
+                    .parse()
+                    .context("--listen must be a socket address")?;
             }
             std::fs::create_dir_all(&config.data_dir)?;
             let engine = Arc::new(Engine::open(
@@ -75,24 +79,32 @@ async fn main() -> Result<()> {
                     connect_timeout: Duration::from_secs(5),
                 },
             )?);
-            let listener = tokio::net::TcpListener::bind(config.listen).await
+            let listener = tokio::net::TcpListener::bind(config.listen)
+                .await
                 .with_context(|| format!("could not bind {}", config.listen))?;
             info!(version = VERSION, address = %config.listen, data_dir = %config.data_dir.display(), "Paida2 started");
-            let indexer = tokio::spawn(Arc::clone(&engine).run_index_maintenance(config.index_batch_size));
+            let indexer =
+                tokio::spawn(Arc::clone(&engine).run_index_maintenance(config.index_batch_size));
             let crawler = tokio::spawn(Arc::clone(&engine).run_crawler(10));
             let app = paida::api::router(Arc::clone(&engine));
-            let result = serve(listener, app).with_graceful_shutdown(shutdown_signal()).await;
+            let result = serve(listener, app)
+                .with_graceful_shutdown(shutdown_signal())
+                .await;
             engine.shutdown();
             indexer.abort();
             crawler.abort();
             result.context("HTTP server failed")?;
         }
         Command::Seed { url } => {
-            let canonical = crawl::validate_url(&Url::parse(&url).context("--url must be an absolute URL")?)
-                .map(|_| url.clone());
+            let canonical =
+                crawl::validate_url(&Url::parse(&url).context("--url must be an absolute URL")?)
+                    .map(|_| url.clone());
             let url = canonical.map_err(|err| anyhow::anyhow!(err))?;
             let parsed = Url::parse(&url)?;
-            let host = parsed.host_str().context("URL has no host")?.to_ascii_lowercase();
+            let host = parsed
+                .host_str()
+                .context("URL has no host")?
+                .to_ascii_lowercase();
             let config = Config::from_env()?;
             let storage = Storage::open(&config.data_dir)?;
             let inserted = storage.enqueue(&url, &host, 0, 1.0, paida::engine::unix_now())?;
@@ -116,7 +128,10 @@ async fn main() -> Result<()> {
         }
         Command::Restore { source, data_dir } => {
             Storage::restore_new(&source, &data_dir)?;
-            println!("verified backup restored to new data directory: {}", data_dir.display());
+            println!(
+                "verified backup restored to new data directory: {}",
+                data_dir.display()
+            );
         }
         Command::Check => {
             let config = Config::from_env()?;
@@ -129,10 +144,14 @@ async fn main() -> Result<()> {
 }
 
 async fn shutdown_signal() {
-    let ctrl_c = async { let _ = tokio::signal::ctrl_c().await; };
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
     #[cfg(unix)]
     let terminate = async {
-        if let Ok(mut signal) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        if let Ok(mut signal) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
             signal.recv().await;
         }
     };

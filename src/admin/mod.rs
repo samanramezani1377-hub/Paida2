@@ -30,7 +30,9 @@ pub struct EngineStatus {
 
 impl From<&EngineControl> for EngineStatus {
     fn from(control: &EngineControl) -> Self {
-        Self { running: control.is_running() }
+        Self {
+            running: control.is_running(),
+        }
     }
 }
 
@@ -39,14 +41,19 @@ pub fn initialize_token(data_dir: &Path) -> Result<String> {
     fs::create_dir_all(data_dir)?;
     let hash_path = data_dir.join("admin.token.sha256");
     if hash_path.exists() {
-        bail!("an administrator token is already initialized; rotate it explicitly instead of overwriting it");
+        bail!(
+            "an administrator token is already initialized; rotate it explicitly instead of overwriting it"
+        );
     }
 
     let mut random = [0u8; 32];
     File::open("/dev/urandom")
         .context("secure token generation requires /dev/urandom on this platform")?
         .read_exact(&mut random)?;
-    let token = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let token = random
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
     let digest = token_digest(&token);
 
     let mut options = OpenOptions::new();
@@ -56,7 +63,8 @@ pub fn initialize_token(data_dir: &Path) -> Result<String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(&hash_path)
+    let mut file = options
+        .open(&hash_path)
         .with_context(|| format!("could not create {}", hash_path.display()))?;
     writeln!(file, "{digest}")?;
     file.sync_all()?;
@@ -79,9 +87,13 @@ fn token_digest(token: &str) -> String {
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() { return false; }
+    if left.len() != right.len() {
+        return false;
+    }
     let mut difference = 0u8;
-    for (a, b) in left.iter().zip(right) { difference |= a ^ b; }
+    for (a, b) in left.iter().zip(right) {
+        difference |= a ^ b;
+    }
     difference == 0
 }
 
@@ -104,7 +116,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let token = initialize_token(dir.path()).unwrap();
         assert!(verify_token(dir.path(), &token));
-        assert!(!verify_token(dir.path(), "wrong-token-value-that-is-long-enough"));
+        assert!(!verify_token(
+            dir.path(),
+            "wrong-token-value-that-is-long-enough"
+        ));
         let saved = fs::read_to_string(dir.path().join("admin.token.sha256")).unwrap();
         assert!(!saved.contains(&token));
         assert!(initialize_token(dir.path()).is_err());

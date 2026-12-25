@@ -9,10 +9,12 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{engine::Engine, VERSION};
+use crate::{VERSION, engine::Engine};
 
 #[derive(Clone)]
-struct ApiState { engine: Arc<Engine> }
+struct ApiState {
+    engine: Arc<Engine>,
+}
 
 #[derive(Debug, Deserialize)]
 struct SearchParams {
@@ -42,8 +44,12 @@ pub fn router(engine: Arc<Engine>) -> Router {
         .with_state(ApiState { engine })
 }
 
-async fn home() -> Html<&'static str> { Html(include_str!("../../web/index.html")) }
-async fn admin_ui() -> Html<&'static str> { Html(include_str!("../../web/admin.html")) }
+async fn home() -> Html<&'static str> {
+    Html(include_str!("../../web/index.html"))
+}
+async fn admin_ui() -> Html<&'static str> {
+    Html(include_str!("../../web/admin.html"))
+}
 
 async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "status": "ok", "version": VERSION }))
@@ -55,14 +61,21 @@ async fn ready(State(state): State<ApiState>) -> Response {
         Err(err) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(serde_json::json!({"ready": false, "error": err.to_string()})),
-        ).into_response(),
+        )
+            .into_response(),
     }
 }
 
-async fn search(State(state): State<ApiState>, Query(params): Query<SearchParams>) -> Result<Json<SearchResponse>, (StatusCode, String)> {
+async fn search(
+    State(state): State<ApiState>,
+    Query(params): Query<SearchParams>,
+) -> Result<Json<SearchResponse>, (StatusCode, String)> {
     let query = params.q.trim().to_owned();
     if query.is_empty() || query.chars().count() > 256 {
-        return Err((StatusCode::BAD_REQUEST, "q must contain between 1 and 256 characters".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "q must contain between 1 and 256 characters".into(),
+        ));
     }
     let page = params.page.unwrap_or(1).clamp(1, 100);
     let limit = params.limit.unwrap_or(10).clamp(1, 50);
@@ -75,29 +88,44 @@ async fn search(State(state): State<ApiState>, Query(params): Query<SearchParams
         .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?
         .map_err(|err| (StatusCode::BAD_REQUEST, err.to_string()))?;
     let results = results.into_iter().skip(offset).take(limit).collect();
-    Ok(Json(SearchResponse { query, page, limit, results }))
+    Ok(Json(SearchResponse {
+        query,
+        page,
+        limit,
+        results,
+    }))
 }
 
 fn authorized(state: &ApiState, headers: &HeaderMap) -> bool {
-    let Some(token) = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer ")) else { return false };
+    let Some(token) = headers
+        .get(AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+    else {
+        return false;
+    };
     state.engine.admin_authorized(token)
 }
 
 async fn admin_status(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    if !authorized(&state, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     match state.engine.stats() {
         Ok(stats) => Json(serde_json::json!({
             "engine_running": state.engine.control.is_running(),
             "stats": stats,
             "version": VERSION
-        })).into_response(),
+        }))
+        .into_response(),
         Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
     }
 }
 
 async fn admin_start(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    if !authorized(&state, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     match state.engine.start_crawling() {
         Ok(()) => Json(serde_json::json!({"ok": true, "engine_running": true})).into_response(),
         Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
@@ -105,7 +133,9 @@ async fn admin_start(State(state): State<ApiState>, headers: HeaderMap) -> Respo
 }
 
 async fn admin_stop(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    if !authorized(&state, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     match state.engine.stop_crawling() {
         Ok(()) => Json(serde_json::json!({"ok": true, "engine_running": false})).into_response(),
         Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
