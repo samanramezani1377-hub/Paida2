@@ -6,6 +6,8 @@ use clap::{Parser, Subcommand};
 use paida::{
     VERSION,
     admin::initialize_token,
+    bench::run_synthetic_benchmark,
+    eval::run_synthetic_eval,
     config::Config,
     crawl::{self, FetchLimits},
     engine::Engine,
@@ -50,6 +52,13 @@ enum Command {
     },
     /// Check database integrity and print local engine statistics.
     Check,
+    /// Evaluate relevance on a synthetic corpus.
+    Eval,
+    /// Benchmark storage, indexing and search using synthetic documents.
+    Bench {
+        #[arg(long, default_value_t = 5_000)]
+        rows: usize,
+    },
 }
 
 #[tokio::main]
@@ -140,6 +149,14 @@ async fn main() -> Result<()> {
             let storage = Storage::open(&config.data_dir)?;
             storage.integrity_check()?;
             println!("{}", serde_json::to_string_pretty(&storage.stats()?)?);
+        }
+        Command::Eval => {
+            let report = run_synthetic_eval()?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
+        Command::Bench { rows } => {
+            let report = run_synthetic_benchmark(rows)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
         }
     }
     Ok(())
