@@ -33,12 +33,12 @@ impl Engine {
         std::fs::create_dir_all(data_dir)?;
         let storage = Arc::new(Storage::open(data_dir)?);
         let index_path = data_dir.join("index");
-        // The database is authoritative. If the derived index is absent after
-        // restore or disk loss, schedule every stored document for a fresh index.
-        if !index_path.join("meta.json").exists() {
+        let index = Arc::new(SearchIndex::open(&index_path, index_memory_bytes)?);
+        // The database is authoritative. A missing, partial or incompatible index
+        // schedules all page and media records for rebuilding.
+        if index.rebuild_required() {
             storage.reset_index_state()?;
         }
-        let index = Arc::new(SearchIndex::open(&index_path, index_memory_bytes)?);
         let control = Arc::new(EngineControl::default());
         control.set_running(storage.desired_running()?);
         Ok(Self {

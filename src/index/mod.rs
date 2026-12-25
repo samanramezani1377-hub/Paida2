@@ -1,4 +1,8 @@
-use std::{path::Path, sync::Mutex};
+use std::{
+    path::Path,
+    sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use anyhow::{Context, Result, bail};
 use tantivy::{
@@ -60,6 +64,7 @@ pub struct SearchIndex {
     reader: IndexReader,
     writer: Mutex<IndexWriter>,
     fields: Fields,
+    rebuild_required: bool,
 }
 
 impl SearchIndex {
@@ -67,30 +72,57 @@ impl SearchIndex {
         std::fs::create_dir_all(path)
             .with_context(|| format!("could not create index directory {}", path.display()))?;
         let (schema, fields) = schema();
+        let required_fields = [
+            "doc_id", "url", "host", "title", "description", "body",
+            "kind", "page_url", "media_type", "width", "height",
+            "published_at", "news_flag",
+        ];
+
+        let mut rebuild_required = true;
         let index = if path.join("meta.json").exists() {
-            let opened = Index::open_in_dir(path).context("could not open Paida2 search index")?;
-            let actual = opened.schema();
-            for name in [
-                "doc_id",
-                "url",
-                "host",
-                "title",
-                "description",
-                "body",
-                "kind",
-                "page_url",
-                "media_type",
-                "published_at",
-                "news_flag",
-            ] {
-                if actual.get_field(name).is_err() {
-                    bail!(
-                        "existing index is missing field '{name}'; create a fresh Paida2 index from its own database before upgrading"
-                    );
+            match Index::open_in_dir(path) {
+                Ok(opened) if required_fields.iter().all(|name| opened.schema().get_field(name).is_ok()) => {
+                    rebuild_required = false;
+                    opened
+                }
+                _ => {
+                    // Index files are a local projection of Paida2's own DB.
+                    // Preserve the stale directory for inspection, then rebuild in a clean path.
+                    let suffix = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs();
+                    let stale = path.with_file_name(format!(
+                        "{}.obsolete-{suffix}",
+                        path.file_name().and_then(|name| name.to_str()).unwrap_or("index")
+                    ));
+                    std::fs::rename(path, &stale).with_context(|| {
+                        format!("could not isolate incompatible index at {}", path.display())
+                    })?;
+                    std::fs::create_dir_all(path)?;
+                    Index::create_in_dir(path, schema)
+                        .context("could not create replacement Paida2 index")?
                 }
             }
-            opened
         } else {
+            // A partial index directory can be left by a process killed during creation.
+            if path.exists() {
+                let mut entries = std::fs::read_dir(path)?;
+                if entries.next().is_some() {
+                    let suffix = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs();
+                    let stale = path.with_file_name(format!(
+                        "{}.partial-{suffix}",
+                        path.file_name().and_then(|name| name.to_str()).unwrap_or("index")
+                    ));
+                    std::fs::rename(path, &stale)?;
+                    std::fs::create_dir_all(path)?;
+                }
+            } else {
+                std::fs::create_dir_all(path)?;
+            }
             Index::create_in_dir(path, schema).context("could not create Paida2 search index")?
         };
         let reader = index.reader().context("could not open index reader")?;
@@ -102,7 +134,12 @@ impl SearchIndex {
             reader,
             writer: Mutex::new(writer),
             fields,
+            rebuild_required,
         })
+    }
+
+    pub fn rebuild_required(&self) -> bool {
+        self.rebuild_required
     }
 
     /// Index pages and media from one storage batch and one Tantivy commit.
