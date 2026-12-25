@@ -2,7 +2,7 @@
 name = "paida"
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 description = "Independent Persian-first web search engine"
 license = "MIT"
 
@@ -21,6 +21,7 @@ clap = { version = "4.5", features = ["derive", "env"] }
 encoding_rs = "0.8"
 flate2 = "1.1"
 futures-util = "0.3"
+jalali-calendar = "0.1.2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 scraper = "0.29"

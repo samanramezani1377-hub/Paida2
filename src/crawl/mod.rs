@@ -612,7 +612,7 @@ pub async fn crawl_batch(
                             page.language.clone()
                         },
                         content_hash: digest,
-                        published_at: None,
+                        published_at: page.published_at,
                         fetched_at: unix_now(),
                         http_status: status,
                     })?;

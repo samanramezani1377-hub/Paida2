@@ -1,4 +1,5 @@
 pub mod persian;
+pub mod dates;
 
 use std::collections::HashSet;
 
@@ -28,6 +29,7 @@ pub struct PageDocument {
     pub description: String,
     pub text: String,
     pub canonical_url: Option<String>,
+    pub published_at: Option<i64>,
     pub language: String,
     pub links: Vec<ExtractedLink>,
     pub media: Vec<ExtractedMedia>,
@@ -147,6 +149,33 @@ pub fn canonicalize_url(raw: &str) -> Option<String> {
     Some(url.to_string())
 }
 
+fn collect_publication_dates(value: &serde_json::Value, output: &mut Vec<String>, depth: usize) {
+    if depth > 16 || output.len() >= 64 {
+        return;
+    }
+    match value {
+        serde_json::Value::Object(object) => {
+            for (key, value) in object {
+                let key = key.to_ascii_lowercase();
+                if matches!(key.as_str(), "datepublished" | "datecreated" | "uploaddate") {
+                    if let Some(date) = value.as_str() {
+                        output.push(date.to_owned());
+                    }
+                }
+                if value.is_object() || value.is_array() {
+                    collect_publication_dates(value, output, depth + 1);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items.iter().take(100) {
+                collect_publication_dates(item, output, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn extract(base: &Url, html: &str) -> PageDocument {
     let document = Html::parse_document(html);
     let title = first_text(&document, "title").unwrap_or_default();
@@ -156,6 +185,34 @@ pub fn extract(base: &Url, html: &str) -> PageDocument {
     let canonical_url = first_attr(&document, "link[rel='canonical']", "href")
         .and_then(|raw| absolute_http(base, &raw))
         .and_then(|url| canonicalize_url(url.as_str()));
+    let mut date_candidates = Vec::<String>::new();
+    for selector in [
+        "meta[property='article:published_time'][content]",
+        "meta[itemprop='datePublished'][content]",
+        "meta[name='date'][content]",
+        "meta[name='pubdate'][content]",
+        "meta[name='publishdate'][content]",
+        "meta[property='og:updated_time'][content]",
+        "time[datetime]",
+    ] {
+        for node in document.select(&select(selector)).take(8) {
+            if let Some(value) = node.value().attr("content").or_else(|| node.value().attr("datetime")) {
+                date_candidates.push(value.to_owned());
+            }
+        }
+    }
+    for node in document.select(&select("script[type='application/ld+json']")).take(12) {
+        let raw = node.text().collect::<String>();
+        if raw.len() > 256 * 1024 {
+            continue;
+        }
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) {
+            collect_publication_dates(&value, &mut date_candidates, 0);
+        }
+    }
+    date_candidates.push(title.clone());
+    date_candidates.push(description.clone());
+    let published_at = date_candidates.iter().find_map(|value| dates::parse_date(value));
 
     let mut text = first_text(&document, "article")
         .or_else(|| first_text(&document, "main"))
@@ -284,6 +341,7 @@ pub fn extract(base: &Url, html: &str) -> PageDocument {
         description,
         text,
         canonical_url,
+        published_at,
         language,
         links,
         media,
@@ -293,6 +351,27 @@ pub fn extract(base: &Url, html: &str) -> PageDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extracts_publication_date_from_meta_and_json_ld_in_the_same_parse() {
+        let base = Url::parse("https://example.test/news/1").unwrap();
+        let html = r#"<html><head><title>خبر امروز</title>
+          <meta property="article:published_time" content="۱۴۰۴-۰۱-۰۲T14:30:00+03:30">
+          <script type="application/ld+json">{"@context":"https://schema.org","@type":"NewsArticle","datePublished":"2026-03-20"}</script>
+        </head><body><article>متن خبر آزمایشی</article></body></html>"#;
+        let page = extract(&base, html);
+        assert_eq!(page.published_at, dates::parse_date("۱۴۰۴-۰۱-۰۲T14:30:00+03:30"));
+    }
+
+    #[test]
+    fn falls_back_to_json_ld_publication_date() {
+        let base = Url::parse("https://example.test/news/1").unwrap();
+        let html = r#"<script type="application/ld+json">{"@graph":[{"@type":"NewsArticle","datePublished":"2026-03-20"}]}</script>"#;
+        assert_eq!(
+            extract(&base, html).published_at,
+            dates::parse_date("2026-03-20")
+        );
+    }
 
     #[test]
     fn normalizes_farsi_arabic_letters_digits_and_half_space() {
@@ -318,6 +397,7 @@ mod tests {
         assert_eq!(page.links.len(), 1);
         assert_eq!(page.media.len(), 2);
         assert_eq!(page.language, "fa");
+        assert_eq!(page.published_at, None);
     }
 
     #[test]

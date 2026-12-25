@@ -125,6 +125,7 @@ pub struct PendingPage {
     pub title: String,
     pub description: String,
     pub body: String,
+    pub published_at: Option<i64>,
     pub fetched_at: i64,
 }
 
@@ -294,7 +295,7 @@ impl Storage {
     pub fn pending_pages(&self, limit: usize) -> Result<Vec<PendingPage>> {
         let conn = self.conn()?;
         let mut stmt = conn.prepare(
-            "SELECT url, host, title, description, body, fetched_at
+            "SELECT url, host, title, description, body, published_at, fetched_at
              FROM pages WHERE indexed_at IS NULL ORDER BY id LIMIT ?1",
         )?;
         let rows = stmt.query_map([limit.min(10_000) as i64], |row| {
@@ -304,7 +305,8 @@ impl Storage {
                 title: row.get(2)?,
                 description: row.get(3)?,
                 body: row.get(4)?,
-                fetched_at: row.get(5)?,
+                published_at: row.get(5)?,
+                fetched_at: row.get(6)?,
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
