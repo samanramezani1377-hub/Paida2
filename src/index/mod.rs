@@ -6,7 +6,7 @@ use tantivy::{
     collector::TopDocs,
     doc,
     query::{BooleanQuery, Occur, Query, QueryParser, TermQuery},
-    schema::{Field, IndexRecordOption, FAST, STORED, STRING, Schema, TEXT, Value},
+    schema::{FAST, Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Value},
 };
 
 use crate::{
@@ -179,38 +179,71 @@ impl SearchIndex {
                 host: stored_text(&document, self.fields.host).unwrap_or_default(),
                 title: stored_text(&document, self.fields.title).unwrap_or_default(),
                 description: stored_text(&document, self.fields.description).unwrap_or_default(),
-                published_at: document.get_first(self.fields.published_at).and_then(|value| value.as_i64()),
+                published_at: document
+                    .get_first(self.fields.published_at)
+                    .and_then(|value| value.as_i64()),
                 score,
             });
         }
         Ok(hits)
     }
 
-    pub fn search_news(&self, raw_query: &str, offset: usize, limit: usize, now: i64) -> Result<Vec<SearchHit>> {
+    pub fn search_news(
+        &self,
+        raw_query: &str,
+        offset: usize,
+        limit: usize,
+        now: i64,
+    ) -> Result<Vec<SearchHit>> {
         let query = query_text(raw_query);
-        if query.is_empty() { return Ok(Vec::new()); }
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
         let searcher = self.reader.searcher();
-        let parser = QueryParser::for_index(&self.index, vec![self.fields.title, self.fields.description, self.fields.body]);
+        let parser = QueryParser::for_index(
+            &self.index,
+            vec![self.fields.title, self.fields.description, self.fields.body],
+        );
         let parsed = parser.parse_query(&query).context("invalid news query")?;
-        let page_kind = TermQuery::new(Term::from_field_text(self.fields.kind, "page"), IndexRecordOption::Basic);
-        let news_flag = TermQuery::new(Term::from_field_text(self.fields.news_flag, "yes"), IndexRecordOption::Basic);
+        let page_kind = TermQuery::new(
+            Term::from_field_text(self.fields.kind, "page"),
+            IndexRecordOption::Basic,
+        );
+        let news_flag = TermQuery::new(
+            Term::from_field_text(self.fields.news_flag, "yes"),
+            IndexRecordOption::Basic,
+        );
         let combined = BooleanQuery::new(vec![
             (Occur::Must, parsed),
             (Occur::Must, Box::new(page_kind) as Box<dyn Query>),
             (Occur::Must, Box::new(news_flag) as Box<dyn Query>),
         ]);
         let candidate_limit = offset.saturating_add(limit.clamp(1, 100)).clamp(1, 5_000);
-        let candidates = searcher.search(&combined, &TopDocs::with_limit(candidate_limit).order_by_score())?;
-        let max_score = candidates.first().map(|(score, _)| *score).unwrap_or(1.0).max(0.0001);
+        let candidates = searcher.search(
+            &combined,
+            &TopDocs::with_limit(candidate_limit).order_by_score(),
+        )?;
+        let max_score = candidates
+            .first()
+            .map(|(score, _)| *score)
+            .unwrap_or(1.0)
+            .max(0.0001);
         let mut hits = Vec::with_capacity(candidates.len());
         for (relevance, address) in candidates {
             let document: TantivyDocument = searcher.doc(address)?;
-            let Some(published_at) = document.get_first(self.fields.published_at).and_then(|value| value.as_i64()) else { continue };
+            let Some(published_at) = document
+                .get_first(self.fields.published_at)
+                .and_then(|value| value.as_i64())
+            else {
+                continue;
+            };
             let normalized_relevance = (relevance / max_score).clamp(0.0, 1.0);
             let freshness = freshness_score(now, Some(published_at), 14.0);
             let score = normalized_relevance * 0.82 + freshness * 0.18;
             let url = stored_text(&document, self.fields.url).unwrap_or_default();
-            if url.is_empty() { continue; }
+            if url.is_empty() {
+                continue;
+            }
             hits.push(SearchHit {
                 url,
                 host: stored_text(&document, self.fields.host).unwrap_or_default(),
@@ -221,7 +254,11 @@ impl SearchIndex {
             });
         }
         hits.sort_by(|left, right| right.score.total_cmp(&left.score));
-        Ok(hits.into_iter().skip(offset.min(5_000)).take(limit.clamp(1, 100)).collect())
+        Ok(hits
+            .into_iter()
+            .skip(offset.min(5_000))
+            .take(limit.clamp(1, 100))
+            .collect())
     }
 
     pub fn search_media(
@@ -399,19 +436,21 @@ mod tests {
             ("old", Some(now - 90 * 86_400)),
             ("undated", None),
         ] {
-            storage.save_page(&PageRecord {
-                url: format!("https://example.test/{name}"),
-                host: "example.test".into(),
-                canonical_url: None,
-                title: "خبر کتاب فارسی".into(),
-                description: "خبر آزمایشی".into(),
-                body: "این خبر درباره کتاب فارسی است.".into(),
-                language: "fa".into(),
-                content_hash: name.into(),
-                published_at,
-                fetched_at: now,
-                http_status: 200,
-            }).unwrap();
+            storage
+                .save_page(&PageRecord {
+                    url: format!("https://example.test/{name}"),
+                    host: "example.test".into(),
+                    canonical_url: None,
+                    title: "خبر کتاب فارسی".into(),
+                    description: "خبر آزمایشی".into(),
+                    body: "این خبر درباره کتاب فارسی است.".into(),
+                    language: "fa".into(),
+                    content_hash: name.into(),
+                    published_at,
+                    fetched_at: now,
+                    http_status: 200,
+                })
+                .unwrap();
         }
         let index = SearchIndex::open(&dir.path().join("index"), 16 * 1024 * 1024).unwrap();
         assert_eq!(index.index_pending(&storage, 10, now).unwrap(), 3);

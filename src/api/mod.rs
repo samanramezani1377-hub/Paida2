@@ -147,11 +147,17 @@ async fn news_search(
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchResponse>, (StatusCode, String)> {
     let _permit = state.news_slots.clone().try_acquire_owned().map_err(|_| {
-        (StatusCode::SERVICE_UNAVAILABLE, "news search capacity is temporarily full".into())
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "news search capacity is temporarily full".into(),
+        )
     })?;
     let query = params.q.trim().to_owned();
     if query.is_empty() || query.chars().count() > 256 {
-        return Err((StatusCode::BAD_REQUEST, "q must contain between 1 and 256 characters".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "q must contain between 1 and 256 characters".into(),
+        ));
     }
     let page = params.page.unwrap_or(1).clamp(1, 100);
     let limit = params.limit.unwrap_or(10).clamp(1, 50);
@@ -159,12 +165,19 @@ async fn news_search(
     let engine = Arc::clone(&state.engine);
     let query_for_task = query.clone();
     let results = tokio::task::spawn_blocking(move || {
-        engine.index.search_news(&query_for_task, offset, limit, crate::engine::unix_now())
+        engine
+            .index
+            .search_news(&query_for_task, offset, limit, crate::engine::unix_now())
     })
     .await
     .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?
     .map_err(|err| (StatusCode::BAD_REQUEST, err.to_string()))?;
-    Ok(Json(SearchResponse { query, page, limit, results }))
+    Ok(Json(SearchResponse {
+        query,
+        page,
+        limit,
+        results,
+    }))
 }
 
 async fn image_search(
