@@ -15,6 +15,19 @@ use crate::{
 };
 
 #[derive(Clone, Debug, serde::Serialize)]
+pub struct MediaHit {
+    pub media_url: String,
+    pub page_url: String,
+    pub media_type: String,
+    pub host: String,
+    pub title: String,
+    pub description: String,
+    pub width: Option<u64>,
+    pub height: Option<u64>,
+    pub score: f32,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct SearchHit {
     pub url: String,
     pub host: String,
@@ -25,11 +38,17 @@ pub struct SearchHit {
 
 #[derive(Clone, Copy)]
 struct Fields {
+    doc_id: Field,
     url: Field,
     host: Field,
     title: Field,
     description: Field,
     body: Field,
+    kind: Field,
+    page_url: Field,
+    media_type: Field,
+    width: Field,
+    height: Field,
 }
 
 pub struct SearchIndex {
@@ -94,8 +113,16 @@ impl SearchIndex {
             vec![self.fields.title, self.fields.description, self.fields.body],
         );
         let parsed = parser.parse_query(&query).context("invalid search query")?;
+        let page_kind = TermQuery::new(
+            Term::from_field_text(self.fields.kind, "page"),
+            IndexRecordOption::Basic,
+        );
+        let combined = BooleanQuery::new(vec![
+            (Occur::Must, Box::new(parsed) as Box<dyn Query>),
+            (Occur::Must, Box::new(page_kind) as Box<dyn Query>),
+        ]);
         let top_docs = searcher.search(
-            &parsed,
+            &combined,
             &TopDocs::with_limit(limit.clamp(1, 100)).and_offset(offset.min(10_000)),
         )?;
         let mut hits = Vec::with_capacity(top_docs.len());
