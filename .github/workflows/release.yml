@@ -1,0 +1,58 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: paida2-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Test
+        run: cargo test --all-targets --all-features
+
+      - name: Build release
+        run: cargo build --release --locked
+
+      - name: Package Linux x86_64
+        run: |
+          install -D target/release/paida dist/paida-linux-x86_64
+          cd dist
+          sha256sum paida-linux-x86_64 > SHA256SUMS
+          tar -czf paida-${GITHUB_REF_NAME}-linux-x86_64.tar.gz paida-linux-x86_64
+          sha256sum paida-${GITHUB_REF_NAME}-linux-x86_64.tar.gz >> SHA256SUMS
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/paida-linux-x86_64
+            dist/paida-${{ github.ref_name }}-linux-x86_64.tar.gz
+            dist/SHA256SUMS
