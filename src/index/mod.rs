@@ -83,7 +83,7 @@ impl SearchIndex {
         Ok(urls.len())
     }
 
-    pub fn search(&self, raw_query: &str, limit: usize) -> Result<Vec<SearchHit>> {
+    pub fn search(&self, raw_query: &str, offset: usize, limit: usize) -> Result<Vec<SearchHit>> {
         let query = normalize(raw_query);
         if query.is_empty() {
             return Ok(Vec::new());
@@ -94,7 +94,10 @@ impl SearchIndex {
             vec![self.fields.title, self.fields.description, self.fields.body],
         );
         let parsed = parser.parse_query(&query).context("invalid search query")?;
-        let top_docs = searcher.search(&parsed, &TopDocs::with_limit(limit.clamp(1, 100)))?;
+        let top_docs = searcher.search(
+            &parsed,
+            &TopDocs::with_limit(limit.clamp(1, 100)).and_offset(offset.min(10_000)),
+        )?;
         let mut hits = Vec::with_capacity(top_docs.len());
         for (score, address) in top_docs {
             let doc: TantivyDocument = searcher.doc(address)?;
@@ -180,5 +183,6 @@ mod tests {
         let hits = index.search("کتاب فارسی", 10).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].url, "https://example.test/fa");
+        assert!(index.search("کتاب فارسی", 1, 10).unwrap().is_empty());
     }
 }
