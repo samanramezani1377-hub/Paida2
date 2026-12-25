@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>مدیریت پیدا</title>
+  <style>
+    body{font-family:Tahoma,Arial,sans-serif;max-width:760px;margin:8vh auto;padding:24px;line-height:1.9}
+    input,button{font:inherit;padding:12px;border:1px solid #87958e;border-radius:10px}
+    input{width:min(100%,520px);box-sizing:border-box}
+    button{cursor:pointer;margin:8px 4px 8px 0}
+    pre{padding:16px;border:1px solid #8886;border-radius:12px;overflow:auto;direction:ltr;text-align:left}
+    .row{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+    #status{min-height:2em}
+  </style>
+</head>
+<body>
+  <h1>مدیریت موتور پیدا</h1>
+  <p>توکن مدیریتی را که با دستور <code>paida admin-init</code> ساخته شده وارد کنید. توکن فقط در حافظه نشست مرورگر نگهداری می‌شود.</p>
+  <input id="token" type="password" autocomplete="off" placeholder="Admin bearer token">
+  <div class="row">
+    <button id="save">اتصال</button>
+    <button id="refresh">به‌روزرسانی وضعیت</button>
+    <button id="start">شروع موتور</button>
+    <button id="stop">توقف موتور</button>
+  </div>
+  <p id="status" role="status"></p>
+  <pre id="details">هنوز به پنل متصل نشده‌اید.</pre>
+  <script>
+    const token=document.querySelector("#token");
+    const status=document.querySelector("#status");
+    const details=document.querySelector("#details");
+    token.value=sessionStorage.getItem("paida-admin-token")||"";
+    async function call(path,method="GET"){
+      const response=await fetch(path,{method,headers:{Authorization:"Bearer "+token.value,Accept:"application/json"}});
+      if(!response.ok)throw new Error(response.status===401?"توکن نامعتبر است یا هنوز admin-init اجرا نشده.":"درخواست ناموفق بود: "+response.status);
+      return response.json();
+    }
+    async function refresh(){
+      try{
+        const data=await call("/admin/status");
+        status.textContent=data.engine_running?"موتور در حال اجراست":"موتور متوقف است";
+        details.textContent=JSON.stringify(data,null,2);
+      }catch(error){status.textContent=error.message}
+    }
+    document.querySelector("#save").addEventListener("click",()=>{
+      sessionStorage.setItem("paida-admin-token",token.value);refresh();
+    });
+    document.querySelector("#refresh").addEventListener("click",refresh);
+    document.querySelector("#start").addEventListener("click",async()=>{
+      try{await call("/admin/engine/start","POST");await refresh()}catch(e){status.textContent=e.message}
+    });
+    document.querySelector("#stop").addEventListener("click",async()=>{
+      try{await call("/admin/engine/stop","POST");await refresh()}catch(e){status.textContent=e.message}
+    });
+    if(token.value)refresh();
+  </script>
+</body>
+</html>
