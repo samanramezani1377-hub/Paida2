@@ -52,9 +52,15 @@ CREATE TABLE IF NOT EXISTS crawl_queue (
     scheduled_at INTEGER NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
     last_error TEXT,
-    claimed_at INTEGER
+    claimed_at INTEGER,
+    kind TEXT NOT NULL DEFAULT 'page' CHECK(kind IN ('page','sitemap'))
 );
 CREATE INDEX IF NOT EXISTS crawl_queue_due_idx ON crawl_queue(scheduled_at, priority DESC);
+CREATE TABLE IF NOT EXISTS sitemap_registry (
+    url TEXT PRIMARY KEY,
+    discovered_at INTEGER NOT NULL,
+    next_refresh_at INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS robots (
     origin TEXT PRIMARY KEY,
     body BLOB NOT NULL,
@@ -140,6 +146,7 @@ pub struct QueueItem {
     pub host: String,
     pub depth: u32,
     pub attempts: u32,
+    pub kind: String,
 }
 
 #[derive(Clone, Debug)]
@@ -340,12 +347,36 @@ impl Storage {
         Ok(changed == 1)
     }
 
+    pub fn enqueue_sitemap(&self, url: &str, host: &str, now: i64) -> Result<bool> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO sitemap_registry(url, discovered_at, next_refresh_at)
+             VALUES (?1, ?2, 0)",
+            params![url, now],
+        )?;
+        let scheduled = tx.execute(
+            "UPDATE sitemap_registry SET next_refresh_at=?2 WHERE url=?1 AND next_refresh_at<=?3",
+            params![url, now.saturating_add(86_400), now],
+        )?;
+        if scheduled > 0 {
+            tx.execute(
+                "INSERT INTO crawl_queue(url,host,depth,priority,scheduled_at,kind)
+                 VALUES (?1,?2,0,0.5,?3,'sitemap')
+                 ON CONFLICT(url) DO NOTHING",
+                params![url, host, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(scheduled > 0)
+    }
+
     pub fn claim_due(&self, now: i64, limit: usize) -> Result<Vec<QueueItem>> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let items = {
             let mut stmt = tx.prepare(
-                "SELECT url,host,depth,attempts FROM crawl_queue
+                "SELECT url,host,depth,attempts,kind FROM crawl_queue
                  WHERE scheduled_at <= ?1
                    AND (claimed_at IS NULL OR claimed_at <= ?2)
                  ORDER BY priority DESC, scheduled_at ASC LIMIT ?3",

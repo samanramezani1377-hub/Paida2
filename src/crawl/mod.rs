@@ -1,3 +1,5 @@
+pub mod sitemap;
+
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -226,12 +228,14 @@ struct Rule {
 struct RobotsPolicy {
     rules: Vec<Rule>,
     delay: Duration,
+    sitemaps: Vec<String>,
 }
 impl RobotsPolicy {
     fn parse(body: &str) -> Self {
         let mut groups: Vec<(Vec<String>, Vec<Rule>, Option<Duration>)> = Vec::new();
         let (mut agents, mut rules, mut delay, mut has_rules) =
             (Vec::new(), Vec::new(), None, false);
+        let mut sitemaps = Vec::new();
         for raw in body.lines() {
             let line = raw.split('#').next().unwrap_or("").trim();
             let Some((key, value)) = line.split_once(':') else {
@@ -260,6 +264,7 @@ impl RobotsPolicy {
                     });
                     has_rules = true;
                 }
+                "sitemap" if !value.is_empty() => sitemaps.push(value.to_owned()),
                 "crawl-delay" if !agents.is_empty() => {
                     if let Ok(value) = value.parse::<f64>() {
                         if value.is_finite() && value >= 0.0 {
@@ -290,6 +295,7 @@ impl RobotsPolicy {
             delay: chosen_delay
                 .unwrap_or(DEFAULT_CRAWL_DELAY)
                 .max(Duration::from_millis(250)),
+            sitemaps,
         }
     }
 
@@ -456,9 +462,94 @@ pub async fn crawl_batch(
             }
         };
         throttle.insert(host.clone(), Instant::now() + policy.delay);
+
+        // Respect sitemap declarations. When absent, probe the two common index locations once.
+        let mut sitemap_urls = policy.sitemaps.clone();
+        if sitemap_urls.is_empty() {
+            if let Ok(value) = url.join("/sitemap.xml") {
+                sitemap_urls.push(value.to_string());
+            }
+            if let Ok(value) = url.join("/sitemap_index.xml") {
+                sitemap_urls.push(value.to_string());
+            }
+        }
+        for sitemap_url in sitemap_urls {
+            let Ok(sitemap_url) = Url::parse(&sitemap_url) else { continue };
+            if validate_url(&sitemap_url).is_err() { continue; }
+            let Some(sitemap_host) = sitemap_url.host_str() else { continue };
+            storage.enqueue_sitemap(
+                sitemap_url.as_str(),
+                &sitemap_host.to_ascii_lowercase(),
+                unix_now(),
+            )?;
+        }
+
         if !policy.allows(&url) {
             storage.finish_queue_item(&item.url)?;
             completed += 1;
+            continue;
+        }
+
+        if item.kind == "sitemap" {
+            match fetcher.get(&url).await {
+                Ok(response) if (200..300).contains(&response.metadata.status) => {
+                    match sitemap::parse_locations(&response.body) {
+                        Ok(locations) => {
+                            let is_index = sitemap::is_sitemap_index(&response.body);
+                            for location in locations {
+                                let Some(canonical) = process::canonicalize_url(&location) else { continue };
+                                let Ok(target) = Url::parse(&canonical) else { continue };
+                                if validate_url(&target).is_err() { continue; }
+                                let Some(target_host) = target.host_str() else { continue };
+                                if is_index || target.path().to_ascii_lowercase().ends_with(".xml")
+                                    || target.path().to_ascii_lowercase().ends_with(".xml.gz")
+                                {
+                                    storage.enqueue_sitemap(
+                                        target.as_str(),
+                                        &target_host.to_ascii_lowercase(),
+                                        unix_now(),
+                                    )?;
+                                } else {
+                                    storage.enqueue(
+                                        target.as_str(),
+                                        &target_host.to_ascii_lowercase(),
+                                        0,
+                                        0.25,
+                                        unix_now(),
+                                    )?;
+                                }
+                            }
+                            storage.finish_queue_item(&item.url)?;
+                            completed += 1;
+                        }
+                        Err(error) => {
+                            storage.retry_queue_item(
+                                &item.url,
+                                unix_now() + retry_delay(item.attempts, None),
+                                &error.to_string(),
+                            )?;
+                        }
+                    }
+                }
+                Ok(response) if response.metadata.status == 429 || (500..600).contains(&response.metadata.status) => {
+                    storage.retry_queue_item(
+                        &item.url,
+                        unix_now() + retry_delay(item.attempts, Some(response.metadata.status)),
+                        &format!("Sitemap HTTP {}", response.metadata.status),
+                    )?;
+                }
+                Ok(_) => {
+                    storage.finish_queue_item(&item.url)?;
+                    completed += 1;
+                }
+                Err(error) => {
+                    storage.retry_queue_item(
+                        &item.url,
+                        unix_now() + retry_delay(item.attempts, None),
+                        &error.to_string(),
+                    )?;
+                }
+            }
             continue;
         }
 
@@ -483,13 +574,13 @@ pub async fn crawl_batch(
                     }
                     let final_url = Url::parse(&response.metadata.final_url).unwrap_or(url);
                     let page = process::extract(&final_url, &html);
-                    let host = final_url.host_str().unwrap_or(&host).to_ascii_lowercase();
+                    let final_host = final_url.host_str().unwrap_or(&host).to_ascii_lowercase();
                     let text = page.text.chars().take(100_000).collect::<String>();
                     let digest = content_hash(&page.title, &page.description, &text);
                     let persian = text.chars().any(|c| matches!(c as u32, 0x0600..=0x06ff));
                     storage.save_page(&PageRecord {
                         url: response.metadata.final_url.clone(),
-                        host,
+                        host: final_host,
                         canonical_url: page.canonical_url.clone(),
                         title: page.title,
                         description: page.description,
@@ -551,7 +642,6 @@ pub async fn crawl_batch(
     }
     Ok(completed)
 }
-
 fn media_record(media: &ExtractedMedia) -> MediaRecord {
     MediaRecord {
         url: media.url.clone(),
