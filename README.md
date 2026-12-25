@@ -18,7 +18,17 @@
 - [برنامه بازنویسی](docs/PLAN_FA.md)
 - [نقشه مطالعاتی قابلیت‌های Paida؛ بدون انتقال](docs/SOURCE_MAP_FA.md)
 - [دستورالعمل عامل‌ها](AGENTS.md)
+- [راهنمای نصب و عملیات](docs/DEPLOYMENT_OPERATIONS_FA.md)
+- [پروتکل benchmark و انتخاب فناوری](docs/BENCHMARK_PROTOCOL_FA.md)
+- [فهرست قابلیت‌ها](docs/CAPABILITY_CATALOG_FA.md)
+- [ماتریس پذیرش](docs/ACCEPTANCE_MATRIX_FA.md)
+- [ارزیابی فناوری](docs/TECHNOLOGY_EVALUATION_FA.md)
 
 ## وضعیت
 
 فعلاً مستندات پروژه به‌روزرسانی شده‌اند؛ پیاده‌سازی کد و ارزیابی فناوری باید در فازهای بعدی انجام شود.
+
+
+## نصب و انتشار
+
+پس از آماده‌شدن Release، نصب Linux x86_64 از checkout مخزن با `sudo bash scripts/install.sh` انجام می‌شود. راهنمای کامل در [Deployment Operations](docs/DEPLOYMENT_OPERATIONS_FA.md) است. انتشار فقط با tag نسخه و پس از موفقیت lint/test/build در workflow مربوط انجام می‌شود.
