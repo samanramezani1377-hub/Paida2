@@ -349,7 +349,13 @@ impl Storage {
             .context("could not read cached robots rules")
     }
 
-    pub fn save_edges(&self, source_url: &str, links: &[LinkRecord], media: &[MediaRecord], observed_at: i64) -> Result<()> {
+    pub fn save_edges(
+        &self,
+        source_url: &str,
+        links: &[LinkRecord],
+        media: &[MediaRecord],
+        observed_at: i64,
+    ) -> Result<()> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         {
@@ -359,7 +365,7 @@ impl Storage {
             )?;
             let mut host_stmt = tx.prepare(
                 "INSERT INTO hosts(host,first_seen,last_seen) VALUES (?1,?2,?2)
-                 ON CONFLICT(host) DO UPDATE SET last_seen=excluded.last_seen"
+                 ON CONFLICT(host) DO UPDATE SET last_seen=excluded.last_seen",
             )?;
             let mut queue_stmt = tx.prepare(
                 "INSERT INTO crawl_queue(url,host,depth,priority,scheduled_at) VALUES (?1,?2,?3,0.0,?4)
@@ -380,10 +386,18 @@ impl Storage {
                    height=excluded.height,last_seen=excluded.last_seen"
             )?;
             for item in media {
-                if item.media_type != "image" && item.media_type != "video" { continue; }
+                if item.media_type != "image" && item.media_type != "video" {
+                    continue;
+                }
                 media_stmt.execute(params![
-                    source_url, item.url, item.media_type, item.title, item.description,
-                    item.width, item.height, observed_at
+                    source_url,
+                    item.url,
+                    item.media_type,
+                    item.title,
+                    item.description,
+                    item.width,
+                    item.height,
+                    observed_at
                 ])?;
             }
         }
