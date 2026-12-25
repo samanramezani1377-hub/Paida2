@@ -62,7 +62,10 @@ pub fn analyze_content(title: &str, body: &str, outgoing_links: usize) -> Conten
     let repeated_ratio = (1.0 - unique_ratio).clamp(0.0, 1.0);
     let link_density = (outgoing_links as f32 / words.len() as f32).clamp(0.0, 1.0);
     let title_words = tokens(title);
-    let title_unique = title_words.iter().collect::<std::collections::HashSet<_>>().len();
+    let title_unique = title_words
+        .iter()
+        .collect::<std::collections::HashSet<_>>()
+        .len();
     let title_repetition = if title_words.is_empty() {
         0.0
     } else {
@@ -84,11 +87,9 @@ pub fn analyze_content(title: &str, body: &str, outgoing_links: usize) -> Conten
     let repetition_risk = ((repeated_ratio - 0.25).max(0.0) / 0.60).clamp(0.0, 1.0);
     let link_risk = ((link_density - 0.04).max(0.0) / 0.20).clamp(0.0, 1.0);
     let title_risk = (title_repetition * 0.8).clamp(0.0, 1.0);
-    let spam_risk = (short_content_risk * 0.25
-        + repetition_risk * 0.35
-        + link_risk * 0.30
-        + title_risk * 0.10)
-        .clamp(0.0, 1.0);
+    let spam_risk =
+        (short_content_risk * 0.25 + repetition_risk * 0.35 + link_risk * 0.30 + title_risk * 0.10)
+            .clamp(0.0, 1.0);
 
     ContentAnalysis {
         quality,
@@ -114,13 +115,16 @@ pub fn simhash(words: &[String]) -> u64 {
             }
         }
     }
-    weights.iter().enumerate().fold(0u64, |fingerprint, (bit, weight)| {
-        if *weight >= 0 {
-            fingerprint | (1u64 << bit)
-        } else {
-            fingerprint
-        }
-    })
+    weights
+        .iter()
+        .enumerate()
+        .fold(0u64, |fingerprint, (bit, weight)| {
+            if *weight >= 0 {
+                fingerprint | (1u64 << bit)
+            } else {
+                fingerprint
+            }
+        })
 }
 
 fn stable_hash(bytes: &[u8]) -> u64 {
@@ -218,12 +222,21 @@ mod tests {
 
     #[test]
     fn simhash_is_stable_and_near_duplicate_aware() {
-        let left = tokens("کتاب فارسی برای یادگیری و مطالعه").iter().map(String::as_str).collect::<Vec<_>>();
-        let right = tokens("کتاب فارسی برای یادگیری و مطالعه").iter().map(String::as_str).collect::<Vec<_>>();
+        let left = tokens("کتاب فارسی برای یادگیری و مطالعه")
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        let right = tokens("کتاب فارسی برای یادگیری و مطالعه")
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
         let left_words = left.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
         let right_words = right.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
         assert_eq!(simhash(&left_words), simhash(&right_words));
-        assert_eq!(hamming_distance(simhash(&left_words), simhash(&right_words)), 0);
+        assert_eq!(
+            hamming_distance(simhash(&left_words), simhash(&right_words)),
+            0
+        );
     }
 
     #[test]
