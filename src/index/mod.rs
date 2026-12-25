@@ -15,7 +15,11 @@ use tantivy::{
 
 use crate::{
     process::{persian::index_text, query_text},
-    rank::freshness_score,
+    rank::{
+        Signals, freshness_score, hamming_distance,
+        analyze_content,
+        duplicates::fingerprint as duplicate_fingerprint,
+    },
     storage::{PendingMedia, PendingPage, Storage},
 };
 
@@ -57,6 +61,9 @@ struct Fields {
     media_type: Field,
     width: Field,
     height: Field,
+    quality: Field,
+    spam_risk: Field,
+    duplicate_fingerprint: Field,
     published_at: Field,
     news_flag: Field,
 }
@@ -224,33 +231,61 @@ impl SearchIndex {
             (Occur::Must, parsed),
             (Occur::Must, Box::new(page_kind) as Box<dyn Query>),
         ]);
-        let top_docs = searcher.search(
+        let candidate_limit = offset
+            .saturating_add(limit.clamp(1, 100).saturating_mul(5))
+            .clamp(1, 5_000);
+        let candidates = searcher.search(
             &combined,
-            &TopDocs::with_limit(limit.clamp(1, 100))
-                .and_offset(offset.min(10_000))
-                .order_by_score(),
+            &TopDocs::with_limit(candidate_limit).order_by_score(),
         )?;
+        let max_score = candidates.first().map(|(score, _)| *score).unwrap_or(1.0).max(0.0001);
+        let mut seen_fingerprints = Vec::<u64>::new();
+        let mut ranked = Vec::<(f32, SearchHit)>::with_capacity(candidates.len());
 
-        let mut hits = Vec::with_capacity(top_docs.len());
-        for (score, address) in top_docs {
+        for (relevance, address) in candidates {
             let document: TantivyDocument = searcher.doc(address)?;
+            if let Some(fingerprint) = document.get_first(self.fields.duplicate_fingerprint)
+                .and_then(|value| value.as_u64())
+            {
+                if seen_fingerprints.iter().any(|seen| hamming_distance(*seen, fingerprint) <= 3) {
+                    continue;
+                }
+                seen_fingerprints.push(fingerprint);
+            }
+            let quality = document.get_first(self.fields.quality)
+                .and_then(|value| value.as_f64()).unwrap_or(0.0) as f32;
+            let spam = document.get_first(self.fields.spam_risk)
+                .and_then(|value| value.as_f64()).unwrap_or(0.0) as f32;
+            let score = Signals {
+                relevance: (relevance / max_score).clamp(0.0, 1.0),
+                page_quality: quality,
+                site_authority: 0.0,
+                freshness: 0.0,
+                spam_risk: spam,
+                availability: 1.0,
+            }.score();
             let url = stored_text(&document, self.fields.url).unwrap_or_default();
             if url.is_empty() {
                 continue;
             }
-            hits.push(SearchHit {
+            ranked.push((score, SearchHit {
                 url,
                 host: stored_text(&document, self.fields.host).unwrap_or_default(),
                 title: stored_text(&document, self.fields.title_display).unwrap_or_default(),
-                description: stored_text(&document, self.fields.description_display)
-                    .unwrap_or_default(),
-                published_at: document
-                    .get_first(self.fields.published_at)
-                    .and_then(|value| value.as_i64()),
+                description: stored_text(&document, self.fields.description_display).unwrap_or_default(),
+                published_at: document.get_first(self.fields.published_at).and_then(|value| value.as_i64()),
                 score,
-            });
+            }));
         }
-        Ok(hits)
+
+        ranked.sort_by(|left, right| {
+            right.0.total_cmp(&left.0).then_with(|| left.1.url.cmp(&right.1.url))
+        });
+        Ok(ranked.into_iter()
+            .skip(offset.min(5_000))
+            .take(limit.clamp(1, 100))
+            .map(|(_, hit)| hit)
+            .collect())
     }
 
     pub fn search_news(
@@ -283,17 +318,17 @@ impl SearchIndex {
             (Occur::Must, Box::new(page_kind) as Box<dyn Query>),
             (Occur::Must, Box::new(news_flag) as Box<dyn Query>),
         ]);
-        let candidate_limit = offset.saturating_add(limit.clamp(1, 100)).clamp(1, 5_000);
+        let candidate_limit = offset
+            .saturating_add(limit.clamp(1, 100).saturating_mul(5))
+            .clamp(1, 5_000);
         let candidates = searcher.search(
             &combined,
             &TopDocs::with_limit(candidate_limit).order_by_score(),
         )?;
-        let max_score = candidates
-            .first()
-            .map(|(score, _)| *score)
-            .unwrap_or(1.0)
-            .max(0.0001);
-        let mut hits = Vec::with_capacity(candidates.len());
+        let max_score = candidates.first().map(|(score, _)| *score).unwrap_or(1.0).max(0.0001);
+        let mut seen_fingerprints = Vec::<u64>::new();
+        let mut ranked = Vec::<(f32, SearchHit)>::with_capacity(candidates.len());
+
         for (relevance, address) in candidates {
             let document: TantivyDocument = searcher.doc(address)?;
             let Some(published_at) = document
@@ -302,28 +337,47 @@ impl SearchIndex {
             else {
                 continue;
             };
-            let normalized_relevance = (relevance / max_score).clamp(0.0, 1.0);
-            let freshness = freshness_score(now, Some(published_at), 14.0);
-            let score = normalized_relevance * 0.82 + freshness * 0.18;
+            if let Some(fingerprint) = document.get_first(self.fields.duplicate_fingerprint)
+                .and_then(|value| value.as_u64())
+            {
+                if seen_fingerprints.iter().any(|seen| hamming_distance(*seen, fingerprint) <= 3) {
+                    continue;
+                }
+                seen_fingerprints.push(fingerprint);
+            }
+            let quality = document.get_first(self.fields.quality)
+                .and_then(|value| value.as_f64()).unwrap_or(0.0) as f32;
+            let spam = document.get_first(self.fields.spam_risk)
+                .and_then(|value| value.as_f64()).unwrap_or(0.0) as f32;
+            let score = Signals {
+                relevance: (relevance / max_score).clamp(0.0, 1.0),
+                page_quality: quality,
+                site_authority: 0.0,
+                freshness: freshness_score(now, Some(published_at), 14.0),
+                spam_risk: spam,
+                availability: 1.0,
+            }.score();
             let url = stored_text(&document, self.fields.url).unwrap_or_default();
             if url.is_empty() {
                 continue;
             }
-            hits.push(SearchHit {
+            ranked.push((score, SearchHit {
                 url,
                 host: stored_text(&document, self.fields.host).unwrap_or_default(),
                 title: stored_text(&document, self.fields.title_display).unwrap_or_default(),
-                description: stored_text(&document, self.fields.description_display)
-                    .unwrap_or_default(),
+                description: stored_text(&document, self.fields.description_display).unwrap_or_default(),
                 published_at: Some(published_at),
                 score,
-            });
+            }));
         }
-        hits.sort_by(|left, right| right.score.total_cmp(&left.score));
-        Ok(hits
-            .into_iter()
+
+        ranked.sort_by(|left, right| {
+            right.0.total_cmp(&left.0).then_with(|| left.1.url.cmp(&right.1.url))
+        });
+        Ok(ranked.into_iter()
             .skip(offset.min(5_000))
             .take(limit.clamp(1, 100))
+            .map(|(_, hit)| hit)
             .collect())
     }
 
@@ -408,6 +462,9 @@ fn schema() -> (Schema, Fields) {
     let media_type = builder.add_text_field("media_type", STRING | STORED);
     let width = builder.add_u64_field("width", STORED);
     let height = builder.add_u64_field("height", STORED);
+    let quality = builder.add_f64_field("quality", FAST | STORED);
+    let spam_risk = builder.add_f64_field("spam_risk", FAST | STORED);
+    let duplicate_fingerprint = builder.add_u64_field("duplicate_fingerprint", FAST | STORED);
     let published_at = builder.add_i64_field("published_at", FAST | STORED);
     let news_flag = builder.add_text_field("news_flag", STRING | STORED);
     (
@@ -426,6 +483,9 @@ fn schema() -> (Schema, Fields) {
             media_type,
             width,
             height,
+            quality,
+            spam_risk,
+            duplicate_fingerprint,
             published_at,
             news_flag,
         },
@@ -435,6 +495,8 @@ fn schema() -> (Schema, Fields) {
 fn add_page(writer: &mut IndexWriter, fields: Fields, page: &PendingPage) -> Result<()> {
     let doc_id = format!("page:{}", page.url);
     writer.delete_term(Term::from_field_text(fields.doc_id, &doc_id));
+    let analysis = analyze_content(&page.title, &page.body, 0);
+    let fingerprint = duplicate_fingerprint(&page.body);
     let mut document = doc!(
         fields.doc_id => doc_id,
         fields.url => page.url.clone(),
@@ -448,7 +510,12 @@ fn add_page(writer: &mut IndexWriter, fields: Fields, page: &PendingPage) -> Res
         fields.page_url => page.url.clone(),
         fields.media_type => "",
         fields.news_flag => if page.published_at.is_some() { "yes" } else { "no" },
+        fields.quality => f64::from(analysis.quality),
+        fields.spam_risk => f64::from(analysis.spam_risk),
     );
+    if let Some(fingerprint) = fingerprint {
+        document.add_u64(fields.duplicate_fingerprint, fingerprint);
+    }
     if let Some(published_at) = page.published_at {
         document.add_i64(fields.published_at, published_at);
     }
@@ -478,6 +545,8 @@ fn add_media(writer: &mut IndexWriter, fields: Fields, item: &PendingMedia) -> R
     document.add_text(fields.page_url, item.page_url.clone());
     document.add_text(fields.media_type, item.media_type.clone());
     document.add_text(fields.news_flag, "no");
+    document.add_f64(fields.quality, 0.0);
+    document.add_f64(fields.spam_risk, 0.0);
     if let Some(width) = item.width {
         document.add_u64(fields.width, width as u64);
     }
