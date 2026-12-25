@@ -601,8 +601,7 @@ impl Storage {
     /// When it is missing, make every stored page and media row eligible for re-indexing.
     pub fn reset_index_state(&self) -> Result<()> {
         let mut connection = self.conn()?;
-        let transaction =
-            connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute("UPDATE pages SET indexed_at=NULL", [])?;
         transaction.execute("UPDATE media SET indexed_at=NULL", [])?;
         transaction.commit()?;
@@ -841,8 +840,10 @@ mod tests {
                 height: Some(480),
             }],
             10,
-        ).unwrap();
-        db.mark_indexed(&["https://example.test/a".into()], 11).unwrap();
+        )
+        .unwrap();
+        db.mark_indexed(&["https://example.test/a".into()], 11)
+            .unwrap();
         db.mark_media_indexed(&[1], 11).unwrap();
         assert_eq!(db.stats().unwrap().pending_index, 0);
         assert_eq!(db.stats().unwrap().pending_media, 0);
