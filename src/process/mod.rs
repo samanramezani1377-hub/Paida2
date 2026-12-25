@@ -58,7 +58,9 @@ pub fn normalize(input: &str) -> String {
                 previous_space = true;
             }
         } else {
-            for lower in mapped.to_lowercase() { output.push(lower); }
+            for lower in mapped.to_lowercase() {
+                output.push(lower);
+            }
             previous_space = false;
         }
     }
@@ -66,7 +68,11 @@ pub fn normalize(input: &str) -> String {
 }
 
 pub fn tokens(input: &str) -> Vec<String> {
-    normalize(input).split_whitespace().map(str::to_owned).filter(|s| s.chars().count() <= 64).collect()
+    normalize(input)
+        .split_whitespace()
+        .map(str::to_owned)
+        .filter(|s| s.chars().count() <= 64)
+        .collect()
 }
 
 fn select(selector: &str) -> Selector {
@@ -74,11 +80,21 @@ fn select(selector: &str) -> Selector {
 }
 
 fn first_attr(document: &Html, selector: &str, attr: &str) -> Option<String> {
-    document.select(&select(selector)).find_map(|node| node.value().attr(attr).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned))
+    document.select(&select(selector)).find_map(|node| {
+        node.value()
+            .attr(attr)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    })
 }
 
 fn first_text(document: &Html, selector: &str) -> Option<String> {
-    document.select(&select(selector)).next().map(|node| compact_text(node.text().collect::<Vec<_>>().join(" ").as_str())).filter(|s| !s.is_empty())
+    document
+        .select(&select(selector))
+        .next()
+        .map(|node| compact_text(node.text().collect::<Vec<_>>().join(" ").as_str()))
+        .filter(|s| !s.is_empty())
 }
 
 fn compact_text(text: &str) -> String {
@@ -87,23 +103,36 @@ fn compact_text(text: &str) -> String {
 
 fn absolute_http(base: &Url, raw: &str) -> Option<Url> {
     let joined = base.join(raw.trim()).ok()?;
-    if !matches!(joined.scheme(), "http" | "https") || !joined.username().is_empty() || joined.password().is_some() {
+    if !matches!(joined.scheme(), "http" | "https")
+        || !joined.username().is_empty()
+        || joined.password().is_some()
+    {
         return None;
     }
-    if joined.host_str().is_none() { return None; }
+    if joined.host_str().is_none() {
+        return None;
+    }
     Some(joined)
 }
 
 pub fn canonicalize_url(raw: &str) -> Option<String> {
     let mut url = Url::parse(raw).ok()?;
-    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some() {
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
         return None;
     }
     url.set_fragment(None);
-    let retained = url.query_pairs()
+    let retained = url
+        .query_pairs()
         .filter(|(key, _)| {
             let k = key.to_ascii_lowercase();
-            !k.starts_with("utm_") && !matches!(k.as_str(), "fbclid" | "gclid" | "dclid" | "yclid" | "ref_src")
+            !k.starts_with("utm_")
+                && !matches!(
+                    k.as_str(),
+                    "fbclid" | "gclid" | "dclid" | "yclid" | "ref_src"
+                )
         })
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .collect::<Vec<_>>();
@@ -138,44 +167,74 @@ pub fn extract(base: &Url, html: &str) -> PageDocument {
     let mut links = Vec::new();
     let mut seen_links = HashSet::new();
     for node in document.select(&select("a[href]")).take(500) {
-        let Some(raw) = node.value().attr("href") else { continue };
-        let Some(url) = absolute_http(base, raw) else { continue };
-        let Some(url) = canonicalize_url(url.as_str()) else { continue };
+        let Some(raw) = node.value().attr("href") else {
+            continue;
+        };
+        let Some(url) = absolute_http(base, raw) else {
+            continue;
+        };
+        let Some(url) = canonicalize_url(url.as_str()) else {
+            continue;
+        };
         if seen_links.insert(url.clone()) {
             links.push(ExtractedLink {
                 url,
-                anchor: compact_text(&node.text().collect::<Vec<_>>().join(" ")).chars().take(200).collect(),
+                anchor: compact_text(&node.text().collect::<Vec<_>>().join(" "))
+                    .chars()
+                    .take(200)
+                    .collect(),
             });
         }
     }
 
     let mut media = Vec::new();
     let mut seen_media = HashSet::new();
-    for node in document.select(&select("meta[property='og:image'][content],meta[name='twitter:image'][content]")) {
+    for node in document.select(&select(
+        "meta[property='og:image'][content],meta[name='twitter:image'][content]",
+    )) {
         if let Some(raw) = node.value().attr("content") {
             if let Some(url) = absolute_http(base, raw).and_then(|u| canonicalize_url(u.as_str())) {
                 if seen_media.insert(url.clone()) {
                     media.push(ExtractedMedia {
-                        url, media_type: "image".into(),
-                        title: title.clone(), description: description.clone(),
-                        width: None, height: None,
+                        url,
+                        media_type: "image".into(),
+                        title: title.clone(),
+                        description: description.clone(),
+                        width: None,
+                        height: None,
                     });
                 }
             }
         }
     }
     for node in document.select(&select("img[src],img[data-src]")).take(200) {
-        let raw = node.value().attr("src").or_else(|| node.value().attr("data-src"));
+        let raw = node
+            .value()
+            .attr("src")
+            .or_else(|| node.value().attr("data-src"));
         let Some(raw) = raw else { continue };
-        let Some(url) = absolute_http(base, raw).and_then(|u| canonicalize_url(u.as_str())) else { continue };
+        let Some(url) = absolute_http(base, raw).and_then(|u| canonicalize_url(u.as_str())) else {
+            continue;
+        };
         if seen_media.insert(url.clone()) {
             let width = node.value().attr("width").and_then(|v| v.parse().ok());
             let height = node.value().attr("height").and_then(|v| v.parse().ok());
-            if width.is_some_and(|v| v < 32) || height.is_some_and(|v| v < 32) { continue; }
+            if width.is_some_and(|v| v < 32) || height.is_some_and(|v| v < 32) {
+                continue;
+            }
             media.push(ExtractedMedia {
-                url, media_type: "image".into(),
-                title: node.value().attr("alt").unwrap_or(&title).chars().take(300).collect(),
-                description: description.clone(), width, height,
+                url,
+                media_type: "image".into(),
+                title: node
+                    .value()
+                    .attr("alt")
+                    .unwrap_or(&title)
+                    .chars()
+                    .take(300)
+                    .collect(),
+                description: description.clone(),
+                width,
+                height,
             });
         }
     }
@@ -187,7 +246,15 @@ pub fn extract(base: &Url, html: &str) -> PageDocument {
         .unwrap_or("und")
         .to_ascii_lowercase();
 
-    PageDocument { title, description, text, canonical_url, language, links, media }
+    PageDocument {
+        title,
+        description,
+        text,
+        canonical_url,
+        language,
+        links,
+        media,
+    }
 }
 
 #[cfg(test)]
@@ -223,7 +290,8 @@ mod tests {
     #[test]
     fn refuses_unsafe_schemes_in_extracted_links() {
         let base = Url::parse("https://example.test/").unwrap();
-        let html = r#"<a href="javascript:alert(1)">bad</a><a href="https://example.test/good">good</a>"#;
+        let html =
+            r#"<a href="javascript:alert(1)">bad</a><a href="https://example.test/good">good</a>"#;
         assert_eq!(extract(&base, html).links.len(), 1);
     }
 }

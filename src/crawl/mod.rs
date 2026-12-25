@@ -1,4 +1,7 @@
-use std::{net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr}, time::Duration};
+use std::{
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    time::Duration,
+};
 
 use anyhow::{Context, Result, bail};
 use futures_util::StreamExt;
@@ -73,15 +76,23 @@ impl Fetcher {
                 .build()
                 .context("could not build safe HTTP client")?;
 
-            let mut response = client.get(current.clone()).send().await
+            let mut response = client
+                .get(current.clone())
+                .send()
+                .await
                 .with_context(|| format!("request failed for {current}"))?;
             let status = response.status();
 
             if is_redirect(status) {
-                if redirects == MAX_REDIRECTS { bail!("redirect limit exceeded"); }
-                let location = response.headers().get(reqwest::header::LOCATION)
+                if redirects == MAX_REDIRECTS {
+                    bail!("redirect limit exceeded");
+                }
+                let location = response
+                    .headers()
+                    .get(reqwest::header::LOCATION)
                     .context("redirect response has no Location header")?
-                    .to_str().context("redirect Location is not valid text")?;
+                    .to_str()
+                    .context("redirect Location is not valid text")?;
                 let next = current.join(location).context("invalid redirect target")?;
                 validate_url(&next)?;
                 if current.scheme() == "https" && next.scheme() == "http" {
@@ -91,11 +102,20 @@ impl Fetcher {
                 continue;
             }
 
-            let content_type = response.headers().get(reqwest::header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok()).map(str::to_owned);
-            let robots_header = response.headers().get("x-robots-tag")
-                .and_then(|v| v.to_str().ok()).map(str::to_owned);
-            if response.content_length().is_some_and(|len| len > self.limits.max_bytes as u64) {
+            let content_type = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            let robots_header = response
+                .headers()
+                .get("x-robots-tag")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            if response
+                .content_length()
+                .is_some_and(|len| len > self.limits.max_bytes as u64)
+            {
                 bail!("response exceeds configured body limit");
             }
 
@@ -141,10 +161,14 @@ pub fn validate_url(url: &Url) -> Result<()> {
         bail!("only HTTP and HTTPS standard ports are allowed");
     }
     if let url::Host::Ipv4(ip) = host {
-        if !is_public_ip(IpAddr::V4(ip)) { bail!("non-public destination address rejected"); }
+        if !is_public_ip(IpAddr::V4(ip)) {
+            bail!("non-public destination address rejected");
+        }
     }
     if let url::Host::Ipv6(ip) = host {
-        if !is_public_ip(IpAddr::V6(ip)) { bail!("non-public destination address rejected"); }
+        if !is_public_ip(IpAddr::V6(ip)) {
+            bail!("non-public destination address rejected");
+        }
     }
     Ok(())
 }
@@ -181,20 +205,29 @@ fn public_v6(ip: Ipv6Addr) -> bool {
     let segments = ip.segments();
     let global_unicast = segments[0] & 0xe000 == 0x2000;
     let documentation = segments[0] == 0x2001 && segments[1] == 0x0db8;
-    global_unicast && !documentation && !ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast()
+    global_unicast
+        && !documentation
+        && !ip.is_loopback()
+        && !ip.is_unspecified()
+        && !ip.is_multicast()
 }
 
 async fn resolve_public(url: &Url) -> Result<Vec<SocketAddr>> {
     let host = url.host_str().context("URL has no host")?;
     let port = url.port_or_known_default().context("URL has no port")?;
     if let Ok(ip) = host.parse::<IpAddr>() {
-        if !is_public_ip(ip) { bail!("non-public destination address rejected"); }
+        if !is_public_ip(ip) {
+            bail!("non-public destination address rejected");
+        }
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
-    let addresses = lookup_host((host, port)).await
+    let addresses = lookup_host((host, port))
+        .await
         .with_context(|| format!("DNS resolution failed for {host}"))?
         .collect::<Vec<_>>();
-    if addresses.is_empty() { bail!("DNS returned no addresses for {host}"); }
+    if addresses.is_empty() {
+        bail!("DNS returned no addresses for {host}");
+    }
     if addresses.iter().any(|address| !is_public_ip(address.ip())) {
         bail!("DNS answer for {host} contains a non-public address");
     }
@@ -207,8 +240,22 @@ mod tests {
 
     #[test]
     fn blocks_private_and_special_ipv4_ranges() {
-        for raw in ["127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "192.0.2.1", "198.51.100.1", "203.0.113.1", "224.0.0.1"] {
-            assert!(!is_public_ip(raw.parse().unwrap()), "{raw} should be rejected");
+        for raw in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "192.0.2.1",
+            "198.51.100.1",
+            "203.0.113.1",
+            "224.0.0.1",
+        ] {
+            assert!(
+                !is_public_ip(raw.parse().unwrap()),
+                "{raw} should be rejected"
+            );
         }
         assert!(is_public_ip("1.1.1.1".parse().unwrap()));
         assert!(is_public_ip("8.8.8.8".parse().unwrap()));
@@ -217,7 +264,10 @@ mod tests {
     #[test]
     fn blocks_non_global_ipv6_ranges() {
         for raw in ["::1", "::", "fc00::1", "fe80::1", "ff02::1", "2001:db8::1"] {
-            assert!(!is_public_ip(raw.parse().unwrap()), "{raw} should be rejected");
+            assert!(
+                !is_public_ip(raw.parse().unwrap()),
+                "{raw} should be rejected"
+            );
         }
         assert!(is_public_ip("2606:4700:4700::1111".parse().unwrap()));
     }

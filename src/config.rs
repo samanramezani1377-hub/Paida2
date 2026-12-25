@@ -26,9 +26,19 @@ impl Config {
         Ok(Self {
             data_dir,
             listen,
-            index_writer_memory: parse_bounded("PAIDA_INDEX_WRITER_MEMORY", 32 * 1024 * 1024, 8 * 1024 * 1024, 256 * 1024 * 1024)?,
+            index_writer_memory: parse_bounded(
+                "PAIDA_INDEX_WRITER_MEMORY",
+                32 * 1024 * 1024,
+                8 * 1024 * 1024,
+                256 * 1024 * 1024,
+            )?,
             index_batch_size: parse_bounded("PAIDA_INDEX_BATCH_SIZE", 256, 1, 10_000)?,
-            max_page_bytes: parse_bounded("PAIDA_MAX_PAGE_BYTES", 2 * 1024 * 1024, 16 * 1024, 16 * 1024 * 1024)?,
+            max_page_bytes: parse_bounded(
+                "PAIDA_MAX_PAGE_BYTES",
+                2 * 1024 * 1024,
+                16 * 1024,
+                16 * 1024 * 1024,
+            )?,
             request_timeout_secs: parse_bounded("PAIDA_REQUEST_TIMEOUT_SECS", 20, 2, 120)? as u64,
         })
     }
@@ -40,11 +50,16 @@ impl Config {
 
 fn parse_bounded(name: &str, default: usize, min: usize, max: usize) -> Result<usize> {
     let value = match env::var(name) {
-        Ok(raw) => raw.parse::<usize>().with_context(|| format!("{name} must be an integer"))?,
+        Ok(raw) => raw
+            .parse::<usize>()
+            .with_context(|| format!("{name} must be an integer"))?,
         Err(env::VarError::NotPresent) => default,
         Err(error) => return Err(error).with_context(|| format!("could not read {name}")),
     };
-    anyhow::ensure!((min..=max).contains(&value), "{name} must be between {min} and {max}");
+    anyhow::ensure!(
+        (min..=max).contains(&value),
+        "{name} must be between {min} and {max}"
+    );
     Ok(value)
 }
 

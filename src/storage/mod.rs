@@ -145,11 +145,16 @@ impl Storage {
         connection.pragma_update(None, "foreign_keys", "ON")?;
         connection.pragma_update(None, "temp_store", "MEMORY")?;
         connection.execute_batch(SCHEMA)?;
-        Ok(Self { path, connection: Mutex::new(connection) })
+        Ok(Self {
+            path,
+            connection: Mutex::new(connection),
+        })
     }
 
     fn conn(&self) -> Result<MutexGuard<'_, Connection>> {
-        self.connection.lock().map_err(|_| anyhow::anyhow!("database mutex poisoned"))
+        self.connection
+            .lock()
+            .map_err(|_| anyhow::anyhow!("database mutex poisoned"))
     }
 
     pub fn database_path(&self) -> &Path {
@@ -182,9 +187,17 @@ impl Storage {
                     THEN NULL ELSE pages.indexed_at END,
                 updated_at=excluded.updated_at"#,
             params![
-                page.url, page.host, page.canonical_url, page.title, page.description,
-                page.body, page.language, page.content_hash, page.published_at,
-                page.fetched_at, page.http_status
+                page.url,
+                page.host,
+                page.canonical_url,
+                page.title,
+                page.description,
+                page.body,
+                page.language,
+                page.content_hash,
+                page.published_at,
+                page.fetched_at,
+                page.http_status
             ],
         )?;
         tx.execute(
@@ -212,22 +225,34 @@ impl Storage {
                 fetched_at: row.get(5)?,
             })
         })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().context("could not read pending index documents")
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("could not read pending index documents")
     }
 
     pub fn mark_indexed(&self, urls: &[String], indexed_at: i64) -> Result<()> {
-        if urls.is_empty() { return Ok(()); }
+        if urls.is_empty() {
+            return Ok(());
+        }
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         {
             let mut stmt = tx.prepare("UPDATE pages SET indexed_at=?1 WHERE url=?2")?;
-            for url in urls { stmt.execute(params![indexed_at, url])?; }
+            for url in urls {
+                stmt.execute(params![indexed_at, url])?;
+            }
         }
         tx.commit()?;
         Ok(())
     }
 
-    pub fn enqueue(&self, url: &str, host: &str, depth: u32, priority: f64, scheduled_at: i64) -> Result<bool> {
+    pub fn enqueue(
+        &self,
+        url: &str,
+        host: &str,
+        depth: u32,
+        priority: f64,
+        scheduled_at: i64,
+    ) -> Result<bool> {
         let conn = self.conn()?;
         let changed = conn.execute(
             "INSERT INTO crawl_queue(url,host,depth,priority,scheduled_at)
@@ -247,20 +272,28 @@ impl Storage {
                  ORDER BY priority DESC, scheduled_at ASC LIMIT ?2",
             )?;
             let rows = stmt.query_map(params![now, limit.min(1000) as i64], |row| {
-                Ok(QueueItem { url: row.get(0)?, host: row.get(1)?, depth: row.get(2)?, attempts: row.get(3)? })
+                Ok(QueueItem {
+                    url: row.get(0)?,
+                    host: row.get(1)?,
+                    depth: row.get(2)?,
+                    attempts: row.get(3)?,
+                })
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
         {
             let mut stmt = tx.prepare("UPDATE crawl_queue SET claimed_at=?1 WHERE url=?2")?;
-            for item in &items { stmt.execute(params![now, item.url])?; }
+            for item in &items {
+                stmt.execute(params![now, item.url])?;
+            }
         }
         tx.commit()?;
         Ok(items)
     }
 
     pub fn finish_queue_item(&self, url: &str) -> Result<()> {
-        self.conn()?.execute("DELETE FROM crawl_queue WHERE url=?1", [url])?;
+        self.conn()?
+            .execute("DELETE FROM crawl_queue WHERE url=?1", [url])?;
         Ok(())
     }
 
@@ -272,7 +305,13 @@ impl Storage {
         Ok(())
     }
 
-    pub fn save_robots(&self, origin: &str, body: &[u8], fetched_at: i64, expires_at: i64) -> Result<()> {
+    pub fn save_robots(
+        &self,
+        origin: &str,
+        body: &[u8],
+        fetched_at: i64,
+        expires_at: i64,
+    ) -> Result<()> {
         self.conn()?.execute(
             "INSERT INTO robots(origin,body,fetched_at,expires_at) VALUES (?1,?2,?3,?4)
              ON CONFLICT(origin) DO UPDATE SET body=excluded.body,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at",
@@ -282,11 +321,14 @@ impl Storage {
     }
 
     pub fn robots(&self, origin: &str, now: i64) -> Result<Option<Vec<u8>>> {
-        self.conn()?.query_row(
-            "SELECT body FROM robots WHERE origin=?1 AND expires_at>?2",
-            params![origin, now],
-            |row| row.get(0),
-        ).optional().context("could not read cached robots rules")
+        self.conn()?
+            .query_row(
+                "SELECT body FROM robots WHERE origin=?1 AND expires_at>?2",
+                params![origin, now],
+                |row| row.get(0),
+            )
+            .optional()
+            .context("could not read cached robots rules")
     }
 
     pub fn stats(&self) -> Result<StorageStats> {
@@ -294,13 +336,28 @@ impl Storage {
         let pages: i64 = conn.query_row("SELECT COUNT(*) FROM pages", [], |r| r.get(0))?;
         let hosts: i64 = conn.query_row("SELECT COUNT(*) FROM hosts", [], |r| r.get(0))?;
         let queued: i64 = conn.query_row("SELECT COUNT(*) FROM crawl_queue", [], |r| r.get(0))?;
-        let pending_index: i64 = conn.query_row("SELECT COUNT(*) FROM pages WHERE indexed_at IS NULL", [], |r| r.get(0))?;
-        Ok(StorageStats { pages, hosts, queued, pending_index })
+        let pending_index: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM pages WHERE indexed_at IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(StorageStats {
+            pages,
+            hosts,
+            queued,
+            pending_index,
+        })
     }
 
     pub fn desired_running(&self) -> Result<bool> {
-        self.conn()?.query_row("SELECT desired_running FROM engine_state WHERE id=1", [], |r| r.get::<_, i64>(0))
-            .map(|v| v != 0).context("could not read engine state")
+        self.conn()?
+            .query_row(
+                "SELECT desired_running FROM engine_state WHERE id=1",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|v| v != 0)
+            .context("could not read engine state")
     }
 
     pub fn set_desired_running(&self, running: bool, now: i64) -> Result<()> {
@@ -314,14 +371,25 @@ impl Storage {
     pub fn integrity_check(&self) -> Result<()> {
         let conn = self.conn()?;
         let result: String = conn.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
-        if result != "ok" { bail!("SQLite integrity_check failed: {result}"); }
+        if result != "ok" {
+            bail!("SQLite integrity_check failed: {result}");
+        }
         Ok(())
     }
 
     pub fn backup_to(&self, destination: &Path) -> Result<()> {
-        if destination.exists() { bail!("backup destination already exists: {}", destination.display()); }
-        if let Some(parent) = destination.parent() { std::fs::create_dir_all(parent)?; }
-        let destination_text = destination.to_str().context("backup path is not valid UTF-8")?;
+        if destination.exists() {
+            bail!(
+                "backup destination already exists: {}",
+                destination.display()
+            );
+        }
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let destination_text = destination
+            .to_str()
+            .context("backup path is not valid UTF-8")?;
         self.conn()?.execute("VACUUM INTO ?1", [destination_text])?;
         let backup = Connection::open(destination)?;
         let result: String = backup.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
@@ -338,17 +406,26 @@ impl Storage {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         let result: String = source_db.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
-        if result != "ok" { bail!("backup integrity_check failed: {result}"); }
+        if result != "ok" {
+            bail!("backup integrity_check failed: {result}");
+        }
         let tables: i64 = source_db.query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='system_meta'", [],
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='system_meta'",
+            [],
             |row| row.get(0),
         )?;
-        if tables != 1 { bail!("source is not a Paida2 database backup"); }
+        if tables != 1 {
+            bail!("source is not a Paida2 database backup");
+        }
         std::fs::create_dir_all(data_dir)?;
         let target = data_dir.join("paida.db");
-        if target.exists() { bail!("restore target already exists: {}", target.display()); }
+        if target.exists() {
+            bail!("restore target already exists: {}", target.display());
+        }
         let partial = data_dir.join("paida.db.restore.partial");
-        if partial.exists() { std::fs::remove_file(&partial)?; }
+        if partial.exists() {
+            std::fs::remove_file(&partial)?;
+        }
         std::fs::copy(source, &partial)?;
         let verify = Connection::open_with_flags(
             &partial,
@@ -386,10 +463,17 @@ mod tests {
 
     fn page(url: &str, body: &str, fetched_at: i64) -> PageRecord {
         PageRecord {
-            url: url.into(), host: "example.test".into(), canonical_url: None,
-            title: "عنوان آزمایشی".into(), description: String::new(), body: body.into(),
-            language: "fa".into(), content_hash: format!("hash-{body}"), published_at: None,
-            fetched_at, http_status: 200,
+            url: url.into(),
+            host: "example.test".into(),
+            canonical_url: None,
+            title: "عنوان آزمایشی".into(),
+            description: String::new(),
+            body: body.into(),
+            language: "fa".into(),
+            content_hash: format!("hash-{body}"),
+            published_at: None,
+            fetched_at,
+            http_status: 200,
         }
     }
 
@@ -406,27 +490,38 @@ mod tests {
     #[test]
     fn updates_existing_page_and_marks_changed_content_pending() {
         let (_dir, db) = storage();
-        db.save_page(&page("https://example.test/a", "first", 10)).unwrap();
-        db.mark_indexed(&["https://example.test/a".into()], 11).unwrap();
-        db.save_page(&page("https://example.test/a", "second", 12)).unwrap();
+        db.save_page(&page("https://example.test/a", "first", 10))
+            .unwrap();
+        db.mark_indexed(&["https://example.test/a".into()], 11)
+            .unwrap();
+        db.save_page(&page("https://example.test/a", "second", 12))
+            .unwrap();
         assert_eq!(db.stats().unwrap().pending_index, 1);
     }
 
     #[test]
     fn queue_claim_is_atomic_and_retryable() {
         let (_dir, db) = storage();
-        assert!(db.enqueue("https://example.test/", "example.test", 0, 1.0, 5).unwrap());
-        assert!(!db.enqueue("https://example.test/", "example.test", 0, 1.0, 5).unwrap());
+        assert!(
+            db.enqueue("https://example.test/", "example.test", 0, 1.0, 5)
+                .unwrap()
+        );
+        assert!(
+            !db.enqueue("https://example.test/", "example.test", 0, 1.0, 5)
+                .unwrap()
+        );
         assert_eq!(db.claim_due(5, 10).unwrap().len(), 1);
         assert!(db.claim_due(5, 10).unwrap().is_empty());
-        db.retry_queue_item("https://example.test/", 20, "temporary").unwrap();
+        db.retry_queue_item("https://example.test/", 20, "temporary")
+            .unwrap();
         assert_eq!(db.claim_due(20, 10).unwrap().len(), 1);
     }
 
     #[test]
     fn backup_and_restore_validate_database_and_never_overwrite() {
         let (dir, db) = storage();
-        db.save_page(&page("https://example.test/a", "synthetic", 10)).unwrap();
+        db.save_page(&page("https://example.test/a", "synthetic", 10))
+            .unwrap();
         let backup = dir.path().join("backup.db");
         db.backup_to(&backup).unwrap();
         let restore_dir = dir.path().join("restored");

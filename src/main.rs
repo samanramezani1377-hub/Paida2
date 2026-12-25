@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use anyhow::{Context, Result};
 use axum::serve;
 use clap::{Parser, Subcommand};
-use paida::{config::Config, engine::Engine, storage::Storage, VERSION};
+use paida::{VERSION, config::Config, engine::Engine, storage::Storage};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
@@ -40,7 +40,9 @@ enum Command {
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
         .init();
 
     let cli = Cli::parse();
@@ -48,16 +50,22 @@ async fn main() -> Result<()> {
         Command::Serve { listen } => {
             let mut config = Config::from_env()?;
             if let Some(listen) = listen {
-                config.listen = listen.parse().context("--listen must be a socket address")?;
+                config.listen = listen
+                    .parse()
+                    .context("--listen must be a socket address")?;
             }
             std::fs::create_dir_all(&config.data_dir)?;
             let engine = Arc::new(Engine::open(&config.data_dir, config.index_writer_memory)?);
-            let listener = tokio::net::TcpListener::bind(config.listen).await
+            let listener = tokio::net::TcpListener::bind(config.listen)
+                .await
                 .with_context(|| format!("could not bind {}", config.listen))?;
             info!(version = VERSION, address = %config.listen, data_dir = %config.data_dir.display(), "Paida2 started");
-            let maintenance = tokio::spawn(Arc::clone(&engine).run_index_maintenance(config.index_batch_size));
+            let maintenance =
+                tokio::spawn(Arc::clone(&engine).run_index_maintenance(config.index_batch_size));
             let app = paida::api::router(Arc::clone(&engine));
-            let result = serve(listener, app).with_graceful_shutdown(shutdown_signal()).await;
+            let result = serve(listener, app)
+                .with_graceful_shutdown(shutdown_signal())
+                .await;
             engine.stop();
             maintenance.abort();
             result.context("HTTP server failed")?;
@@ -70,7 +78,10 @@ async fn main() -> Result<()> {
         }
         Command::Restore { source, data_dir } => {
             Storage::restore_new(&source, &data_dir)?;
-            println!("verified backup restored to new data directory: {}", data_dir.display());
+            println!(
+                "verified backup restored to new data directory: {}",
+                data_dir.display()
+            );
         }
         Command::Check => {
             let config = Config::from_env()?;
@@ -88,7 +99,9 @@ async fn shutdown_signal() {
     };
     #[cfg(unix)]
     let terminate = async {
-        if let Ok(mut signal) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        if let Ok(mut signal) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
             signal.recv().await;
         }
     };

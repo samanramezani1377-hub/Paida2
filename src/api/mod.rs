@@ -9,7 +9,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{engine::Engine, VERSION};
+use crate::{VERSION, engine::Engine};
 
 #[derive(Clone)]
 struct ApiState {
@@ -54,14 +54,21 @@ async fn ready(State(state): State<ApiState>) -> Response {
         Err(err) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(serde_json::json!({"ready": false, "error": err.to_string()})),
-        ).into_response(),
+        )
+            .into_response(),
     }
 }
 
-async fn search(State(state): State<ApiState>, Query(params): Query<SearchParams>) -> Result<Json<SearchResponse>, (StatusCode, String)> {
+async fn search(
+    State(state): State<ApiState>,
+    Query(params): Query<SearchParams>,
+) -> Result<Json<SearchResponse>, (StatusCode, String)> {
     let query = params.q.trim().to_owned();
     if query.is_empty() || query.chars().count() > 256 {
-        return Err((StatusCode::BAD_REQUEST, "q must contain between 1 and 256 characters".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "q must contain between 1 and 256 characters".into(),
+        ));
     }
     let page = params.page.unwrap_or(1).clamp(1, 10_000);
     let limit = params.limit.unwrap_or(10).clamp(1, 50);
@@ -79,5 +86,10 @@ async fn search(State(state): State<ApiState>, Query(params): Query<SearchParams
         .map_err(|err| (StatusCode::BAD_REQUEST, err.to_string()))?;
     let results = results.into_iter().skip(offset).take(limit).collect();
 
-    Ok(Json(SearchResponse { query, page, limit, results }))
+    Ok(Json(SearchResponse {
+        query,
+        page,
+        limit,
+        results,
+    }))
 }

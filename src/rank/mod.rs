@@ -27,7 +27,11 @@ impl Signals {
 }
 
 fn finite_unit(value: f32) -> f32 {
-    if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 }
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 #[cfg(test)]
@@ -36,17 +40,41 @@ mod tests {
 
     #[test]
     fn relevance_dominates_secondary_signals() {
-        let relevant = Signals { relevance: 1.0, ..Signals::default() }.score();
-        let irrelevant = Signals { relevance: 0.1, page_quality: 1.0, site_authority: 1.0, freshness: 1.0, availability: 1.0 }.score();
+        let relevant = Signals {
+            relevance: 1.0,
+            ..Signals::default()
+        }
+        .score();
+        let irrelevant = Signals {
+            relevance: 0.1,
+            page_quality: 1.0,
+            site_authority: 1.0,
+            freshness: 1.0,
+            availability: 1.0,
+        }
+        .score();
         assert!(relevant > irrelevant);
     }
 
     #[test]
     fn spam_reduces_score_and_non_finite_values_are_safe() {
-        let clean = Signals { relevance: 0.8, ..Signals::default() }.score();
-        let spam = Signals { relevance: 0.8, spam_risk: 1.0, ..Signals::default() }.score();
+        let clean = Signals {
+            relevance: 0.8,
+            ..Signals::default()
+        }
+        .score();
+        let spam = Signals {
+            relevance: 0.8,
+            spam_risk: 1.0,
+            ..Signals::default()
+        }
+        .score();
         assert!(spam < clean);
-        let bad = Signals { relevance: f32::NAN, ..Signals::default() }.score();
+        let bad = Signals {
+            relevance: f32::NAN,
+            ..Signals::default()
+        }
+        .score();
         assert!(bad.is_finite());
     }
 }

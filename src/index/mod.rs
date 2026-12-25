@@ -6,10 +6,13 @@ use tantivy::{
     collector::TopDocs,
     doc,
     query::QueryParser,
-    schema::{Field, Schema, STORED, STRING, TEXT},
+    schema::{Field, STORED, STRING, Schema, TEXT},
 };
 
-use crate::{process::normalize, storage::{PendingPage, Storage}};
+use crate::{
+    process::normalize,
+    storage::{PendingPage, Storage},
+};
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct SearchHit {
@@ -47,38 +50,58 @@ impl SearchIndex {
             Index::create_in_dir(path, schema).context("could not create Paida2 search index")?
         };
         let reader = index.reader().context("could not open index reader")?;
-        let writer = index.writer(writer_memory_bytes)
+        let writer = index
+            .writer(writer_memory_bytes)
             .context("could not create index writer")?;
-        Ok(Self { index, reader, writer: Mutex::new(writer), fields })
+        Ok(Self {
+            index,
+            reader,
+            writer: Mutex::new(writer),
+            fields,
+        })
     }
 
     pub fn index_pending(&self, storage: &Storage, limit: usize, now: i64) -> Result<usize> {
         let pages = storage.pending_pages(limit)?;
-        if pages.is_empty() { return Ok(0); }
-        let mut writer = self.writer.lock().map_err(|_| anyhow::anyhow!("index writer mutex poisoned"))?;
+        if pages.is_empty() {
+            return Ok(0);
+        }
+        let mut writer = self
+            .writer
+            .lock()
+            .map_err(|_| anyhow::anyhow!("index writer mutex poisoned"))?;
         let mut urls = Vec::with_capacity(pages.len());
         for page in &pages {
             add_page(&mut writer, self.fields, page)?;
             urls.push(page.url.clone());
         }
         writer.commit().context("could not commit index batch")?;
-        self.reader.reload().context("could not refresh index reader")?;
+        self.reader
+            .reload()
+            .context("could not refresh index reader")?;
         storage.mark_indexed(&urls, now)?;
         Ok(urls.len())
     }
 
     pub fn search(&self, raw_query: &str, limit: usize) -> Result<Vec<SearchHit>> {
         let query = normalize(raw_query);
-        if query.is_empty() { return Ok(Vec::new()); }
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
         let searcher = self.reader.searcher();
-        let parser = QueryParser::for_index(&self.index, vec![self.fields.title, self.fields.description, self.fields.body]);
+        let parser = QueryParser::for_index(
+            &self.index,
+            vec![self.fields.title, self.fields.description, self.fields.body],
+        );
         let parsed = parser.parse_query(&query).context("invalid search query")?;
         let top_docs = searcher.search(&parsed, &TopDocs::with_limit(limit.clamp(1, 100)))?;
         let mut hits = Vec::with_capacity(top_docs.len());
         for (score, address) in top_docs {
             let doc: TantivyDocument = searcher.doc(address)?;
             let url = stored_text(&doc, self.fields.url).unwrap_or_default();
-            if url.is_empty() { continue; }
+            if url.is_empty() {
+                continue;
+            }
             hits.push(SearchHit {
                 host: stored_text(&doc, self.fields.host).unwrap_or_default(),
                 title: stored_text(&doc, self.fields.title).unwrap_or_default(),
@@ -98,7 +121,16 @@ fn schema() -> (Schema, Fields) {
     let title = builder.add_text_field("title", TEXT | STORED);
     let description = builder.add_text_field("description", TEXT | STORED);
     let body = builder.add_text_field("body", TEXT);
-    (builder.build(), Fields { url, host, title, description, body })
+    (
+        builder.build(),
+        Fields {
+            url,
+            host,
+            title,
+            description,
+            body,
+        },
+    )
 }
 
 fn add_page(writer: &mut IndexWriter, fields: Fields, page: &PendingPage) -> Result<()> {
@@ -114,31 +146,35 @@ fn add_page(writer: &mut IndexWriter, fields: Fields, page: &PendingPage) -> Res
 }
 
 fn stored_text(doc: &TantivyDocument, field: Field) -> Option<String> {
-    doc.get_first(field).and_then(|value| value.as_str()).map(str::to_owned)
+    doc.get_first(field)
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{storage::{PageRecord, Storage}};
+    use crate::storage::{PageRecord, Storage};
 
     #[test]
     fn indexes_and_searches_synthetic_persian_pages() {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::open(dir.path()).unwrap();
-        storage.save_page(&PageRecord {
-            url: "https://example.test/fa".into(),
-            host: "example.test".into(),
-            canonical_url: None,
-            title: "فروشگاه کتاب".into(),
-            description: "کتاب فارسی".into(),
-            body: "این صفحه درباره کتاب و داستان فارسی است.".into(),
-            language: "fa".into(),
-            content_hash: "synthetic-1".into(),
-            published_at: None,
-            fetched_at: 1,
-            http_status: 200,
-        }).unwrap();
+        storage
+            .save_page(&PageRecord {
+                url: "https://example.test/fa".into(),
+                host: "example.test".into(),
+                canonical_url: None,
+                title: "فروشگاه کتاب".into(),
+                description: "کتاب فارسی".into(),
+                body: "این صفحه درباره کتاب و داستان فارسی است.".into(),
+                language: "fa".into(),
+                content_hash: "synthetic-1".into(),
+                published_at: None,
+                fetched_at: 1,
+                http_status: 200,
+            })
+            .unwrap();
         let index = SearchIndex::open(&dir.path().join("index"), 16 * 1024 * 1024).unwrap();
         assert_eq!(index.index_pending(&storage, 10, 2).unwrap(), 1);
         let hits = index.search("کتاب فارسی", 10).unwrap();

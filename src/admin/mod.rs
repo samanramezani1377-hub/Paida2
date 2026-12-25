@@ -22,7 +22,9 @@ pub struct EngineStatus {
 
 impl From<&EngineControl> for EngineStatus {
     fn from(control: &EngineControl) -> Self {
-        Self { running: control.is_running() }
+        Self {
+            running: control.is_running(),
+        }
     }
 }
 
