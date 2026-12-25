@@ -390,6 +390,38 @@ mod tests {
     use crate::storage::{MediaRecord, PageRecord, Storage};
 
     #[test]
+    fn news_search_filters_undated_pages_and_boosts_recent_publications() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::open(dir.path()).unwrap();
+        let now = 2_000_000_000_i64;
+        for (name, published_at) in [
+            ("recent", Some(now - 3_600)),
+            ("old", Some(now - 90 * 86_400)),
+            ("undated", None),
+        ] {
+            storage.save_page(&PageRecord {
+                url: format!("https://example.test/{name}"),
+                host: "example.test".into(),
+                canonical_url: None,
+                title: "خبر کتاب فارسی".into(),
+                description: "خبر آزمایشی".into(),
+                body: "این خبر درباره کتاب فارسی است.".into(),
+                language: "fa".into(),
+                content_hash: name.into(),
+                published_at,
+                fetched_at: now,
+                http_status: 200,
+            }).unwrap();
+        }
+        let index = SearchIndex::open(&dir.path().join("index"), 16 * 1024 * 1024).unwrap();
+        assert_eq!(index.index_pending(&storage, 10, now).unwrap(), 3);
+        let results = index.search_news("کتاب فارسی", 0, 10, now).unwrap();
+        assert_eq!(results.len(), 2);
+        assert!(results[0].url.ends_with("/recent"));
+        assert!(results.iter().all(|hit| hit.published_at.is_some()));
+    }
+
+    #[test]
     fn indexes_pages_and_media_and_supports_offset_pagination() {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::open(dir.path()).unwrap();

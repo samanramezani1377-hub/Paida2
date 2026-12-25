@@ -16,6 +16,7 @@ use crate::{VERSION, engine::Engine};
 struct ApiState {
     engine: Arc<Engine>,
     search_slots: Arc<Semaphore>,
+    news_slots: Arc<Semaphore>,
     media_slots: Arc<Semaphore>,
 }
 
@@ -56,6 +57,7 @@ pub fn router(engine: Arc<Engine>) -> Router {
         .route("/health", get(health))
         .route("/ready", get(ready))
         .route("/search", get(search))
+        .route("/news", get(news_search))
         .route("/images", get(image_search))
         .route("/videos", get(video_search))
         .route("/admin", get(admin_ui))
@@ -65,6 +67,7 @@ pub fn router(engine: Arc<Engine>) -> Router {
         .with_state(ApiState {
             engine,
             search_slots: Arc::new(Semaphore::new(32)),
+            news_slots: Arc::new(Semaphore::new(8)),
             media_slots: Arc::new(Semaphore::new(8)),
         })
 }
@@ -137,6 +140,31 @@ async fn search(
         limit,
         results,
     }))
+}
+
+async fn news_search(
+    State(state): State<ApiState>,
+    Query(params): Query<SearchParams>,
+) -> Result<Json<SearchResponse>, (StatusCode, String)> {
+    let _permit = state.news_slots.clone().try_acquire_owned().map_err(|_| {
+        (StatusCode::SERVICE_UNAVAILABLE, "news search capacity is temporarily full".into())
+    })?;
+    let query = params.q.trim().to_owned();
+    if query.is_empty() || query.chars().count() > 256 {
+        return Err((StatusCode::BAD_REQUEST, "q must contain between 1 and 256 characters".into()));
+    }
+    let page = params.page.unwrap_or(1).clamp(1, 100);
+    let limit = params.limit.unwrap_or(10).clamp(1, 50);
+    let offset = (page - 1).saturating_mul(limit);
+    let engine = Arc::clone(&state.engine);
+    let query_for_task = query.clone();
+    let results = tokio::task::spawn_blocking(move || {
+        engine.index.search_news(&query_for_task, offset, limit, crate::engine::unix_now())
+    })
+    .await
+    .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?
+    .map_err(|err| (StatusCode::BAD_REQUEST, err.to_string()))?;
+    Ok(Json(SearchResponse { query, page, limit, results }))
 }
 
 async fn image_search(
