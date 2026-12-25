@@ -828,13 +828,19 @@ mod tests {
     #[test]
     fn queue_claim_gives_each_host_one_slot_per_batch() {
         let (_dir, db) = storage();
-        db.enqueue("https://a.example/1", "a.example", 0, 10.0, 5).unwrap();
-        db.enqueue("https://a.example/2", "a.example", 0, 9.0, 5).unwrap();
-        db.enqueue("https://b.example/1", "b.example", 0, 1.0, 5).unwrap();
+        db.enqueue("https://a.example/1", "a.example", 0, 10.0, 5)
+            .unwrap();
+        db.enqueue("https://a.example/2", "a.example", 0, 9.0, 5)
+            .unwrap();
+        db.enqueue("https://b.example/1", "b.example", 0, 1.0, 5)
+            .unwrap();
 
         let first = db.claim_due(5, 10).unwrap();
         assert_eq!(first.len(), 2);
-        let mut hosts = first.iter().map(|item| item.host.clone()).collect::<Vec<_>>();
+        let mut hosts = first
+            .iter()
+            .map(|item| item.host.clone())
+            .collect::<Vec<_>>();
         hosts.sort();
         assert_eq!(hosts, vec!["a.example".to_owned(), "b.example".to_owned()]);
 
