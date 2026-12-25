@@ -16,9 +16,8 @@ use tantivy::{
 use crate::{
     process::{persian::index_text, query_text},
     rank::{
-        Signals, freshness_score, hamming_distance,
-        analyze_content,
-        duplicates::fingerprint as duplicate_fingerprint,
+        Signals, analyze_content, duplicates::fingerprint as duplicate_fingerprint,
+        freshness_score, hamming_distance,
     },
     storage::{PendingMedia, PendingPage, Storage},
 };
@@ -238,24 +237,36 @@ impl SearchIndex {
             &combined,
             &TopDocs::with_limit(candidate_limit).order_by_score(),
         )?;
-        let max_score = candidates.first().map(|(score, _)| *score).unwrap_or(1.0).max(0.0001);
+        let max_score = candidates
+            .first()
+            .map(|(score, _)| *score)
+            .unwrap_or(1.0)
+            .max(0.0001);
         let mut seen_fingerprints = Vec::<u64>::new();
         let mut ranked = Vec::<(f32, SearchHit)>::with_capacity(candidates.len());
 
         for (relevance, address) in candidates {
             let document: TantivyDocument = searcher.doc(address)?;
-            if let Some(fingerprint) = document.get_first(self.fields.duplicate_fingerprint)
+            if let Some(fingerprint) = document
+                .get_first(self.fields.duplicate_fingerprint)
                 .and_then(|value| value.as_u64())
             {
-                if seen_fingerprints.iter().any(|seen| hamming_distance(*seen, fingerprint) <= 3) {
+                if seen_fingerprints
+                    .iter()
+                    .any(|seen| hamming_distance(*seen, fingerprint) <= 3)
+                {
                     continue;
                 }
                 seen_fingerprints.push(fingerprint);
             }
-            let quality = document.get_first(self.fields.quality)
-                .and_then(|value| value.as_f64()).unwrap_or(0.0) as f32;
-            let spam = document.get_first(self.fields.spam_risk)
-                .and_then(|value| value.as_f64()).unwrap_or(0.0) as f32;
+            let quality = document
+                .get_first(self.fields.quality)
+                .and_then(|value| value.as_f64())
+                .unwrap_or(0.0) as f32;
+            let spam = document
+                .get_first(self.fields.spam_risk)
+                .and_then(|value| value.as_f64())
+                .unwrap_or(0.0) as f32;
             let score = Signals {
                 relevance: (relevance / max_score).clamp(0.0, 1.0),
                 page_quality: quality,
@@ -263,25 +274,36 @@ impl SearchIndex {
                 freshness: 0.0,
                 spam_risk: spam,
                 availability: 1.0,
-            }.score();
+            }
+            .score();
             let url = stored_text(&document, self.fields.url).unwrap_or_default();
             if url.is_empty() {
                 continue;
             }
-            ranked.push((score, SearchHit {
-                url,
-                host: stored_text(&document, self.fields.host).unwrap_or_default(),
-                title: stored_text(&document, self.fields.title_display).unwrap_or_default(),
-                description: stored_text(&document, self.fields.description_display).unwrap_or_default(),
-                published_at: document.get_first(self.fields.published_at).and_then(|value| value.as_i64()),
+            ranked.push((
                 score,
-            }));
+                SearchHit {
+                    url,
+                    host: stored_text(&document, self.fields.host).unwrap_or_default(),
+                    title: stored_text(&document, self.fields.title_display).unwrap_or_default(),
+                    description: stored_text(&document, self.fields.description_display)
+                        .unwrap_or_default(),
+                    published_at: document
+                        .get_first(self.fields.published_at)
+                        .and_then(|value| value.as_i64()),
+                    score,
+                },
+            ));
         }
 
         ranked.sort_by(|left, right| {
-            right.0.total_cmp(&left.0).then_with(|| left.1.url.cmp(&right.1.url))
+            right
+                .0
+                .total_cmp(&left.0)
+                .then_with(|| left.1.url.cmp(&right.1.url))
         });
-        Ok(ranked.into_iter()
+        Ok(ranked
+            .into_iter()
             .skip(offset.min(5_000))
             .take(limit.clamp(1, 100))
             .map(|(_, hit)| hit)
@@ -325,7 +347,11 @@ impl SearchIndex {
             &combined,
             &TopDocs::with_limit(candidate_limit).order_by_score(),
         )?;
-        let max_score = candidates.first().map(|(score, _)| *score).unwrap_or(1.0).max(0.0001);
+        let max_score = candidates
+            .first()
+            .map(|(score, _)| *score)
+            .unwrap_or(1.0)
+            .max(0.0001);
         let mut seen_fingerprints = Vec::<u64>::new();
         let mut ranked = Vec::<(f32, SearchHit)>::with_capacity(candidates.len());
 
@@ -337,18 +363,26 @@ impl SearchIndex {
             else {
                 continue;
             };
-            if let Some(fingerprint) = document.get_first(self.fields.duplicate_fingerprint)
+            if let Some(fingerprint) = document
+                .get_first(self.fields.duplicate_fingerprint)
                 .and_then(|value| value.as_u64())
             {
-                if seen_fingerprints.iter().any(|seen| hamming_distance(*seen, fingerprint) <= 3) {
+                if seen_fingerprints
+                    .iter()
+                    .any(|seen| hamming_distance(*seen, fingerprint) <= 3)
+                {
                     continue;
                 }
                 seen_fingerprints.push(fingerprint);
             }
-            let quality = document.get_first(self.fields.quality)
-                .and_then(|value| value.as_f64()).unwrap_or(0.0) as f32;
-            let spam = document.get_first(self.fields.spam_risk)
-                .and_then(|value| value.as_f64()).unwrap_or(0.0) as f32;
+            let quality = document
+                .get_first(self.fields.quality)
+                .and_then(|value| value.as_f64())
+                .unwrap_or(0.0) as f32;
+            let spam = document
+                .get_first(self.fields.spam_risk)
+                .and_then(|value| value.as_f64())
+                .unwrap_or(0.0) as f32;
             let score = Signals {
                 relevance: (relevance / max_score).clamp(0.0, 1.0),
                 page_quality: quality,
@@ -356,25 +390,34 @@ impl SearchIndex {
                 freshness: freshness_score(now, Some(published_at), 14.0),
                 spam_risk: spam,
                 availability: 1.0,
-            }.score();
+            }
+            .score();
             let url = stored_text(&document, self.fields.url).unwrap_or_default();
             if url.is_empty() {
                 continue;
             }
-            ranked.push((score, SearchHit {
-                url,
-                host: stored_text(&document, self.fields.host).unwrap_or_default(),
-                title: stored_text(&document, self.fields.title_display).unwrap_or_default(),
-                description: stored_text(&document, self.fields.description_display).unwrap_or_default(),
-                published_at: Some(published_at),
+            ranked.push((
                 score,
-            }));
+                SearchHit {
+                    url,
+                    host: stored_text(&document, self.fields.host).unwrap_or_default(),
+                    title: stored_text(&document, self.fields.title_display).unwrap_or_default(),
+                    description: stored_text(&document, self.fields.description_display)
+                        .unwrap_or_default(),
+                    published_at: Some(published_at),
+                    score,
+                },
+            ));
         }
 
         ranked.sort_by(|left, right| {
-            right.0.total_cmp(&left.0).then_with(|| left.1.url.cmp(&right.1.url))
+            right
+                .0
+                .total_cmp(&left.0)
+                .then_with(|| left.1.url.cmp(&right.1.url))
         });
-        Ok(ranked.into_iter()
+        Ok(ranked
+            .into_iter()
             .skip(offset.min(5_000))
             .take(limit.clamp(1, 100))
             .map(|(_, hit)| hit)
