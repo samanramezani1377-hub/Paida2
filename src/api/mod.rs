@@ -88,11 +88,13 @@ async fn ready(State(state): State<ApiState>) -> Response {
         Ok(Err(err)) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(serde_json::json!({"ready": false, "error": err.to_string()})),
-        ).into_response(),
+        )
+            .into_response(),
         Err(err) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(serde_json::json!({"ready": false, "error": err.to_string()})),
-        ).into_response(),
+        )
+            .into_response(),
     }
 }
 
@@ -100,11 +102,22 @@ async fn search(
     State(state): State<ApiState>,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchResponse>, (StatusCode, String)> {
-    let _permit = state.search_slots.clone().try_acquire_owned()
-        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "search capacity is temporarily full".into()))?;
+    let _permit = state
+        .search_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "search capacity is temporarily full".into(),
+            )
+        })?;
     let query = params.q.trim().to_owned();
     if query.is_empty() || query.chars().count() > 256 {
-        return Err((StatusCode::BAD_REQUEST, "q must contain between 1 and 256 characters".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "q must contain between 1 and 256 characters".into(),
+        ));
     }
     let page = params.page.unwrap_or(1).clamp(1, 100);
     let limit = params.limit.unwrap_or(10).clamp(1, 50);
@@ -112,12 +125,18 @@ async fn search(
 
     let engine = Arc::clone(&state.engine);
     let query_for_task = query.clone();
-    let results = tokio::task::spawn_blocking(move || engine.search(&query_for_task, offset, limit))
-        .await
-        .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?
-        .map_err(|err| (StatusCode::BAD_REQUEST, err.to_string()))?;
+    let results =
+        tokio::task::spawn_blocking(move || engine.search(&query_for_task, offset, limit))
+            .await
+            .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?
+            .map_err(|err| (StatusCode::BAD_REQUEST, err.to_string()))?;
 
-    Ok(Json(SearchResponse { query, page, limit, results }))
+    Ok(Json(SearchResponse {
+        query,
+        page,
+        limit,
+        results,
+    }))
 }
 
 async fn image_search(
@@ -139,11 +158,18 @@ async fn media_search(
     params: MediaParams,
     media_type: &str,
 ) -> Result<Json<MediaSearchResponse>, (StatusCode, String)> {
-    let _permit = state.media_slots.clone().try_acquire_owned()
-        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "media search capacity is temporarily full".into()))?;
+    let _permit = state.media_slots.clone().try_acquire_owned().map_err(|_| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "media search capacity is temporarily full".into(),
+        )
+    })?;
     let query = params.q.trim().to_owned();
     if query.is_empty() || query.chars().count() > 256 {
-        return Err((StatusCode::BAD_REQUEST, "q must contain between 1 and 256 characters".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "q must contain between 1 and 256 characters".into(),
+        ));
     }
     let page = params.page.unwrap_or(1).clamp(1, 100);
     let limit = params.limit.unwrap_or(10).clamp(1, 50);
@@ -153,7 +179,9 @@ async fn media_search(
     let query_for_task = query.clone();
     let type_for_task = media_type.to_owned();
     let results = tokio::task::spawn_blocking(move || {
-        engine.index.search_media(&query_for_task, &type_for_task, offset, limit)
+        engine
+            .index
+            .search_media(&query_for_task, &type_for_task, offset, limit)
     })
     .await
     .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?
@@ -169,11 +197,13 @@ async fn media_search(
 }
 
 fn authorized(state: &ApiState, headers: &HeaderMap) -> bool {
-    let Some(token) = headers.get(AUTHORIZATION)
+    let Some(token) = headers
+        .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer ")) else {
-            return false;
-        };
+        .and_then(|value| value.strip_prefix("Bearer "))
+    else {
+        return false;
+    };
     state.engine.admin_authorized(token)
 }
 
@@ -187,7 +217,8 @@ async fn admin_status(State(state): State<ApiState>, headers: HeaderMap) -> Resp
             "engine_running": state.engine.control.is_running(),
             "stats": stats,
             "version": VERSION
-        })).into_response(),
+        }))
+        .into_response(),
         Ok(Err(err)) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
         Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
     }

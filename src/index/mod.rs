@@ -66,9 +66,21 @@ impl SearchIndex {
         let index = if path.join("meta.json").exists() {
             let opened = Index::open_in_dir(path).context("could not open Paida2 search index")?;
             let actual = opened.schema();
-            for name in ["doc_id", "url", "host", "title", "description", "body", "kind", "page_url", "media_type"] {
+            for name in [
+                "doc_id",
+                "url",
+                "host",
+                "title",
+                "description",
+                "body",
+                "kind",
+                "page_url",
+                "media_type",
+            ] {
                 if actual.get_field(name).is_err() {
-                    bail!("existing index is missing field '{name}'; create a fresh Paida2 index from its own database before upgrading");
+                    bail!(
+                        "existing index is missing field '{name}'; create a fresh Paida2 index from its own database before upgrading"
+                    );
                 }
             }
             opened
@@ -76,9 +88,15 @@ impl SearchIndex {
             Index::create_in_dir(path, schema).context("could not create Paida2 search index")?
         };
         let reader = index.reader().context("could not open index reader")?;
-        let writer = index.writer_with_num_threads(1, writer_memory_bytes)
+        let writer = index
+            .writer_with_num_threads(1, writer_memory_bytes)
             .context("could not create bounded single-thread index writer")?;
-        Ok(Self { index, reader, writer: Mutex::new(writer), fields })
+        Ok(Self {
+            index,
+            reader,
+            writer: Mutex::new(writer),
+            fields,
+        })
     }
 
     /// Index pages and media from one storage batch and one Tantivy commit.
@@ -90,7 +108,9 @@ impl SearchIndex {
             return Ok(0);
         }
 
-        let mut writer = self.writer.lock()
+        let mut writer = self
+            .writer
+            .lock()
             .map_err(|_| anyhow::anyhow!("index writer mutex poisoned"))?;
         let mut page_urls = Vec::with_capacity(pages.len());
         for page in &pages {
@@ -105,7 +125,9 @@ impl SearchIndex {
         }
 
         writer.commit().context("could not commit index batch")?;
-        self.reader.reload().context("could not refresh index reader")?;
+        self.reader
+            .reload()
+            .context("could not refresh index reader")?;
 
         storage.mark_indexed(&page_urls, now)?;
         storage.mark_media_indexed(&media_ids, now)?;
@@ -175,7 +197,9 @@ impl SearchIndex {
             &self.index,
             vec![self.fields.title, self.fields.description],
         );
-        let parsed = parser.parse_query(&query).context("invalid media search query")?;
+        let parsed = parser
+            .parse_query(&query)
+            .context("invalid media search query")?;
         let kind_query = TermQuery::new(
             Term::from_field_text(self.fields.kind, "media"),
             IndexRecordOption::Basic,
@@ -204,8 +228,12 @@ impl SearchIndex {
                 host: stored_text(&document, self.fields.host).unwrap_or_default(),
                 title: stored_text(&document, self.fields.title).unwrap_or_default(),
                 description: stored_text(&document, self.fields.description).unwrap_or_default(),
-                width: document.get_first(self.fields.width).and_then(|value| value.as_u64()),
-                height: document.get_first(self.fields.height).and_then(|value| value.as_u64()),
+                width: document
+                    .get_first(self.fields.width)
+                    .and_then(|value| value.as_u64()),
+                height: document
+                    .get_first(self.fields.height)
+                    .and_then(|value| value.as_u64()),
                 score,
             });
         }
@@ -228,7 +256,19 @@ fn schema() -> (Schema, Fields) {
     let height = builder.add_u64_field("height", STORED);
     (
         builder.build(),
-        Fields { doc_id, url, host, title, description, body, kind, page_url, media_type, width, height },
+        Fields {
+            doc_id,
+            url,
+            host,
+            title,
+            description,
+            body,
+            kind,
+            page_url,
+            media_type,
+            width,
+            height,
+        },
     )
 }
 
@@ -250,7 +290,10 @@ fn add_page(writer: &mut IndexWriter, fields: Fields, page: &PendingPage) -> Res
 }
 
 fn add_media(writer: &mut IndexWriter, fields: Fields, item: &PendingMedia) -> Result<()> {
-    let doc_id = format!("media:{}:{}:{}", item.media_type, item.page_url, item.media_url);
+    let doc_id = format!(
+        "media:{}:{}:{}",
+        item.media_type, item.page_url, item.media_url
+    );
     writer.delete_term(Term::from_field_text(fields.doc_id, &doc_id));
     let mut document = TantivyDocument::default();
     document.add_text(fields.doc_id, doc_id);
@@ -262,14 +305,21 @@ fn add_media(writer: &mut IndexWriter, fields: Fields, item: &PendingMedia) -> R
     document.add_text(fields.kind, "media");
     document.add_text(fields.page_url, item.page_url.clone());
     document.add_text(fields.media_type, item.media_type.clone());
-    if let Some(width) = item.width { document.add_u64(fields.width, width as u64); }
-    if let Some(height) = item.height { document.add_u64(fields.height, height as u64); }
+    if let Some(width) = item.width {
+        document.add_u64(fields.width, width as u64);
+    }
+    if let Some(height) = item.height {
+        document.add_u64(fields.height, height as u64);
+    }
     writer.add_document(document)?;
     Ok(())
 }
 
 fn stored_text(document: &TantivyDocument, field: Field) -> Option<String> {
-    document.get_first(field).and_then(|value| value.as_str()).map(str::to_owned)
+    document
+        .get_first(field)
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -282,41 +332,57 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::open(dir.path()).unwrap();
         for n in 0..3 {
-            storage.save_page(&PageRecord {
-                url: format!("https://example.test/fa/{n}"),
-                host: "example.test".into(),
-                canonical_url: None,
-                title: format!("فروشگاه کتاب شماره {n}"),
-                description: "کتاب فارسی".into(),
-                body: "این صفحه درباره کتاب و داستان فارسی است.".into(),
-                language: "fa".into(),
-                content_hash: format!("synthetic-{n}"),
-                published_at: None,
-                fetched_at: n,
-                http_status: 200,
-            }).unwrap();
+            storage
+                .save_page(&PageRecord {
+                    url: format!("https://example.test/fa/{n}"),
+                    host: "example.test".into(),
+                    canonical_url: None,
+                    title: format!("فروشگاه کتاب شماره {n}"),
+                    description: "کتاب فارسی".into(),
+                    body: "این صفحه درباره کتاب و داستان فارسی است.".into(),
+                    language: "fa".into(),
+                    content_hash: format!("synthetic-{n}"),
+                    published_at: None,
+                    fetched_at: n,
+                    http_status: 200,
+                })
+                .unwrap();
         }
-        storage.save_edges(
-            "https://example.test/fa/0",
-            &[],
-            &[MediaRecord {
-                url: "https://cdn.example.test/book-cover.jpg".into(),
-                media_type: "image".into(),
-                title: "جلد کتاب فارسی".into(),
-                description: "تصویر روی جلد کتاب".into(),
-                width: Some(640),
-                height: Some(480),
-            }],
-            10,
-        ).unwrap();
+        storage
+            .save_edges(
+                "https://example.test/fa/0",
+                &[],
+                &[MediaRecord {
+                    url: "https://cdn.example.test/book-cover.jpg".into(),
+                    media_type: "image".into(),
+                    title: "جلد کتاب فارسی".into(),
+                    description: "تصویر روی جلد کتاب".into(),
+                    width: Some(640),
+                    height: Some(480),
+                }],
+                10,
+            )
+            .unwrap();
 
         let index = SearchIndex::open(&dir.path().join("index"), 16 * 1024 * 1024).unwrap();
         assert_eq!(index.index_pending(&storage, 10, 11).unwrap(), 4);
         assert_eq!(index.search("کتاب فارسی", 0, 2).unwrap().len(), 2);
         assert_eq!(index.search("کتاب فارسی", 2, 2).unwrap().len(), 1);
-        assert!(index.search_media("جلد کتاب", "image", 0, 10).unwrap().iter().any(|hit| {
-            hit.media_url == "https://cdn.example.test/book-cover.jpg" && hit.width == Some(640)
-        }));
-        assert!(index.search_media("جلد کتاب", "video", 0, 10).unwrap().is_empty());
+        assert!(
+            index
+                .search_media("جلد کتاب", "image", 0, 10)
+                .unwrap()
+                .iter()
+                .any(|hit| {
+                    hit.media_url == "https://cdn.example.test/book-cover.jpg"
+                        && hit.width == Some(640)
+                })
+        );
+        assert!(
+            index
+                .search_media("جلد کتاب", "video", 0, 10)
+                .unwrap()
+                .is_empty()
+        );
     }
 }
