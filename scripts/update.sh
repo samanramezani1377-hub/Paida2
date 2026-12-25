@@ -28,9 +28,6 @@ grep -E "^[0-9a-fA-F]{64}[[:space:]]+*?${asset}$" "${tmp}/SHA256SUMS" > "${tmp}/
 # created before the update so a schema migration can be recovered deliberately.
 install -D -o root -g root -m 0755 "${BIN}" "${ROLLBACK}.new"
 mv -f "${ROLLBACK}.new" "${ROLLBACK}"
-backup_dir="/var/lib/paida/data/backup"
-install -d -o paida -g paida -m 0750 "${backup_dir}"
-backup_file="${backup_dir}/pre-update-$(date -u +%Y%m%dT%H%M%SZ).db"
 if [[ -f /etc/paida/paida.env ]]; then
   set -a
   # shellcheck disable=SC1091
@@ -38,6 +35,9 @@ if [[ -f /etc/paida/paida.env ]]; then
   set +a
 fi
 data_dir="${PAIDA_DATA_DIR:-/var/lib/paida/data}"
+backup_dir="${data_dir}/backup"
+install -d -o paida -g paida -m 0750 "${backup_dir}"
+backup_file="${backup_dir}/pre-update-$(date -u +%Y%m%dT%H%M%SZ).db"
 runuser -u paida -- "${BIN}" backup --output "${backup_file}" || die "Pre-update DB backup failed; update cancelled."
 
 systemctl stop "${SERVICE}"
