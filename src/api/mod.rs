@@ -82,10 +82,11 @@ async fn search(
     let offset = (page - 1).saturating_mul(limit);
     let engine = Arc::clone(&state.engine);
     let query_for_task = query.clone();
-    let results = tokio::task::spawn_blocking(move || engine.search(&query_for_task, offset, limit))
-        .await
-        .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?
-        .map_err(|err| (StatusCode::BAD_REQUEST, err.to_string()))?;
+    let results =
+        tokio::task::spawn_blocking(move || engine.search(&query_for_task, offset, limit))
+            .await
+            .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?
+            .map_err(|err| (StatusCode::BAD_REQUEST, err.to_string()))?;
     let results = results.into_iter().skip(offset).take(limit).collect();
     Ok(Json(SearchResponse {
         query,

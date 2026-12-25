@@ -291,14 +291,17 @@ impl Storage {
                  ORDER BY priority DESC, scheduled_at ASC LIMIT ?3",
             )?;
             // Claims are leases. A killed or restarted worker cannot strand a URL forever.
-            let rows = stmt.query_map(params![now, now.saturating_sub(60), limit.min(1000) as i64], |row| {
-                Ok(QueueItem {
-                    url: row.get(0)?,
-                    host: row.get(1)?,
-                    depth: row.get(2)?,
-                    attempts: row.get(3)?,
-                })
-            })?;
+            let rows = stmt.query_map(
+                params![now, now.saturating_sub(60), limit.min(1000) as i64],
+                |row| {
+                    Ok(QueueItem {
+                        url: row.get(0)?,
+                        host: row.get(1)?,
+                        depth: row.get(2)?,
+                        attempts: row.get(3)?,
+                    })
+                },
+            )?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
         {
@@ -455,17 +458,27 @@ impl Storage {
 
     pub fn backup_to(&self, destination: &Path) -> Result<()> {
         if destination.exists() {
-            bail!("backup destination already exists: {}", destination.display());
+            bail!(
+                "backup destination already exists: {}",
+                destination.display()
+            );
         }
         if let Some(parent) = destination.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
         let partial = destination.with_extension(format!(
             "{}partial",
-            destination.extension().and_then(|v| v.to_str()).map(|v| format!("{v}.")).unwrap_or_default()
+            destination
+                .extension()
+                .and_then(|v| v.to_str())
+                .map(|v| format!("{v}."))
+                .unwrap_or_default()
         ));
         if partial.exists() {
-            bail!("partial backup already exists; inspect it before removing: {}", partial.display());
+            bail!(
+                "partial backup already exists; inspect it before removing: {}",
+                partial.display()
+            );
         }
         let partial_text = partial.to_str().context("backup path is not valid UTF-8")?;
         self.conn()?.execute("VACUUM INTO ?1", [partial_text])?;
@@ -481,7 +494,10 @@ impl Storage {
         std::fs::File::open(&partial)?.sync_all()?;
         // Never replace a known-good backup. The final rename occurs only after validation.
         if destination.exists() {
-            bail!("backup destination appeared during backup: {}", destination.display());
+            bail!(
+                "backup destination appeared during backup: {}",
+                destination.display()
+            );
         }
         std::fs::rename(&partial, destination)?;
         if let Some(parent) = destination.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -517,7 +533,12 @@ impl Storage {
             .write(true)
             .create_new(true)
             .open(&partial)
-            .with_context(|| format!("restore staging path already exists or cannot be created: {}", partial.display()))?;
+            .with_context(|| {
+                format!(
+                    "restore staging path already exists or cannot be created: {}",
+                    partial.display()
+                )
+            })?;
         let mut source_file = std::fs::File::open(source)?;
         std::io::copy(&mut source_file, &mut partial_file)?;
         partial_file.sync_all()?;
