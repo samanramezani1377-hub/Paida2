@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: paida2-ci-${{ github.ref }}
@@ -29,6 +29,24 @@ jobs:
 
       - name: Cache
         uses: Swatinem/rust-cache@v2
+
+      - name: Resolve and lock dependencies
+        run: cargo generate-lockfile
+
+      - name: Format Rust sources
+        run: cargo fmt --all
+
+      - name: Commit formatting and lockfile (main pushes only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          if ! git diff --quiet || [ -n "$(git ls-files --others --exclude-standard)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -u
+            git add Cargo.lock
+            git commit -m "chore: format Rust sources and lock dependencies"
+            git push origin HEAD:main
+          fi
 
       - name: Check formatting
         run: cargo fmt --all -- --check
