@@ -655,19 +655,21 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" ");
         for name in ["first", "copy"] {
-            storage.save_page(&PageRecord {
-                url: format!("https://example.test/{name}"),
-                host: format!("{name}.example.test"),
-                canonical_url: None,
-                title: "کتاب فارسی".into(),
-                description: "راهنمای کتاب".into(),
-                body: body.clone(),
-                language: "fa".into(),
-                content_hash: name.into(),
-                published_at: None,
-                fetched_at: 10,
-                http_status: 200,
-            }).unwrap();
+            storage
+                .save_page(&PageRecord {
+                    url: format!("https://example.test/{name}"),
+                    host: format!("{name}.example.test"),
+                    canonical_url: None,
+                    title: "کتاب فارسی".into(),
+                    description: "راهنمای کتاب".into(),
+                    body: body.clone(),
+                    language: "fa".into(),
+                    content_hash: name.into(),
+                    published_at: None,
+                    fetched_at: 10,
+                    http_status: 200,
+                })
+                .unwrap();
         }
         let index = SearchIndex::open(&dir.path().join("index"), 16 * 1024 * 1024).unwrap();
         index.index_pending(&storage, 10, 11).unwrap();
@@ -682,19 +684,21 @@ mod tests {
         let clean_body = "کتاب فارسی درباره تاریخ علم و فناوری است. این راهنما روش مطالعه و بررسی منابع معتبر را با مثال های متنوع توضیح می دهد. خواننده می تواند موضوع را مرحله به مرحله دنبال کند و اطلاعات دقیق تری به دست آورد.";
         let spam_body = "کتاب فارسی کتاب فارسی کتاب فارسی کتاب فارسی کتاب فارسی کتاب فارسی کتاب فارسی کتاب فارسی کتاب فارسی کتاب فارسی کتاب فارسی کتاب فارسی کتاب فارسی کتاب فارسی کتاب فارسی کتاب فارسی";
         for (name, body) in [("clean", clean_body), ("spam", spam_body)] {
-            storage.save_page(&PageRecord {
-                url: format!("https://example.test/{name}"),
-                host: "example.test".into(),
-                canonical_url: None,
-                title: "کتاب فارسی".into(),
-                description: "کتاب فارسی".into(),
-                body: body.into(),
-                language: "fa".into(),
-                content_hash: name.into(),
-                published_at: None,
-                fetched_at: 10,
-                http_status: 200,
-            }).unwrap();
+            storage
+                .save_page(&PageRecord {
+                    url: format!("https://example.test/{name}"),
+                    host: "example.test".into(),
+                    canonical_url: None,
+                    title: "کتاب فارسی".into(),
+                    description: "کتاب فارسی".into(),
+                    body: body.into(),
+                    language: "fa".into(),
+                    content_hash: name.into(),
+                    published_at: None,
+                    fetched_at: 10,
+                    http_status: 200,
+                })
+                .unwrap();
         }
         let index = SearchIndex::open(&dir.path().join("index"), 16 * 1024 * 1024).unwrap();
         index.index_pending(&storage, 10, 11).unwrap();
