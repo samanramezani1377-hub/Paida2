@@ -474,9 +474,15 @@ pub async fn crawl_batch(
             }
         }
         for sitemap_url in sitemap_urls {
-            let Ok(sitemap_url) = Url::parse(&sitemap_url) else { continue };
-            if validate_url(&sitemap_url).is_err() { continue; }
-            let Some(sitemap_host) = sitemap_url.host_str() else { continue };
+            let Ok(sitemap_url) = Url::parse(&sitemap_url) else {
+                continue;
+            };
+            if validate_url(&sitemap_url).is_err() {
+                continue;
+            }
+            let Some(sitemap_host) = sitemap_url.host_str() else {
+                continue;
+            };
             storage.enqueue_sitemap(
                 sitemap_url.as_str(),
                 &sitemap_host.to_ascii_lowercase(),
@@ -497,11 +503,20 @@ pub async fn crawl_batch(
                         Ok(locations) => {
                             let is_index = sitemap::is_sitemap_index(&response.body);
                             for location in locations {
-                                let Some(canonical) = process::canonicalize_url(&location) else { continue };
-                                let Ok(target) = Url::parse(&canonical) else { continue };
-                                if validate_url(&target).is_err() { continue; }
-                                let Some(target_host) = target.host_str() else { continue };
-                                if is_index || target.path().to_ascii_lowercase().ends_with(".xml")
+                                let Some(canonical) = process::canonicalize_url(&location) else {
+                                    continue;
+                                };
+                                let Ok(target) = Url::parse(&canonical) else {
+                                    continue;
+                                };
+                                if validate_url(&target).is_err() {
+                                    continue;
+                                }
+                                let Some(target_host) = target.host_str() else {
+                                    continue;
+                                };
+                                if is_index
+                                    || target.path().to_ascii_lowercase().ends_with(".xml")
                                     || target.path().to_ascii_lowercase().ends_with(".xml.gz")
                                 {
                                     storage.enqueue_sitemap(
@@ -531,7 +546,10 @@ pub async fn crawl_batch(
                         }
                     }
                 }
-                Ok(response) if response.metadata.status == 429 || (500..600).contains(&response.metadata.status) => {
+                Ok(response)
+                    if response.metadata.status == 429
+                        || (500..600).contains(&response.metadata.status) =>
+                {
                     storage.retry_queue_item(
                         &item.url,
                         unix_now() + retry_delay(item.attempts, Some(response.metadata.status)),

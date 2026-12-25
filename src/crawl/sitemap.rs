@@ -1,4 +1,4 @@
-use std::io::{Read, Cursor};
+use std::io::{Cursor, Read};
 
 use anyhow::{Result, bail};
 use flate2::read::GzDecoder;
@@ -26,10 +26,13 @@ fn decoded(bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 pub fn is_sitemap_index(bytes: &[u8]) -> bool {
-    decoded(bytes).ok().and_then(|body| {
-        let text = String::from_utf8_lossy(&body).to_ascii_lowercase();
-        Some(text.contains("<sitemapindex"))
-    }).unwrap_or(false)
+    decoded(bytes)
+        .ok()
+        .and_then(|body| {
+            let text = String::from_utf8_lossy(&body).to_ascii_lowercase();
+            Some(text.contains("<sitemapindex"))
+        })
+        .unwrap_or(false)
 }
 
 pub fn parse_locations(bytes: &[u8]) -> Result<Vec<String>> {
@@ -56,10 +59,13 @@ mod tests {
     #[test]
     fn extracts_page_urls_from_sitemap_xml() {
         let xml = br#"<?xml version="1.0"?><urlset><url><loc>https://example.test/a</loc></url><url><loc>https://example.test/b</loc></url></urlset>"#;
-        assert_eq!(parse_locations(xml).unwrap(), vec![
-            "https://example.test/a".to_owned(),
-            "https://example.test/b".to_owned()
-        ]);
+        assert_eq!(
+            parse_locations(xml).unwrap(),
+            vec![
+                "https://example.test/a".to_owned(),
+                "https://example.test/b".to_owned()
+            ]
+        );
         assert!(!is_sitemap_index(xml));
     }
 
@@ -75,6 +81,9 @@ mod tests {
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
         encoder.write_all(xml).unwrap();
         let compressed = encoder.finish().unwrap();
-        assert_eq!(parse_locations(&compressed).unwrap(), vec!["https://example.test/gzip"]);
+        assert_eq!(
+            parse_locations(&compressed).unwrap(),
+            vec!["https://example.test/gzip"]
+        );
     }
 }
