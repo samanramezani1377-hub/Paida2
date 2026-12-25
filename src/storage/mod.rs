@@ -81,10 +81,12 @@ CREATE TABLE IF NOT EXISTS media (
     duration_seconds REAL,
     first_seen INTEGER NOT NULL,
     last_seen INTEGER NOT NULL,
+    indexed_at INTEGER,
     UNIQUE(page_url, media_url, media_type)
 );
 CREATE INDEX IF NOT EXISTS media_type_id_idx ON media(media_type, id);
 CREATE INDEX IF NOT EXISTS media_page_idx ON media(page_url);
+CREATE INDEX IF NOT EXISTS media_pending_idx ON media(indexed_at, id) WHERE indexed_at IS NULL;
 CREATE TABLE IF NOT EXISTS engine_state (
     id INTEGER PRIMARY KEY CHECK(id = 1),
     desired_running INTEGER NOT NULL DEFAULT 0 CHECK(desired_running IN (0,1)),
@@ -117,6 +119,19 @@ pub struct PendingPage {
     pub description: String,
     pub body: String,
     pub fetched_at: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingMedia {
+    pub id: i64,
+    pub page_url: String,
+    pub page_host: String,
+    pub media_url: String,
+    pub media_type: String,
+    pub title: String,
+    pub description: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -263,6 +278,43 @@ impl Storage {
         Ok(())
     }
 
+    pub fn pending_media(&self, limit: usize) -> Result<Vec<PendingMedia>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT media.id,media.page_url,pages.host,media.media_url,media.media_type,
+                    media.title,media.description,media.width,media.height
+             FROM media JOIN pages ON pages.url=media.page_url
+             WHERE media.indexed_at IS NULL ORDER BY media.id LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit.min(10_000) as i64], |row| {
+            Ok(PendingMedia {
+                id: row.get(0)?,
+                page_url: row.get(1)?,
+                page_host: row.get(2)?,
+                media_url: row.get(3)?,
+                media_type: row.get(4)?,
+                title: row.get(5)?,
+                description: row.get(6)?,
+                width: row.get::<_, Option<i64>>(7)?.and_then(|v| u32::try_from(v).ok()),
+                height: row.get::<_, Option<i64>>(8)?.and_then(|v| u32::try_from(v).ok()),
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("could not read pending media index documents")
+    }
+
+    pub fn mark_media_indexed(&self, ids: &[i64], indexed_at: i64) -> Result<()> {
+        if ids.is_empty() { return Ok(()); }
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        {
+            let mut stmt = tx.prepare("UPDATE media SET indexed_at=?1 WHERE id=?2")?;
+            for id in ids { stmt.execute(params![indexed_at, id])?; }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn enqueue(
         &self,
         url: &str,
@@ -388,7 +440,7 @@ impl Storage {
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8)
                  ON CONFLICT(page_url,media_url,media_type) DO UPDATE SET
                    title=excluded.title,description=excluded.description,width=excluded.width,
-                   height=excluded.height,last_seen=excluded.last_seen"
+                   height=excluded.height,last_seen=excluded.last_seen,indexed_at=NULL"
             )?;
             for item in media {
                 if item.media_type != "image" && item.media_type != "video" {
