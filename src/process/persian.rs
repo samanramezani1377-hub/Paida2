@@ -9,10 +9,27 @@ const ZWNJ: char = '\u{200c}';
 const PREFIXES: [&str; 2] = ["می", "نمی"];
 const SUFFIXES: [&str; 5] = ["ها", "های", "هایی", "تر", "ترین"];
 const EXCEPTIONS: [&str; 8] = [
-    "تنها", "انتها", "اشتها", "منها", "گرانبها", "پربها", "برای", "شدید",
+    "تنها",
+    "انتها",
+    "اشتها",
+    "منها",
+    "گرانبها",
+    "پربها",
+    "برای",
+    "شدید",
 ];
 const PAST_ROOTS: [&str; 12] = [
-    "رفت", "کرد", "گفت", "شد", "آمد", "دید", "داشت", "بود", "برد", "نوشت", "گذاشت",
+    "رفت",
+    "کرد",
+    "گفت",
+    "شد",
+    "آمد",
+    "دید",
+    "داشت",
+    "بود",
+    "برد",
+    "نوشت",
+    "گذاشت",
     "خواست",
 ];
 const PRESENT_ROOTS: [&str; 10] = [
@@ -21,19 +38,56 @@ const PRESENT_ROOTS: [&str; 10] = [
 const PRESENT_ENDINGS: [&str; 9] = ["اند", "ند", "یم", "ید", "ام", "ای", "م", "ی", "د"];
 const PAST_ENDINGS: [&str; 5] = ["ند", "یم", "ید", "م", "د"];
 const COMPARATIVE_BASES: [&str; 24] = [
-    "بزرگ", "کوچک", "ارزان", "گران", "سریع", "قوی", "ضعیف", "ساده", "جدید", "قدیمی",
-    "راحت", "سخت", "آسان", "بالا", "پایین", "سبک", "سنگین", "بلند", "کوتاه", "مناسب",
-    "مهم", "زیبا", "دقیق", "محبوب",
+    "بزرگ",
+    "کوچک",
+    "ارزان",
+    "گران",
+    "سریع",
+    "قوی",
+    "ضعیف",
+    "ساده",
+    "جدید",
+    "قدیمی",
+    "راحت",
+    "سخت",
+    "آسان",
+    "بالا",
+    "پایین",
+    "سبک",
+    "سنگین",
+    "بلند",
+    "کوتاه",
+    "مناسب",
+    "مهم",
+    "زیبا",
+    "دقیق",
+    "محبوب",
 ];
 const KNOWN_PLURALS: [(&str, &str); 24] = [
-    ("کاربران", "کاربر"), ("مشتریان", "مشتری"), ("دانشجویان", "دانشجو"),
-    ("پزشکان", "پزشک"), ("کودکان", "کودک"), ("نوزادان", "نوزاد"),
-    ("بیماران", "بیمار"), ("زنان", "زن"), ("مردان", "مرد"),
-    ("معلمان", "معلم"), ("کارمندان", "کارمند"), ("کارگران", "کارگر"),
-    ("مدیران", "مدیر"), ("مهندسان", "مهندس"), ("نویسندگان", "نویسنده"),
-    ("بازیگران", "بازیگر"), ("بازیکنان", "بازیکن"), ("رانندگان", "راننده"),
-    ("فروشندگان", "فروشنده"), ("درختان", "درخت"), ("گیاهان", "گیاه"),
-    ("حیوانات", "حیوان"), ("محصولات", "محصول"), ("خدمات", "خدمت"),
+    ("کاربران", "کاربر"),
+    ("مشتریان", "مشتری"),
+    ("دانشجویان", "دانشجو"),
+    ("پزشکان", "پزشک"),
+    ("کودکان", "کودک"),
+    ("نوزادان", "نوزاد"),
+    ("بیماران", "بیمار"),
+    ("زنان", "زن"),
+    ("مردان", "مرد"),
+    ("معلمان", "معلم"),
+    ("کارمندان", "کارمند"),
+    ("کارگران", "کارگر"),
+    ("مدیران", "مدیر"),
+    ("مهندسان", "مهندس"),
+    ("نویسندگان", "نویسنده"),
+    ("بازیگران", "بازیگر"),
+    ("بازیکنان", "بازیکن"),
+    ("رانندگان", "راننده"),
+    ("فروشندگان", "فروشنده"),
+    ("درختان", "درخت"),
+    ("گیاهان", "گیاه"),
+    ("حیوانات", "حیوان"),
+    ("محصولات", "محصول"),
+    ("خدمات", "خدمت"),
 ];
 
 fn map_char(ch: char) -> Option<char> {
@@ -45,8 +99,13 @@ fn map_char(ch: char) -> Option<char> {
         'ؤ' => 'و',
         '۰'..='۹' => char::from(b'0' + (ch as u32 - '۰' as u32) as u8),
         '٠'..='٩' => char::from(b'0' + (ch as u32 - '٠' as u32) as u8),
-        '\u{064b}'..='\u{065f}' | '\u{0670}' | 'ـ' | '\u{200e}' | '\u{200f}'
-        | '\u{00ad}' | '\u{feff}' => return None,
+        '\u{064b}'..='\u{065f}'
+        | '\u{0670}'
+        | 'ـ'
+        | '\u{200e}'
+        | '\u{200f}'
+        | '\u{00ad}'
+        | '\u{feff}' => return None,
         ZWNJ => ZWNJ,
         c if c.is_alphanumeric() => c,
         _ => ' ',
@@ -54,7 +113,11 @@ fn map_char(ch: char) -> Option<char> {
 }
 
 fn words(input: &str) -> Vec<String> {
-    let cleaned: String = input.chars().filter_map(map_char).flat_map(char::to_lowercase).collect();
+    let cleaned: String = input
+        .chars()
+        .filter_map(map_char)
+        .flat_map(char::to_lowercase)
+        .collect();
     let mut result = Vec::new();
     let mut glue_next = false;
     for raw in cleaned.split_whitespace() {
@@ -138,7 +201,11 @@ fn stem_word(word: &str) -> String {
 /// Terms for query parsing. The same canonical stem is used for joined and
 /// separated prefix/suffix spellings; display text remains untouched.
 pub fn query_terms(input: &str) -> Vec<String> {
-    words(input).iter().map(|word| stem_word(word)).filter(|word| !word.is_empty()).collect()
+    words(input)
+        .iter()
+        .map(|word| stem_word(word))
+        .filter(|word| !word.is_empty())
+        .collect()
 }
 
 /// Expanded text for the inverted index. Surface forms are retained, then a
@@ -199,7 +266,15 @@ mod tests {
 
     #[test]
     fn keeps_lexical_exceptions_and_ambiguous_endings() {
-        for input in ["تنها", "برای", "گوشی", "تهران", "ساختمان", "کامپیوتر", "شدید"] {
+        for input in [
+            "تنها",
+            "برای",
+            "گوشی",
+            "تهران",
+            "ساختمان",
+            "کامپیوتر",
+            "شدید",
+        ] {
             assert_eq!(query_terms(input), [input], "{input}");
         }
     }
