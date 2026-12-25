@@ -299,6 +299,9 @@ fn add_media(writer: &mut IndexWriter, fields: Fields, item: &PendingMedia) -> R
         item.media_type, item.page_url, item.media_url
     );
     writer.delete_term(Term::from_field_text(fields.doc_id, &doc_id));
+    if !item.active {
+        return Ok(());
+    }
     let mut document = TantivyDocument::default();
     document.add_text(fields.doc_id, doc_id);
     document.add_text(fields.url, item.media_url.clone());

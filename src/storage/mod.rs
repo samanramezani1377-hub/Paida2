@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS media (
     duration_seconds REAL,
     first_seen INTEGER NOT NULL,
     last_seen INTEGER NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
     indexed_at INTEGER,
     UNIQUE(page_url, media_url, media_type)
 );
@@ -138,6 +139,7 @@ pub struct PendingMedia {
     pub description: String,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    pub active: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -289,7 +291,7 @@ impl Storage {
         let conn = self.conn()?;
         let mut stmt = conn.prepare(
             "SELECT media.id,media.page_url,pages.host,media.media_url,media.media_type,
-                    media.title,media.description,media.width,media.height
+                    media.title,media.description,media.width,media.height,media.active
              FROM media JOIN pages ON pages.url=media.page_url
              WHERE media.indexed_at IS NULL ORDER BY media.id LIMIT ?1",
         )?;
@@ -308,6 +310,7 @@ impl Storage {
                 height: row
                     .get::<_, Option<i64>>(8)?
                     .and_then(|v| u32::try_from(v).ok()),
+                active: row.get::<_, i64>(9)? != 0,
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
@@ -475,12 +478,17 @@ impl Storage {
             }
         }
         {
+            // Recrawls may remove media. Tombstones are indexed as deletes so stale results vanish.
+            tx.execute(
+                "UPDATE media SET active=0,indexed_at=NULL WHERE page_url=?1",
+                [source_url],
+            )?;
             let mut media_stmt = tx.prepare(
-                "INSERT INTO media(page_url,media_url,media_type,title,description,width,height,first_seen,last_seen)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8)
+                "INSERT INTO media(page_url,media_url,media_type,title,description,width,height,first_seen,last_seen,active)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8,1)
                  ON CONFLICT(page_url,media_url,media_type) DO UPDATE SET
                    title=excluded.title,description=excluded.description,width=excluded.width,
-                   height=excluded.height,last_seen=excluded.last_seen,indexed_at=NULL"
+                   height=excluded.height,last_seen=excluded.last_seen,active=1,indexed_at=NULL"
             )?;
             for item in media {
                 if item.media_type != "image" && item.media_type != "video" {
@@ -512,7 +520,7 @@ impl Storage {
             [],
             |r| r.get(0),
         )?;
-        let media: i64 = conn.query_row("SELECT COUNT(*) FROM media", [], |r| r.get(0))?;
+        let media: i64 = conn.query_row("SELECT COUNT(*) FROM media WHERE active=1", [], |r| r.get(0))?;
         let pending_media: i64 = conn.query_row(
             "SELECT COUNT(*) FROM media WHERE indexed_at IS NULL",
             [],
