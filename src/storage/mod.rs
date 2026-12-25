@@ -480,12 +480,9 @@ impl Storage {
             [],
             |r| r.get(0),
         )?;
-        Ok(StorageStats {
-            pages,
-            hosts,
-            queued,
-            pending_index,
-        })
+        let media: i64 = conn.query_row("SELECT COUNT(*) FROM media", [], |r| r.get(0))?;
+        let pending_media: i64 = conn.query_row("SELECT COUNT(*) FROM media WHERE indexed_at IS NULL", [], |r| r.get(0))?;
+        Ok(StorageStats { pages, hosts, queued, pending_index, media, pending_media })
     }
 
     pub fn desired_running(&self) -> Result<bool> {
@@ -625,6 +622,8 @@ pub struct StorageStats {
     pub hosts: i64,
     pub queued: i64,
     pub pending_index: i64,
+    pub media: i64,
+    pub pending_media: i64,
 }
 
 #[cfg(test)]
