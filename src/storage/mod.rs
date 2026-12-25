@@ -286,10 +286,12 @@ impl Storage {
         let items = {
             let mut stmt = tx.prepare(
                 "SELECT url,host,depth,attempts FROM crawl_queue
-                 WHERE scheduled_at <= ?1 AND claimed_at IS NULL
-                 ORDER BY priority DESC, scheduled_at ASC LIMIT ?2",
+                 WHERE scheduled_at <= ?1
+                   AND (claimed_at IS NULL OR claimed_at <= ?2)
+                 ORDER BY priority DESC, scheduled_at ASC LIMIT ?3",
             )?;
-            let rows = stmt.query_map(params![now, limit.min(1000) as i64], |row| {
+            // Claims are leases. A killed or restarted worker cannot strand a URL forever.
+            let rows = stmt.query_map(params![now, now.saturating_sub(60), limit.min(1000) as i64], |row| {
                 Ok(QueueItem {
                     url: row.get(0)?,
                     host: row.get(1)?,
@@ -453,23 +455,37 @@ impl Storage {
 
     pub fn backup_to(&self, destination: &Path) -> Result<()> {
         if destination.exists() {
-            bail!(
-                "backup destination already exists: {}",
-                destination.display()
-            );
+            bail!("backup destination already exists: {}", destination.display());
         }
-        if let Some(parent) = destination.parent() {
+        if let Some(parent) = destination.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
-        let destination_text = destination
-            .to_str()
-            .context("backup path is not valid UTF-8")?;
-        self.conn()?.execute("VACUUM INTO ?1", [destination_text])?;
-        let backup = Connection::open(destination)?;
+        let partial = destination.with_extension(format!(
+            "{}partial",
+            destination.extension().and_then(|v| v.to_str()).map(|v| format!("{v}.")).unwrap_or_default()
+        ));
+        if partial.exists() {
+            bail!("partial backup already exists; inspect it before removing: {}", partial.display());
+        }
+        let partial_text = partial.to_str().context("backup path is not valid UTF-8")?;
+        self.conn()?.execute("VACUUM INTO ?1", [partial_text])?;
+
+        let backup = Connection::open(&partial)?;
         let result: String = backup.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
         if result != "ok" {
-            let _ = std::fs::remove_file(destination);
+            drop(backup);
+            let _ = std::fs::remove_file(&partial);
             bail!("new backup failed integrity_check: {result}");
+        }
+        drop(backup);
+        std::fs::File::open(&partial)?.sync_all()?;
+        // Never replace a known-good backup. The final rename occurs only after validation.
+        if destination.exists() {
+            bail!("backup destination appeared during backup: {}", destination.display());
+        }
+        std::fs::rename(&partial, destination)?;
+        if let Some(parent) = destination.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::File::open(parent)?.sync_all()?;
         }
         Ok(())
     }
@@ -497,10 +513,15 @@ impl Storage {
             bail!("restore target already exists: {}", target.display());
         }
         let partial = data_dir.join("paida.db.restore.partial");
-        if partial.exists() {
-            std::fs::remove_file(&partial)?;
-        }
-        std::fs::copy(source, &partial)?;
+        let mut partial_file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&partial)
+            .with_context(|| format!("restore staging path already exists or cannot be created: {}", partial.display()))?;
+        let mut source_file = std::fs::File::open(source)?;
+        std::io::copy(&mut source_file, &mut partial_file)?;
+        partial_file.sync_all()?;
+        drop(partial_file);
         let verify = Connection::open_with_flags(
             &partial,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
