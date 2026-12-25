@@ -1,26 +1,39 @@
-# Repository instructions for AI agents and automation
+# دستورالعمل مخزن Paida2 برای عامل‌ها و اتوماسیون
 
-Read `docs/PLAN_FA.md` and `docs/SOURCE_MAP_FA.md` before any work.
+پیش از هر تغییری این اسناد را بخوان:
+- `docs/INDEPENDENT_REBUILD_POLICY_FA.md`
+- `docs/PLAN_FA.md`
+- `docs/SOURCE_MAP_FA.md`
 
-## Branches and pull requests
+## مأموریت
+Paida2 باید از صفر و به‌صورت مستقل ساخته شود. Paida قدیمی فقط منبع مطالعه read-only برای شناخت قابلیت‌ها، هدف‌ها و رفتارهای موردنیاز است؛ نه منبع کد یا داده برای انتقال.
 
-- Do not create a branch or Pull Request unless the owner explicitly asks for it in the current conversation. Work on `main`.
-- Never force-push or rewrite history.
-- Do not merge or close a Pull Request unless the owner explicitly asks.
+## ممنوعیت قطعی انتقال داده
+- هیچ دیتابیس، رکورد، فایل داده، URL ذخیره‌شده، محتوای صفحه، وضعیت crawl، فایل index، backup، snapshot، Artifact یا Deltaای از Paida به Paida2 منتقل نکن.
+- هیچ فرمان، اسکریپت، workflow، تست یا قابلیت import/migrate برای انتقال داده از Paida نساز.
+- به دیتابیس، فایل‌سیستم یا زیرساخت عملیاتی Paida از Paida2 متصل نشو.
+- تست‌ها و benchmarkها باید از fixtureهای مصنوعی، کوچک، قابل‌بازتولید و مستقل استفاده کنند.
+- backup/restore مجاز فقط برای داده‌ای است که خود Paida2 تولید کرده است.
+- هیچ داده واقعی یا محرمانه‌ای را commit نکن.
 
-## Testing
+## مطالعه مخزن مرجع
+- `samanramezani1377-hub/Paida` کاملاً read-only است: هیچ commit، branch، tag، Release، workflow change، artifact deletion یا تغییر دیگری در آن انجام نده.
+- کد قدیمی را کورکورانه کپی نکن. هدف، رفتار قابل مشاهده، قواعد و نقاط ضعف هر قابلیت را مستند کن و سپس طراحی مستقل بنویس.
+- فناوری‌های قدیمی الزام نیستند. دیتابیس، موتور ایندکس، زبان و کتابخانه‌ها را با benchmark و معیارهای کیفیت، سرعت، RAM، CPU، پایداری، امنیت و نگهداری انتخاب کن.
+- هر تصمیم مهم فناوری یا حذف/جایگزینی قابلیت را مستند کن.
 
-- Do not run tests locally. Commit and push; GitHub Actions tests. Do not wait for results; the owner says when to check them.
-- Do not publish a Release while CI is not green.
+## شاخه و Pull Request
+- بدون درخواست صریح مالک، branch یا Pull Request جدید نساز؛ روی `main` کار کن.
+- force-push یا بازنویسی تاریخچه ممنوع است.
+- Pull Request را بدون درخواست صریح merge یا close نکن.
 
-## Source repository
+## تست و CI
+- تست‌ها باید با داده مصنوعی و مستقل اجرا شوند؛ هرگز از Artifactهای Paida استفاده نکن.
+- CI را همراه اولین کد اجرایی اضافه کن و هر commit باید قابل build باشد.
+- تا سبز شدن CI، Release منتشر نکن.
+- اگر محدودیت ابزار مانع اجرای تست یا مشاهده نتیجه شد، صادقانه گزارش کن و نتیجه را حدس نزن.
 
-- `samanramezani1377-hub/Paida` is read-only from here: no commits, tags, releases, workflow changes or deletions.
-
-## Data
-
-- The real crawl data must never be lost. Never write to, delete or replace the `paida-data` or `paida-images-v*` artifacts.
-- Migration opens its source read-only.
-- Never mix synthetic test data with real data.
-- Ask the owner before any destructive step or server switch.
-- Never commit tokens, passwords or data files.
+## ایمنی عملیات
+- هرگز به محیط عملیاتی Paida2 یا Paida دست نزن مگر در محدوده مجاز و مستند.
+- قبل از حذف داده‌های Paida2، تغییر سرویس production یا سوئیچ سرور، تأیید صریح مالک لازم است.
+- هیچ token، password، secret یا داده عملیاتی را در کد یا log قرار نده.
