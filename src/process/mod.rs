@@ -1,5 +1,5 @@
-pub mod persian;
 pub mod dates;
+pub mod persian;
 
 use std::collections::HashSet;
 
@@ -196,12 +196,19 @@ pub fn extract(base: &Url, html: &str) -> PageDocument {
         "time[datetime]",
     ] {
         for node in document.select(&select(selector)).take(8) {
-            if let Some(value) = node.value().attr("content").or_else(|| node.value().attr("datetime")) {
+            if let Some(value) = node
+                .value()
+                .attr("content")
+                .or_else(|| node.value().attr("datetime"))
+            {
                 date_candidates.push(value.to_owned());
             }
         }
     }
-    for node in document.select(&select("script[type='application/ld+json']")).take(12) {
+    for node in document
+        .select(&select("script[type='application/ld+json']"))
+        .take(12)
+    {
         let raw = node.text().collect::<String>();
         if raw.len() > 256 * 1024 {
             continue;
@@ -212,7 +219,9 @@ pub fn extract(base: &Url, html: &str) -> PageDocument {
     }
     date_candidates.push(title.clone());
     date_candidates.push(description.clone());
-    let published_at = date_candidates.iter().find_map(|value| dates::parse_date(value));
+    let published_at = date_candidates
+        .iter()
+        .find_map(|value| dates::parse_date(value));
 
     let mut text = first_text(&document, "article")
         .or_else(|| first_text(&document, "main"))
@@ -360,7 +369,10 @@ mod tests {
           <script type="application/ld+json">{"@context":"https://schema.org","@type":"NewsArticle","datePublished":"2026-03-20"}</script>
         </head><body><article>متن خبر آزمایشی</article></body></html>"#;
         let page = extract(&base, html);
-        assert_eq!(page.published_at, dates::parse_date("۱۴۰۴-۰۱-۰۲T14:30:00+03:30"));
+        assert_eq!(
+            page.published_at,
+            dates::parse_date("۱۴۰۴-۰۱-۰۲T14:30:00+03:30")
+        );
     }
 
     #[test]
