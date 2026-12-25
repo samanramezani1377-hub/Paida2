@@ -100,8 +100,12 @@ impl SearchIndex {
                         format!("could not isolate incompatible index at {}", path.display())
                     })?;
                     std::fs::create_dir_all(path)?;
-                    Index::create_in_dir(path, schema)
-                        .context("could not create replacement Paida2 index")?
+                    let replacement = Index::create_in_dir(path, schema)
+                        .context("could not create replacement Paida2 index")?;
+                    if let Err(error) = std::fs::remove_dir_all(&stale) {
+                        tracing::warn!(path = %stale.display(), %error, "could not remove obsolete derived index");
+                    }
+                    replacement
                 }
             }
         } else {
@@ -119,6 +123,9 @@ impl SearchIndex {
                     ));
                     std::fs::rename(path, &stale)?;
                     std::fs::create_dir_all(path)?;
+                    if let Err(error) = std::fs::remove_dir_all(&stale) {
+                        tracing::warn!(path = %stale.display(), %error, "could not remove partial derived index");
+                    }
                 }
             } else {
                 std::fs::create_dir_all(path)?;
