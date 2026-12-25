@@ -118,7 +118,7 @@ fn words(input: &str) -> Vec<String> {
         .filter_map(map_char)
         .flat_map(char::to_lowercase)
         .collect();
-    let mut result = Vec::new();
+    let mut result: Vec<String> = Vec::new();
     let mut glue_next = false;
     for raw in cleaned.split_whitespace() {
         let word = raw.trim_matches(ZWNJ);

@@ -10,7 +10,7 @@ use tantivy::{
 };
 
 use crate::{
-    process::persian::{index_text, query_text},
+    process::{persian::index_text, query_text},
     storage::{PendingMedia, PendingPage, Storage},
 };
 
@@ -189,7 +189,7 @@ impl SearchIndex {
         if media_type != "image" && media_type != "video" {
             bail!("unsupported media type");
         }
-        let query = normalize(raw_query);
+        let query = query_text(raw_query);
         if query.is_empty() {
             return Ok(Vec::new());
         }
