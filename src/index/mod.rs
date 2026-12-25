@@ -118,7 +118,7 @@ impl SearchIndex {
             IndexRecordOption::Basic,
         );
         let combined = BooleanQuery::new(vec![
-            (Occur::Must, Box::new(parsed) as Box<dyn Query>),
+            (Occur::Must, parsed),
             (Occur::Must, Box::new(page_kind) as Box<dyn Query>),
         ]);
         let top_docs = searcher.search(
