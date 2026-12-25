@@ -225,7 +225,10 @@ mod tests {
         let left_words = tokens("کتاب فارسی برای یادگیری و مطالعه");
         let right_words = tokens("کتاب فارسی برای یادگیری و مطالعه");
         assert_eq!(simhash(&left_words), simhash(&right_words));
-        assert_eq!(hamming_distance(simhash(&left_words), simhash(&right_words)), 0);
+        assert_eq!(
+            hamming_distance(simhash(&left_words), simhash(&right_words)),
+            0
+        );
     }
 
     #[test]
