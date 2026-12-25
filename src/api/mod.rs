@@ -23,6 +23,13 @@ struct SearchParams {
     limit: Option<usize>,
 }
 
+#[derive(Debug, Deserialize)]
+struct MediaParams {
+    q: String,
+    page: Option<usize>,
+    limit: Option<usize>,
+}
+
 #[derive(Debug, Serialize)]
 struct SearchResponse {
     query: String,
@@ -37,6 +44,8 @@ pub fn router(engine: Arc<Engine>) -> Router {
         .route("/health", get(health))
         .route("/ready", get(ready))
         .route("/search", get(search))
+        .route("/images", get(image_search))
+        .route("/videos", get(video_search))
         .route("/admin", get(admin_ui))
         .route("/admin/status", get(admin_status))
         .route("/admin/engine/start", post(admin_start))
