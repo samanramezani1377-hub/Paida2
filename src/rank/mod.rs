@@ -233,7 +233,7 @@ mod tests {
 
     #[test]
     fn freshness_is_bounded_and_future_dates_do_not_gain_bonus() {
-        let now = 10 * 86_400;
+        let now = 100 * 86_400;
         assert_eq!(freshness_score(now, Some(now), 7.0), 1.0);
         assert_eq!(freshness_score(now, Some(now + 100), 7.0), 0.0);
         assert_eq!(freshness_score(now, None, 7.0), 0.0);
