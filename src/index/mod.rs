@@ -48,7 +48,9 @@ struct Fields {
     url: Field,
     host: Field,
     title: Field,
+    title_display: Field,
     description: Field,
+    description_display: Field,
     body: Field,
     kind: Field,
     page_url: Field,
@@ -239,8 +241,8 @@ impl SearchIndex {
             hits.push(SearchHit {
                 url,
                 host: stored_text(&document, self.fields.host).unwrap_or_default(),
-                title: stored_text(&document, self.fields.title).unwrap_or_default(),
-                description: stored_text(&document, self.fields.description).unwrap_or_default(),
+                title: stored_text(&document, self.fields.title_display).unwrap_or_default(),
+                description: stored_text(&document, self.fields.description_display).unwrap_or_default(),
                 published_at: document
                     .get_first(self.fields.published_at)
                     .and_then(|value| value.as_i64()),
@@ -309,8 +311,8 @@ impl SearchIndex {
             hits.push(SearchHit {
                 url,
                 host: stored_text(&document, self.fields.host).unwrap_or_default(),
-                title: stored_text(&document, self.fields.title).unwrap_or_default(),
-                description: stored_text(&document, self.fields.description).unwrap_or_default(),
+                title: stored_text(&document, self.fields.title_display).unwrap_or_default(),
+                description: stored_text(&document, self.fields.description_display).unwrap_or_default(),
                 published_at: Some(published_at),
                 score,
             });
@@ -394,8 +396,10 @@ fn schema() -> (Schema, Fields) {
     let doc_id = builder.add_text_field("doc_id", STRING | STORED);
     let url = builder.add_text_field("url", STRING | STORED);
     let host = builder.add_text_field("host", STRING | STORED);
-    let title = builder.add_text_field("title", TEXT | STORED);
-    let description = builder.add_text_field("description", TEXT | STORED);
+    let title = builder.add_text_field("title", TEXT);
+    let title_display = builder.add_text_field("title_display", STRING | STORED);
+    let description = builder.add_text_field("description", TEXT);
+    let description_display = builder.add_text_field("description_display", STRING | STORED);
     let body = builder.add_text_field("body", TEXT);
     let kind = builder.add_text_field("kind", STRING | STORED);
     let page_url = builder.add_text_field("page_url", STRING | STORED);
@@ -411,7 +415,9 @@ fn schema() -> (Schema, Fields) {
             url,
             host,
             title,
+            title_display,
             description,
+            description_display,
             body,
             kind,
             page_url,
@@ -432,7 +438,9 @@ fn add_page(writer: &mut IndexWriter, fields: Fields, page: &PendingPage) -> Res
         fields.url => page.url.clone(),
         fields.host => page.host.clone(),
         fields.title => index_text(&page.title),
+        fields.title_display => page.title.clone(),
         fields.description => index_text(&page.description),
+        fields.description_display => page.description.clone(),
         fields.body => index_text(&page.body),
         fields.kind => "page",
         fields.page_url => page.url.clone(),
@@ -460,7 +468,9 @@ fn add_media(writer: &mut IndexWriter, fields: Fields, item: &PendingMedia) -> R
     document.add_text(fields.url, item.media_url.clone());
     document.add_text(fields.host, item.page_host.clone());
     document.add_text(fields.title, index_text(&item.title));
+    document.add_text(fields.title_display, item.title.clone());
     document.add_text(fields.description, index_text(&item.description));
+    document.add_text(fields.description_display, item.description.clone());
     document.add_text(fields.body, "");
     document.add_text(fields.kind, "media");
     document.add_text(fields.page_url, item.page_url.clone());
