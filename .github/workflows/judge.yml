@@ -1,0 +1,252 @@
+name: Judge
+
+# Manual only. No push, pull_request, schedule or workflow_run trigger is defined.
+on:
+  workflow_dispatch:
+    inputs:
+      runner_label:
+        description: "Self-hosted Linux x64 runner label with enough RAM and SSD"
+        required: true
+        default: paida-large-disk
+        type: string
+      snapshot_store:
+        description: "Persistent directory containing imported snapshot versions"
+        required: true
+        default: /srv/paida2/judge-snapshots
+        type: string
+      snapshot_id:
+        description: "Optional exact imported snapshot ID; blank uses current/latest"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: paida2-judge-manual
+  cancel-in-progress: false
+
+jobs:
+  judge:
+    name: Judge search quality (Vespa retrieval, content relevance only)
+    runs-on: ${{ inputs.runner_label }}
+    timeout-minutes: 350
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_USER: paida
+          POSTGRES_PASSWORD: paida_judge_temp_only
+          POSTGRES_DB: paida2_judge
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U paida -d paida2_judge"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 60
+    env:
+      PGPASSWORD: paida_judge_temp_only
+      PAIDA_VESPA_URL: http://127.0.0.1:8080
+      PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
+      SNAPSHOT_STORE: ${{ inputs.snapshot_store }}
+
+    steps:
+      - name: Checkout Paida2
+        uses: actions/checkout@v4
+
+      - name: Resolve local snapshot or latest backup artifact
+        id: snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_SNAPSHOT_ID: ${{ inputs.snapshot_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$SNAPSHOT_STORE"
+          snapshot_id="$REQUESTED_SNAPSHOT_ID"
+          if [[ -z "$snapshot_id" && -e "$SNAPSHOT_STORE/current" ]]; then
+            snapshot_id=$(basename "$(readlink -f "$SNAPSHOT_STORE/current")")
+          fi
+          if [[ -z "$snapshot_id" ]]; then
+            artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | \
+              jq -c '[.artifacts[] | select(.name | startswith("paida2-judge-snapshot-")) | select(.expired==false)] | sort_by(.created_at) | last')
+            [[ -n "$artifact" && "$artifact" != "null" ]] || {
+              echo "No imported Judge snapshot exists. Run Import Judge Snapshot first." >&2
+              exit 1
+            }
+            artifact_name=$(jq -r '.name' <<<"$artifact")
+            snapshot_id="${artifact_name#paida2-judge-snapshot-}"
+          fi
+
+          local_path="$SNAPSHOT_STORE/$snapshot_id"
+          if [[ -s "$local_path/paida2-judge-snapshot.dump" && -s "$local_path/vespa-index.tar.zst" ]]; then
+            echo "local=true" >> "$GITHUB_OUTPUT"
+            echo "run_id=" >> "$GITHUB_OUTPUT"
+          else
+            artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | \
+              jq -c --arg name "paida2-judge-snapshot-$snapshot_id" \
+              '[.artifacts[] | select(.name==$name) | select(.expired==false)] | sort_by(.created_at) | last')
+            [[ -n "$artifact" && "$artifact" != "null" ]] || {
+              echo "Snapshot $snapshot_id is not present on local disk or as a non-expired artifact." >&2
+              exit 1
+            }
+            echo "local=false" >> "$GITHUB_OUTPUT"
+            echo "run_id=$(jq -r '.workflow_run.id' <<<"$artifact")" >> "$GITHUB_OUTPUT"
+          fi
+          echo "id=$snapshot_id" >> "$GITHUB_OUTPUT"
+          echo "local_path=$local_path" >> "$GITHUB_OUTPUT"
+
+      - name: Download snapshot backup when not present on local disk
+        if: steps.snapshot.outputs.local != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: paida2-judge-snapshot-${{ steps.snapshot.outputs.id }}
+          run-id: ${{ steps.snapshot.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/paida2-judge-snapshot
+
+      - name: Select and verify immutable snapshot files
+        id: files
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.snapshot.outputs.local }}" == "true" ]]; then
+            path="${{ steps.snapshot.outputs.local_path }}"
+          else
+            path="$RUNNER_TEMP/paida2-judge-snapshot"
+          fi
+          cd "$path"
+          sha256sum --check SHA256SUMS
+          test -s paida2-judge-snapshot.dump
+          test -s vespa-index.tar.zst
+          test -s index-manifest.json
+          cat index-manifest.json
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore snapshot schema into an isolated PostgreSQL database
+        run: |
+          set -euo pipefail
+          docker run --rm --network host \
+            -e PGPASSWORD="$PGPASSWORD" \
+            postgres:19 \
+            psql -h 127.0.0.1 -U paida -d paida2_judge -v ON_ERROR_STOP=1 \
+            -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='paida_snapshot_reader') THEN CREATE ROLE paida_snapshot_reader NOLOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF; END \$\$;"
+          docker run --rm --network host \
+            -e PGPASSWORD="$PGPASSWORD" \
+            -v "${{ steps.files.outputs.path }}:/snapshot:ro" \
+            postgres:19 \
+            pg_restore -h 127.0.0.1 -U paida -d paida2_judge \
+              --exit-on-error --no-owner --no-acl \
+              /snapshot/paida2-judge-snapshot.dump
+          docker run --rm --network host \
+            -e PGPASSWORD="$PGPASSWORD" postgres:19 \
+            psql -h 127.0.0.1 -U paida -d paida2_judge -v ON_ERROR_STOP=1 \
+            -c "GRANT USAGE ON SCHEMA judge_snapshot TO paida_snapshot_reader; GRANT SELECT ON ALL TABLES IN SCHEMA judge_snapshot TO paida_snapshot_reader; ALTER ROLE paida_snapshot_reader SET default_transaction_read_only=on;"
+
+      - name: Create ephemeral SELECT-only Judge login and verify it
+        run: |
+          set -euo pipefail
+          python3 -m pip install "psycopg[binary]==3.2.*"
+          READER_PASSWORD="$(python3 tools/create_judge_reader.py)"
+          echo "::add-mask::$READER_PASSWORD"
+          export JUDGE_DATABASE_URL="postgresql://paida_judge_reader:${READER_PASSWORD}@127.0.0.1:5432/paida2_judge"
+          python3 tools/verify_judge_reader.py
+          echo "JUDGE_DATABASE_URL=$JUDGE_DATABASE_URL" >> "$GITHUB_ENV"
+
+      - name: Restore persistent Vespa index and start E5 inference
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/vespa-var" "$SNAPSHOT_STORE/embedding-cache"
+          tar --zstd -xf "${{ steps.files.outputs.path }}/vespa-index.tar.zst" \
+            -C "$RUNNER_TEMP/vespa-var"
+          docker rm -f paida2-judge-vespa paida2-judge-embeddings >/dev/null 2>&1 || true
+          docker run -d --name paida2-judge-vespa --hostname vespa --privileged \
+            --ulimit nofile=65535:65535 \
+            -p 8080:8080 -p 19071:19071 \
+            -v "$RUNNER_TEMP/vespa-var:/opt/vespa/var" \
+            vespaengine/vespa:8.763.13
+          docker run -d --name paida2-judge-embeddings \
+            -p 8081:80 \
+            -v "$SNAPSHOT_STORE/embedding-cache:/data" \
+            ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
+            --model-id intfloat/multilingual-e5-small --max-client-batch-size 32
+          vespa_ok=0
+          embed_ok=0
+          for attempt in $(seq 1 180); do
+            curl -fsS http://127.0.0.1:8080/state/v1/health >/dev/null && vespa_ok=1 || true
+            curl -fsS http://127.0.0.1:8081/health >/dev/null && embed_ok=1 || true
+            if [[ "$vespa_ok" == "1" && "$embed_ok" == "1" ]]; then break; fi
+            sleep 10
+          done
+          test "$vespa_ok" = "1"
+          test "$embed_ok" = "1"
+
+      - name: Install content Judge model (CPU) and dependencies
+        env:
+          HF_HOME: ${{ inputs.snapshot_store }}/huggingface-cache
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install "psycopg[binary]==3.2.*" zstandard requests sentence-transformers
+          python3 -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Restore previous judged report/checkpoint
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          artifact="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | \
+            jq -c '[.artifacts[] | select(.name=="paida2-judged-report" and .expired==false)] | sort_by(.created_at) | last')"
+          if [[ -n "$artifact" && "$artifact" != "null" ]]; then
+            echo "run_id=$(jq -r '.workflow_run.id' <<<"$artifact")" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download previous judged scores
+        if: steps.previous.outputs.run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: paida2-judged-report
+          run-id: ${{ steps.previous.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: previous
+
+      - name: Retrieve Vespa top-five results for every evaluation query
+        run: |
+          python3 tools/judge_search.py \
+            --database-url "$JUDGE_DATABASE_URL" \
+            --vespa-url "$PAIDA_VESPA_URL" \
+            --embedding-url "$PAIDA_EMBEDDING_URL" \
+            --queries queries/judge.tsv
+
+      - name: Judge document content and generate quality report
+        env:
+          OMP_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+        run: python3 tools/judge.py
+
+      - name: Upload judged report and resumable content scores
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-judged-report
+          path: |
+            judged/judged.md
+            judged/summary.md
+            judged/scores.json
+            judged/judged.json
+            judged/snapshot.json
+            report/results.json
+            report/snapshot.json
+          if-no-files-found: error
+          compression-level: 6
+          retention-days: 90
+
+      - name: Stop temporary inference services
+        if: always()
+        run: |
+          docker rm -f paida2-judge-embeddings paida2-judge-vespa >/dev/null 2>&1 || true

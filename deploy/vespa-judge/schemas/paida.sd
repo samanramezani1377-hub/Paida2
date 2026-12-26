@@ -1,0 +1,107 @@
+schema paida {
+    document paida {
+        field doc_type type string {
+            indexing: attribute | summary
+            attribute: fast-search
+        }
+        field url type string {
+            indexing: summary | attribute
+            attribute: fast-search
+        }
+        field host type string {
+            indexing: summary | attribute
+            attribute: fast-search
+        }
+        field title type string {
+            indexing: summary | index
+            index: enable-bm25
+        }
+        field title_display type string {
+            indexing: summary
+        }
+        field description type string {
+            indexing: summary | index
+            index: enable-bm25
+        }
+        field description_display type string {
+            indexing: summary
+        }
+        field body type string {
+            indexing: index
+            index: enable-bm25
+        }
+        field language type string {
+            indexing: attribute | summary
+        }
+        field page_url type string {
+            indexing: summary | attribute
+        }
+        field thumbnail_url type string {
+            indexing: summary
+        }
+        field duration type string {
+            indexing: summary | attribute
+        }
+        field media_type type string {
+            indexing: attribute | summary
+            attribute: fast-search
+        }
+        field active type bool {
+            indexing: attribute | summary
+            attribute: fast-search
+        }
+        field width type int {
+            indexing: attribute | summary
+        }
+        field height type int {
+            indexing: attribute | summary
+        }
+        field fetched_at type long {
+            indexing: attribute | summary
+            attribute: fast-search
+        }
+        field published_at type long {
+            indexing: attribute | summary
+            attribute: fast-search
+        }
+        field quality type float {
+            indexing: attribute | summary
+        }
+        field spam_risk type float {
+            indexing: attribute | summary
+        }
+        field authority type float {
+            indexing: attribute | summary
+        }
+        field duplicate_fingerprint type long {
+            indexing: attribute | summary
+        }
+        field embedding type tensor<float>(x[384]) {
+            indexing: attribute | index
+            attribute {
+                distance-metric: angular
+            }
+            index {
+                hnsw {
+                    max-links-per-node: 16
+                    neighbors-to-explore-at-insert: 200
+                }
+            }
+        }
+    }
+
+    rank-profile default {
+        first-phase {
+            expression: bm25(title) * 2.5 + bm25(description) * 1.5 + bm25(body) + attribute(quality) * 0.25 - attribute(spam_risk) * 0.5
+        }
+    }
+
+    rank-profile hybrid inherits default {
+        inputs {
+            query(q_embedding) tensor<float>(x[384])
+        }
+        first-phase {
+            expression: bm25(title) * 2.5 + bm25(description) * 1.5 + bm25(body) + closeness(field, embedding) * 2.0 + attribute(quality) * 0.25 - attribute(spam_risk) * 0.5
+        }
+    }
+}
