@@ -51,28 +51,22 @@ fn normalize_site_filter(raw: Option<&str>) -> Result<Option<String>, String> {
     if raw.len() > 253 || raw.chars().any(char::is_whitespace) {
         return Err("site must be a hostname without spaces".into());
     }
-    let candidate = if raw.starts_with("https://") || raw.starts_with("http://") {
-        raw.to_owned()
+    let lower = raw.to_ascii_lowercase();
+    let authority = if lower.starts_with("https://") {
+        &raw[8..]
+    } else if lower.starts_with("http://") {
+        &raw[7..]
     } else {
-        format!("https://{raw}")
-    };
-    let parsed = Url::parse(&candidate).map_err(|_| "site must be a valid hostname".to_owned())?;
-    let default_port = match parsed.scheme() {
-        "https" => Some(443),
-        "http" => Some(80),
-        _ => None,
-    };
-    if !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.port().is_some_and(|port| Some(port) != default_port)
-        || !parsed.path().trim_matches('/').is_empty()
-        || parsed.query().is_some()
-        || parsed.fragment().is_some()
-    {
-        return Err(
-            "site accepts a hostname only, without a non-default port, path or credentials".into(),
-        );
+        raw
     }
+    .trim_end_matches('/');
+    if authority.is_empty()
+        || authority.chars().any(|c| matches!(c, '/' | '?' | '#' | '@' | ':'))
+    {
+        return Err("site accepts a hostname only, without port, path or credentials".into());
+    }
+    let parsed = Url::parse(&format!("https://{authority}"))
+        .map_err(|_| "site must be a valid hostname".to_owned())?;
     let host = parsed
         .host_str()
         .ok_or_else(|| "site must contain a hostname".to_owned())?
@@ -80,13 +74,13 @@ fn normalize_site_filter(raw: Option<&str>) -> Result<Option<String>, String> {
         .to_ascii_lowercase();
     if host.is_empty()
         || host.parse::<IpAddr>().is_ok()
-        || !host.split('.').all(|label| {
-            !label.is_empty()
+        || !host
+            .split('.')
+            .all(|label| !label.is_empty()
                 && label.len() <= 63
                 && !label.starts_with('-')
                 && !label.ends_with('-')
-                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-        })
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
     {
         return Err("site must be a DNS hostname, not an IP address".into());
     }
