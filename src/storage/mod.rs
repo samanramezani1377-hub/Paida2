@@ -660,6 +660,10 @@ impl Storage {
         &self, username: &str, login_hash: &str, session_hash: &str, now: i64, expires_at: i64
     ) -> Result<Option<i64>> {
         let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "DELETE FROM admin_sessions WHERE expires_at < $1 - 7 * 86400
+             OR revoked_at < $1 - 7 * 86400"
+        ).bind(now).execute(&mut *tx).await?;
         let account_id: Option<i64> = sqlx::query_scalar(
             "SELECT id FROM admin_accounts WHERE username=$1 AND login_token_hash=$2 AND active=TRUE FOR UPDATE"
         ).bind(username).bind(login_hash).fetch_optional(&mut *tx).await?;
