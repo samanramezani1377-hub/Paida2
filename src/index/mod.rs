@@ -348,18 +348,43 @@ impl SearchIndex {
                 }
             }
             let quality = fields.get("quality").and_then(Value::as_f64).unwrap_or(0.5) as f32;
-            let page_spam = fields.get("page_spam").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-            let page_spam_scored = fields.get("page_spam_scored").and_then(Value::as_bool).unwrap_or(false);
-            let site_spam = fields.get("site_spam").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-            let site_quality = fields.get("site_quality").and_then(Value::as_f64).unwrap_or(0.5) as f32;
-            let trusted = fields.get("trusted").and_then(Value::as_bool).unwrap_or(false);
+            let page_spam = fields
+                .get("page_spam")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0) as f32;
+            let page_spam_scored = fields
+                .get("page_spam_scored")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let site_spam = fields
+                .get("site_spam")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0) as f32;
+            let site_quality = fields
+                .get("site_quality")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.5) as f32;
+            let trusted = fields
+                .get("trusted")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let spam_factor = legacy_spam_rank_factor(
-                fields.get("host").and_then(Value::as_str).unwrap_or_default(),
-                page_spam, page_spam_scored, site_spam, quality, site_quality,
-                trusted, about_subject,
+                fields
+                    .get("host")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                page_spam,
+                page_spam_scored,
+                site_spam,
+                quality,
+                site_quality,
+                trusted,
+                about_subject,
             );
-            let authority_multiplier = fields.get("authority_multiplier")
-                .and_then(Value::as_f64).unwrap_or(1.0) as f32;
+            let authority_multiplier = fields
+                .get("authority_multiplier")
+                .and_then(Value::as_f64)
+                .unwrap_or(1.0) as f32;
             let freshness_multiplier = if news_only || time_sensitive {
                 let title = field_string(fields, "title_display");
                 // The imported Paida 1 published_at field is Unix seconds; its
@@ -377,7 +402,8 @@ impl SearchIndex {
                 spam_rank_factor: spam_factor,
                 authority_multiplier,
                 freshness_multiplier,
-            }.score();
+            }
+            .score();
             let body = field_string(fields, "body");
             let host = field_string(fields, "host");
             let title = field_string(fields, "title_display");
@@ -404,7 +430,12 @@ impl SearchIndex {
         let mut seen_titles = HashSet::new();
         let mut deduplicated = Vec::with_capacity(ranked.len());
         for item in ranked {
-            let site = item.1.host.strip_prefix("www.").unwrap_or(&item.1.host).to_owned();
+            let site = item
+                .1
+                .host
+                .strip_prefix("www.")
+                .unwrap_or(&item.1.host)
+                .to_owned();
             let title = item.1.title.trim().to_owned();
             if !title.is_empty() && !seen_titles.insert((site, title)) {
                 continue;
@@ -417,7 +448,11 @@ impl SearchIndex {
         let mut preferred = Vec::new();
         let mut deferred = Vec::new();
         for (score, hit) in deduplicated {
-            let site = hit.host.strip_prefix("www.").unwrap_or(&hit.host).to_owned();
+            let site = hit
+                .host
+                .strip_prefix("www.")
+                .unwrap_or(&hit.host)
+                .to_owned();
             let count = per_site.entry(site).or_default();
             if *count < 2 {
                 *count += 1;
@@ -428,7 +463,11 @@ impl SearchIndex {
         }
         let needed = limit.clamp(1, 100).saturating_sub(preferred.len());
         preferred.extend(deferred.into_iter().take(needed));
-        Ok(preferred.into_iter().take(limit.clamp(1, 100)).map(|(_, hit)| hit).collect())
+        Ok(preferred
+            .into_iter()
+            .take(limit.clamp(1, 100))
+            .map(|(_, hit)| hit)
+            .collect())
     }
 
     pub async fn search_media(
@@ -477,9 +516,18 @@ impl SearchIndex {
                 description: field_string(fields, "description_display"),
                 width: fields.get("width").and_then(Value::as_u64),
                 height: fields.get("height").and_then(Value::as_u64),
-                score: (child.get("relevance").and_then(Value::as_f64).unwrap_or(0.0) as f32)
-                    * fields.get("spam_rank_factor").and_then(Value::as_f64).unwrap_or(1.0) as f32
-                    * fields.get("authority_multiplier").and_then(Value::as_f64).unwrap_or(1.0) as f32,
+                score: (child
+                    .get("relevance")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0) as f32)
+                    * fields
+                        .get("spam_rank_factor")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(1.0) as f32
+                    * fields
+                        .get("authority_multiplier")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(1.0) as f32,
             });
         }
         Ok(hits)
