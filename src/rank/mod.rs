@@ -1,4 +1,5 @@
 pub mod duplicates;
+pub mod freshness;
 pub mod graph;
 
 use std::collections::HashMap;
