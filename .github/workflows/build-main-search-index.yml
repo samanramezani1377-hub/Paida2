@@ -230,7 +230,12 @@ jobs:
           cd "$RUNNER_TEMP/snapshot"
           sha256sum source-dataset.dump vespa-index.tar.zst index-manifest.json source-artifacts.json extracted-manifest.json > SHA256SUMS
           sha256sum --check SHA256SUMS
+          # Keep a complete local bundle beside the resumable Vespa state. Judge
+          # can use this copy after GitHub artifact retention expires.
+          persistent_dir="$INDEX_STORE/$(cat snapshot-id.txt)"
+          cp source-dataset.dump vespa-index.tar.zst index-manifest.json source-artifacts.json extracted-manifest.json SHA256SUMS "$persistent_dir/"
           snapshot_id=$(cat snapshot-id.txt)
+          ln -sfn "$snapshot_id" "$INDEX_STORE/current"
           echo "id=$snapshot_id" >> "$GITHUB_OUTPUT"
       - name: Publish the primary search-index bundle for Paida2 runtime and manual Judge evaluation
         uses: actions/upload-artifact@v4
