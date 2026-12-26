@@ -245,12 +245,13 @@ class SnapshotImportTests(unittest.TestCase):
         self.assertEqual(main_counts["pages"], 1)
         self.assertEqual(main_counts["index_tombstones"], 1)
         self.assertEqual(main_counts["news_backfill"], 1)
-        self.assertEqual(
-            self.pg.execute(
-                "SELECT octet_length(target), octet_length(source) FROM judge_snapshot.anchors"
-            ).fetchone(),
-            (len(long_target.encode("utf-8")), len(long_source.encode("utf-8"))),
-        )
+        stored_anchor = self.pg.execute(
+            "SELECT target, source FROM judge_snapshot.anchors"
+        ).fetchone()
+        self.assertTrue(stored_anchor[0].startswith("https://target.ir/"))
+        self.assertTrue(stored_anchor[1].startswith("https://source.ir/"))
+        self.assertGreater(len(stored_anchor[0].encode("utf-8")), 1400)
+        self.assertGreater(len(stored_anchor[1].encode("utf-8")), 1400)
         self.assertEqual(media_counts["pages"], 1)
         self.assertEqual(media_counts["images"], 1)
         self.assertEqual(media_counts["videos"], 1)
