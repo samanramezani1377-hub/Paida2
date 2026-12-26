@@ -11,8 +11,17 @@ use crate::process::{persian::query_terms, tokens};
 pub fn asks_about_spam_subject(raw_query: &str) -> bool {
     let normalized = format!(" {} ", query_terms(raw_query).join(" "));
     [
-        "بک لینک", "بکلینک", "رپورتاژ", "سئو", "شرط بندی",
-        "کازینو", "قمار", "ویاگرا", "سیالیس", "viagra", "cialis",
+        "بک لینک",
+        "بکلینک",
+        "رپورتاژ",
+        "سئو",
+        "شرط بندی",
+        "کازینو",
+        "قمار",
+        "ویاگرا",
+        "سیالیس",
+        "viagra",
+        "cialis",
     ]
     .iter()
     .any(|phrase| normalized.contains(&format!(" {} ", phrase)))
@@ -22,15 +31,32 @@ pub fn asks_about_spam_subject(raw_query: &str) -> bool {
 pub fn is_known_spam_host(host: &str) -> bool {
     let mut value = host.to_ascii_lowercase();
     for innocent in [
-        "specialis", "socialis", "commercialis", "officialis",
-        "financialis", "artificialis", "racialis", "provincialis",
+        "specialis",
+        "socialis",
+        "commercialis",
+        "officialis",
+        "financialis",
+        "artificialis",
+        "racialis",
+        "provincialis",
     ] {
         value = value.replace(innocent, " ");
     }
     [
-        "backlink", "1xbet", "xborobet", "shartbandi", "onlinecasino",
-        "viagra", "cialis", "levitra", "baclofen", "cymbalta", "tramadol",
-        "canadianpharm", "withoutdoctor", "withoutprescription",
+        "backlink",
+        "1xbet",
+        "xborobet",
+        "shartbandi",
+        "onlinecasino",
+        "viagra",
+        "cialis",
+        "levitra",
+        "baclofen",
+        "cymbalta",
+        "tramadol",
+        "canadianpharm",
+        "withoutdoctor",
+        "withoutprescription",
     ]
     .iter()
     .any(|mark| value.contains(mark))
@@ -54,9 +80,14 @@ pub fn legacy_spam_rank_factor(
     if about_subject && !is_known_spam_host(host) {
         page_spam = 0.0;
     }
-    let site_spam = if trusted { 0.0 } else { site_spam.clamp(0.0, 1.0) };
+    let site_spam = if trusted {
+        0.0
+    } else {
+        site_spam.clamp(0.0, 1.0)
+    };
     let spam = (1.0 - 0.9 * page_spam.powi(2)) * (1.0 - 0.5 * site_spam);
-    let quality = 1.0 + 0.2 * (page_quality.clamp(0.0, 1.0) - 0.5)
+    let quality = 1.0
+        + 0.2 * (page_quality.clamp(0.0, 1.0) - 0.5)
         + 0.2 * (site_quality.clamp(0.0, 1.0) - 0.5);
     (spam * quality).max(0.0)
 }
@@ -93,11 +124,19 @@ impl Signals {
 }
 
 fn finite_unit(value: f32) -> f32 {
-    if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 }
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 fn finite_multiplier(value: f32, default: f32, max: f32) -> f32 {
-    if value.is_finite() { value.clamp(0.0, max) } else { default }
+    if value.is_finite() {
+        value.clamp(0.0, max)
+    } else {
+        default
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -219,22 +258,16 @@ pub fn freshness_score(now: i64, published_at: Option<i64>, half_life_days: f64)
     (2.0_f64.powf(-age_days / half_life_days)).clamp(0.0, 1.0) as f32
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn legacy_spam_rank_factor_respects_trust_and_subject_queries() {
-        let penalized = legacy_spam_rank_factor(
-            "ordinary.ir", 1.0, true, 1.0, 0.5, 0.5, false, false
-        );
-        let trusted = legacy_spam_rank_factor(
-            "ordinary.ir", 1.0, true, 1.0, 0.5, 0.5, true, false
-        );
-        let subject = legacy_spam_rank_factor(
-            "ordinary.ir", 1.0, true, 1.0, 0.5, 0.5, false, true
-        );
+        let penalized =
+            legacy_spam_rank_factor("ordinary.ir", 1.0, true, 1.0, 0.5, 0.5, false, false);
+        let trusted = legacy_spam_rank_factor("ordinary.ir", 1.0, true, 1.0, 0.5, 0.5, true, false);
+        let subject = legacy_spam_rank_factor("ordinary.ir", 1.0, true, 1.0, 0.5, 0.5, false, true);
         assert!(trusted > penalized);
         assert!(subject > penalized);
         assert!(is_known_spam_host("promo-1xbet.example"));
@@ -250,7 +283,8 @@ mod tests {
             spam_rank_factor: 1.0,
             authority_multiplier: 1.0,
             freshness_multiplier: 1.0,
-        }.score();
+        }
+        .score();
         let weakly_relevant = Signals {
             relevance: 0.2,
             spam_rank_factor: 1.2,
@@ -280,7 +314,11 @@ mod tests {
             ..Signals::default()
         }.score();
         assert!(spam < clean);
-        let bad = Signals { relevance: f32::NAN, ..Signals::default() }.score();
+        let bad = Signals {
+            relevance: f32::NAN,
+            ..Signals::default()
+        }
+        .score();
         assert!(bad.is_finite());
     }
 
