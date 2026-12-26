@@ -98,15 +98,15 @@ impl Engine {
         Ok((hits, answer))
     }
 
-    async fn answer_from_hits(
-        &self,
-        query: &str,
-        hits: &[SearchHit],
-    ) -> Option<DirectAnswer> {
+    async fn answer_from_hits(&self, query: &str, hits: &[SearchHit]) -> Option<DirectAnswer> {
         if hits.is_empty() || !should_try_answer(query) {
             return None;
         }
-        let urls = hits.iter().take(5).map(|hit| hit.url.clone()).collect::<Vec<_>>();
+        let urls = hits
+            .iter()
+            .take(5)
+            .map(|hit| hit.url.clone())
+            .collect::<Vec<_>>();
         match self.storage.answer_pages(&urls).await {
             Ok(pages) => extract_direct_answer(query, &pages),
             Err(error) => {

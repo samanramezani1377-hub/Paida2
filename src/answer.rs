@@ -21,11 +21,47 @@ const AMBIGUITY_MARGIN: f32 = 0.045;
 const MAX_SOURCES: usize = 3;
 
 const STOP_WORDS: &[&str] = &[
-    "چی", "چیست", "چیه", "چه", "کجا", "کجاست", "کی", "چند", "چگونه", "چطور",
-    "آیا", "کسی", "زمانی", "چهکسی", "چهزمانی", "نام", "اسم", "لطفا",
-    "را", "از", "به", "در", "و", "یا", "با", "برای", "این", "آن", "یک",
-    "های", "ها", "ترین", "تر", "است", "هست", "بود", "شد", "شود", "میباشد",
-    "درباره", "معرفی",
+    "چی",
+    "چیست",
+    "چیه",
+    "چه",
+    "کجا",
+    "کجاست",
+    "کی",
+    "چند",
+    "چگونه",
+    "چطور",
+    "آیا",
+    "کسی",
+    "زمانی",
+    "چهکسی",
+    "چهزمانی",
+    "نام",
+    "اسم",
+    "لطفا",
+    "را",
+    "از",
+    "به",
+    "در",
+    "و",
+    "یا",
+    "با",
+    "برای",
+    "این",
+    "آن",
+    "یک",
+    "های",
+    "ها",
+    "ترین",
+    "تر",
+    "است",
+    "هست",
+    "بود",
+    "شد",
+    "شود",
+    "میباشد",
+    "درباره",
+    "معرفی",
 ];
 
 #[derive(Clone, Debug, Serialize)]
@@ -67,9 +103,9 @@ pub fn extract_direct_answer(query: &str, pages: &[PageText]) -> Option<DirectAn
             continue;
         }
         let content = format!("{}\n{}", page.description, page.body);
-        for fragment in content.split(|ch: char| {
-            matches!(ch, '.' | '!' | '?' | '؟' | '؛' | '\n' | '\r')
-        }) {
+        for fragment in
+            content.split(|ch: char| matches!(ch, '.' | '!' | '?' | '؟' | '؛' | '\n' | '\r'))
+        {
             let sentence = normalize_space(fragment);
             let length = sentence.chars().count();
             if !(MIN_SENTENCE_CHARS..=MAX_SENTENCE_CHARS).contains(&length) {
@@ -123,9 +159,10 @@ pub fn extract_direct_answer(query: &str, pages: &[PageText]) -> Option<DirectAn
 
     let mut sources = Vec::new();
     let mut seen = HashSet::new();
-    for candidate in candidates.iter().filter(|candidate| {
-        candidate.key == best.key && best.score - candidate.score <= 0.12
-    }) {
+    for candidate in candidates
+        .iter()
+        .filter(|candidate| candidate.key == best.key && best.score - candidate.score <= 0.12)
+    {
         if seen.insert(candidate.source.url.clone()) {
             sources.push(candidate.source.clone());
             if sources.len() == MAX_SOURCES {
@@ -150,7 +187,10 @@ fn meaningful_query_terms(query: &str) -> Vec<String> {
 }
 
 fn text_terms(text: &str) -> Vec<String> {
-    query_terms(text).into_iter().filter(|term| !term.is_empty()).collect()
+    query_terms(text)
+        .into_iter()
+        .filter(|term| !term.is_empty())
+        .collect()
 }
 
 fn normalize_space(text: &str) -> String {
