@@ -735,10 +735,16 @@ impl Storage {
         }
         let source = source.chars().take(80).collect::<String>();
         let message = message.chars().take(1000).collect::<String>();
-        let id: i64 = sqlx::query_scalar("INSERT INTO service_events(level,source,message,created_at) VALUES($1,$2,$3,$4) RETURNING id")
-            .bind(level).bind(source).bind(message).bind(now)
-            .fetch_one(&self.pool).await?;
-        if id % 128 == 0 {
+        let id: Option<i64> = sqlx::query_scalar(
+            "INSERT INTO service_events(level,source,message,created_at)
+             SELECT $1,$2,$3,$4
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM service_events
+                 WHERE source=$2 AND message=$3 AND created_at >= $4 - 60
+             ) RETURNING id"
+        ).bind(level).bind(source).bind(message).bind(now)
+         .fetch_optional(&self.pool).await?;
+        if id.is_some_and(|value| value % 128 == 0) {
             sqlx::query("DELETE FROM service_events WHERE created_at < $1")
                 .bind(now.saturating_sub(30 * 86_400)).execute(&self.pool).await?;
         }
