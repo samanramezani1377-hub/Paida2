@@ -895,7 +895,11 @@ mod integration_tests {
         let answer_context = storage
             .answer_pages(&[page_url.clone(), format!("{base}missing")])
             .await?;
-        assert_eq!(answer_context.len(), 1, "only selected stored pages are returned");
+        assert_eq!(
+            answer_context.len(),
+            1,
+            "only selected stored pages are returned"
+        );
         assert_eq!(answer_context[0].title, "Synthetic Paida2 page updated");
         assert_eq!(answer_context[0].body.chars().count(), 16_000);
         assert_eq!(answer_context[0].body, "آ".repeat(16_000));
