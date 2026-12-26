@@ -877,7 +877,7 @@ mod integration_tests {
         storage.set_desired_running(false, 101).await?;
         storage.initialize_crawler_autostart(102).await?;
         assert!(!storage.desired_running().await?, "a later manual stop must survive restart initialization");
-        storage.record_search_event("آزمایش جست‌وجو", "web", 0, 17, 103).await?;
+        storage.record_search_event("آزمایش جست‌وجو", "web", 0, 17, crate::engine::unix_now()).await?;
         let analytics = storage.admin_analytics(30).await?;
         assert_eq!(analytics["searches"], 1);
         assert_eq!(analytics["zero_results"], 1);
