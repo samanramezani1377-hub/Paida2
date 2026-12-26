@@ -277,7 +277,7 @@ impl Engine {
                 ))
             })
             .collect::<Vec<_>>();
-        files.sort_by(|a, b| b.0.cmp(&a.0));
+        files.sort_by_key(|item| std::cmp::Reverse(item.0));
         files.into_iter().map(|(_, item)| item).collect()
     }
 
