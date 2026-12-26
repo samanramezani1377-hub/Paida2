@@ -181,7 +181,7 @@ def page_document(row, body, embedding):
         "body": index_text(body[:100_000]), "anchor": index_text(anchor_text or ""),
         "language": "fa" if any("\\u0600" <= ch <= "\\u06ff" for ch in body[:2000]) else "und",
         "fetched_at": int(fetched_at or 0),
-        "quality": max(0.0, min(1.0, float(quality or 0) / 100.0)),
+        "quality": max(0.0, min(1.0, float(50.0 if quality is None else quality) / 100.0)),
         "spam_risk": max(0.0, min(1.0, float(spam or 0) / 100.0)),
         "spam_score_version": int(spam_score_version or 0),
         "spam_signals_version": int(spam_signals_version or 0),
