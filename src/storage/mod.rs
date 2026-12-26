@@ -1055,7 +1055,7 @@ mod integration_tests {
         // CI supplies a dedicated disposable database. Reset only Paida2's tables so
         // tests are deterministic without relying on connection-specific search_path.
         sqlx::query(
-            "TRUNCATE TABLE admin_audit, search_events, links, media, pages, crawl_queue, sitemap_registry, robots, hosts, system_meta RESTART IDENTITY CASCADE"
+            "TRUNCATE TABLE admin_sessions, admin_accounts, service_events, admin_audit, search_events, links, media, pages, crawl_queue, sitemap_registry, robots, hosts, system_meta RESTART IDENTITY CASCADE"
         )
         .execute(storage.pool())
         .await?;
@@ -1081,6 +1081,23 @@ mod integration_tests {
             .record_admin_audit("crawler.stop", serde_json::json!({}), 104)
             .await?;
         assert_eq!(storage.admin_audit(10).await?.len(), 1);
+
+        let login_token = "a".repeat(64);
+        let login_hash = crate::admin::token_digest(&login_token);
+        let account_id = storage.create_admin_account("ops-test", "admin", &login_hash, 105).await?;
+        let session_token = "b".repeat(64);
+        let session_hash = crate::admin::token_digest(&session_token);
+        let session_id = storage.create_admin_session("ops-test", &login_hash, &session_hash, 106, 106 + 43_200).await?
+            .expect("valid account credentials should create a session");
+        let principal = storage.authenticate_admin_session(&session_hash, 107).await?
+            .expect("new session should authenticate");
+        assert_eq!(principal["role"], "admin");
+        assert!(storage.revoke_admin_session(session_id, 108).await?);
+        assert!(storage.authenticate_admin_session(&session_hash, 109).await?.is_none());
+        assert!(storage.revoke_admin_account(account_id, 110).await?);
+        assert!(storage.admin_accounts().await?[0]["active"] == false);
+        storage.record_service_event("error", "integration", "synthetic failure", 111).await?;
+        assert_eq!(storage.admin_service_events(10).await?.len(), 1);
 
         let first_lock = storage
             .try_indexer_lock()
