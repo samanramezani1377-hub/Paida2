@@ -466,6 +466,37 @@ def main():
         if not snapshot:
             raise RuntimeError("no completed imported source dataset exists")
 
+        # Do not publish a deceptively complete index if the Paida 1 spam scan
+        # and its scored page/site data were not included in this immutable import.
+        audit = conn.execute("""
+            SELECT report FROM judge_snapshot.spam_audit_summary
+            WHERE snapshot_id=%s
+        """, (snapshot[0],)).fetchone()
+        if not audit:
+            raise RuntimeError("the imported dataset has no completed Spam Scan audit summary")
+        spam_page_reviews = conn.execute(
+            "SELECT COUNT(*) FROM judge_snapshot.spam_page_reviews WHERE snapshot_id=%s",
+            (snapshot[0],),
+        ).fetchone()[0]
+        spam_site_reviews = conn.execute(
+            "SELECT COUNT(*) FROM judge_snapshot.spam_site_reviews WHERE snapshot_id=%s",
+            (snapshot[0],),
+        ).fetchone()[0]
+        page_score_counts = conn.execute("""
+            SELECT COUNT(*), COUNT(spam_score), COUNT(quality_score), COUNT(signals)
+            FROM judge_snapshot.pages
+            WHERE body_z IS NOT NULL AND octet_length(body_z)>0
+        """).fetchone()
+        site_rating_count = conn.execute(
+            "SELECT COUNT(*) FROM judge_snapshot.site_ratings"
+        ).fetchone()[0]
+        if page_score_counts[0] and page_score_counts[1] == 0:
+            raise RuntimeError("no stored page spam scores were imported; refusing to build an unscored index")
+        if site_rating_count == 0:
+            raise RuntimeError("no site spam/quality ratings were imported; refusing to omit site-level ranking")
+        if spam_page_reviews == 0 and spam_site_reviews == 0:
+            raise RuntimeError("Spam Scan audit has no page or site review records")
+
         state = read_state(args.state_file, snapshot[0])
         decompressor = zstandard.ZstdDecompressor()
         pages = run_pages(
@@ -489,6 +520,13 @@ def main():
             "vespa_media_count": vespa_count(session, args.vespa_url, "media"),
             "source_row_counts": snapshot[2],
             "source_summary": snapshot[3],
+            "spam_audit_summary": audit[0],
+            "spam_page_reviews": spam_page_reviews,
+            "spam_site_reviews": spam_site_reviews,
+            "pages_with_spam_scores": page_score_counts[1],
+            "pages_with_quality_scores": page_score_counts[2],
+            "pages_with_raw_spam_signals": page_score_counts[3],
+            "site_rating_records": site_rating_count,
             "spam_model": "Paida1 spam::rank_factor v3 (imported page/site scores)",
             "ranking_signals": ["page_spam", "site_spam", "page_quality", "site_quality",
                 "trusted", "spam_signals", "inbound_sites", "authority_multiplier",
