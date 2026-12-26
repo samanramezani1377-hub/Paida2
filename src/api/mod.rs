@@ -1,9 +1,12 @@
-use std::sync::Arc;\n\nuse axum::body::Body;\nuse tokio_util::io::ReaderStream;
+use std::sync::Arc;
+
+use axum::body::Body;
+use tokio_util::io::ReaderStream;
 
 use axum::{
     Json, Router,
-    extract::{Query, State},
-    http::{HeaderMap, StatusCode, header::AUTHORIZATION},
+    extract::{Path as AxumPath, Query, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header::{AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_TYPE}},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
@@ -76,8 +79,11 @@ pub fn router(engine: Arc<Engine>) -> Router {
         .route("/admin/queue", get(admin_queue))
         .route("/admin/resources", get(admin_resources))
         .route("/admin/backups", get(admin_backups))
-        .route("/admin/backups/create", post(admin_backup_create))\n        .route("/admin/backups/{name}", get(admin_backup_download))\n        .route("/admin/backups/{name}/delete", post(admin_backup_delete))
-        .route("/admin/session", post(admin_session_login))\n        .route("/admin/session/logout", post(admin_session_logout))
+        .route("/admin/backups/create", post(admin_backup_create))
+        .route("/admin/backups/{name}", get(admin_backup_download))
+        .route("/admin/backups/{name}/delete", post(admin_backup_delete))
+        .route("/admin/session", post(admin_session_login))
+        .route("/admin/session/logout", post(admin_session_logout))
         .route("/admin/accounts", get(admin_accounts).post(admin_account_create))
         .route("/admin/accounts/{id}", post(admin_account_revoke))
         .route("/admin/sessions", get(admin_sessions))
