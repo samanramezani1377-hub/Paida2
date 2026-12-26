@@ -543,6 +543,7 @@
           try { sessionStorage.setItem("paida-admin-token", state.token); } catch (_) {}
           showApp();
           render(data);
+          await Promise.all([refreshAnalytics(), refreshAudit()]);
           setNotice("", false);
           startPolling();
         } catch (error) {
