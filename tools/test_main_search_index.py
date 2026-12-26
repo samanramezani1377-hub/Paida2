@@ -41,7 +41,7 @@ class MainSearchIndexSignalTests(unittest.TestCase):
             "https://example.ir/page", "example.ir", "کاربران", "توضیح",
             b"compressed", None, 123, 80, 20, 42,
             0.7, 10, 70, 2, 3, 100, False, "healthy", 120,
-            "0102030405060708", 4, "لینک ورودی معتبر",
+            "0102030405060708", 4, "لینک ورودی معتبر", 3, 2,
         )
         doc = page_document(row, "متن فارسی برای تست", [0.0] * 384)["fields"]
         self.assertEqual(doc["spam_signals"], list(bytes.fromhex("0102030405060708")))
@@ -49,6 +49,8 @@ class MainSearchIndexSignalTests(unittest.TestCase):
         self.assertEqual(doc["authority_multiplier"], legacy_authority_multiplier(4))
         self.assertIn("لینک", doc["anchor"])
         self.assertEqual(doc["availability"], "healthy")
+        self.assertEqual(doc["spam_score_version"], 3)
+        self.assertEqual(doc["spam_signals_version"], 2)
         self.assertIn("example", doc["domain"])
 
     def test_persian_analyzer_keeps_surface_stem_and_compound_parts(self):
