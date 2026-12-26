@@ -3,7 +3,6 @@ on:
   push:
     branches: [main]
     paths:
-      - ".github/workflows/import-judge-snapshot.yml"
       - "tools/fetch_paida_artifacts.py"
       - "tools/import_paida_snapshot.py"
       - "migrations/0003_judge_snapshot.sql"
@@ -94,7 +93,7 @@ jobs:
         id: reuse
         run: |
           set -euo pipefail
-          python3 - "$RUNNER_TEMP/current-source-plan.json" "$RUNNER_TEMP/cached-source" "$RUNNER_TEMP/paida-source" "$GITHUB_OUTPUT" "${{ steps.cache.outputs.found }}" <<'PY'
+          python3 - "$RUNNER_TEMP/current-source-plan.json" "$RUNNER_TEMP/paida-source" "$RUNNER_TEMP/paida-source" "$GITHUB_OUTPUT" "${{ steps.cache.outputs.found }}" <<'PY'
           import json, pathlib, sys
           plan_path, cache_root, output_root, output_file, found = sys.argv[1:]
           if found != "true":
