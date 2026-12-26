@@ -114,9 +114,7 @@ impl Storage {
     /// Acquire a database-wide transactional lock for the Vespa indexer.
     /// Keeping this transaction open across a feed batch serializes all app replicas,
     /// so a delayed older feed cannot overwrite a newer completed feed.
-    pub async fn try_indexer_lock(
-        &self,
-    ) -> Result<Option<sqlx::Transaction<'_, sqlx::Postgres>>> {
+    pub async fn try_indexer_lock(&self) -> Result<Option<sqlx::Transaction<'_, sqlx::Postgres>>> {
         let mut transaction = self.pool.begin().await?;
         let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
             .bind(0x5041_4944_4149_4E44_i64)
