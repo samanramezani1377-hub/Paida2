@@ -891,3 +891,26 @@ async fn admin_stop(State(state): State<ApiState>, headers: HeaderMap) -> Respon
         Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
     }
 }
+
+
+#[cfg(test)]
+mod site_filter_tests {
+    use super::normalize_site_filter;
+
+    #[test]
+    fn site_filter_normalizes_dns_hostnames() {
+        assert_eq!(
+            normalize_site_filter(Some("HTTPS://WWW.Example.COM/")).unwrap(),
+            Some("www.example.com".to_owned())
+        );
+        assert_eq!(normalize_site_filter(Some("")).unwrap(), None);
+        assert_eq!(normalize_site_filter(None).unwrap(), None);
+    }
+
+    #[test]
+    fn site_filter_rejects_paths_ports_and_ip_addresses() {
+        assert!(normalize_site_filter(Some("example.com/path")).is_err());
+        assert!(normalize_site_filter(Some("example.com:8443")).is_err());
+        assert!(normalize_site_filter(Some("127.0.0.1")).is_err());
+    }
+}
