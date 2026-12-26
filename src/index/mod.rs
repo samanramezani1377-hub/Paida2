@@ -7,8 +7,9 @@ use sha2::{Digest, Sha256};
 use crate::{
     process::persian::index_text,
     rank::{
-        Signals, analyze_content, duplicates::fingerprint as duplicate_fingerprint,
-        freshness_score, hamming_distance,
+        Signals, analyze_content, asks_about_spam_subject,
+        duplicates::fingerprint as duplicate_fingerprint, freshness_score, hamming_distance,
+        legacy_spam_rank_factor,
     },
     storage::{PendingMedia, PendingPage, Storage},
 };
@@ -311,27 +312,35 @@ impl SearchIndex {
                 .get("relevance")
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0) as f32;
-            let quality = fields.get("quality").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-            let spam = fields
-                .get("spam_risk")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0) as f32;
+            let quality = fields.get("quality").and_then(Value::as_f64).unwrap_or(0.5) as f32;
+            let page_spam = fields.get("page_spam").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+            let page_spam_scored = fields.get("page_spam_scored").and_then(Value::as_bool).unwrap_or(false);
+            let site_spam = fields.get("site_spam").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+            let site_quality = fields.get("site_quality").and_then(Value::as_f64).unwrap_or(0.5) as f32;
+            let trusted = fields.get("trusted").and_then(Value::as_bool).unwrap_or(false);
+            let spam_factor = legacy_spam_rank_factor(
+                fields.get("host").and_then(Value::as_str).unwrap_or_default(),
+                page_spam, page_spam_scored, site_spam, quality, site_quality,
+                trusted, asks_about_spam_subject(raw_query),
+            );
+            let authority_multiplier = fields.get("authority_multiplier")
+                .and_then(Value::as_f64).unwrap_or(1.0) as f32;
+            let freshness_multiplier = if news_only {
+                match published_at {
+                    Some(published) if published <= now => {
+                        0.5 + freshness_score(now, Some(published), 14.0)
+                    }
+                    _ => 1.0,
+                }
+            } else {
+                1.0
+            };
             let score = Signals {
                 relevance: normalize_relevance(relevance),
-                page_quality: quality,
-                site_authority: fields
-                    .get("authority")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0) as f32,
-                freshness: if news_only {
-                    freshness_score(now, published_at, 14.0)
-                } else {
-                    0.0
-                },
-                spam_risk: spam,
-                availability: 1.0,
-            }
-            .score();
+                spam_rank_factor: spam_factor,
+                authority_multiplier,
+                freshness_multiplier,
+            }.score();
             let body = field_string(fields, "body");
             ranked.push((
                 score,
@@ -405,10 +414,9 @@ impl SearchIndex {
                 description: field_string(fields, "description_display"),
                 width: fields.get("width").and_then(Value::as_u64),
                 height: fields.get("height").and_then(Value::as_u64),
-                score: child
-                    .get("relevance")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0) as f32,
+                score: (child.get("relevance").and_then(Value::as_f64).unwrap_or(0.0) as f32)
+                    * fields.get("spam_rank_factor").and_then(Value::as_f64).unwrap_or(1.0) as f32
+                    * fields.get("authority_multiplier").and_then(Value::as_f64).unwrap_or(1.0) as f32,
             });
         }
         Ok(hits)
