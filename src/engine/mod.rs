@@ -274,6 +274,7 @@ impl Engine {
                 Ok(_) => {}
                 Err(err) => {
                     error!(error = %err, "index maintenance failed; PostgreSQL outbox retained for retry");
+                    let _ = self.storage.record_service_event("error", "indexer", &err.to_string(), unix_now()).await;
                     time::sleep(Duration::from_secs(2)).await;
                 }
             }
@@ -295,6 +296,7 @@ impl Engine {
                 Ok(count) => info!(completed = count, "crawl batch completed"),
                 Err(err) => {
                     error!(error = %err, "crawler batch failed");
+                    let _ = self.storage.record_service_event("error", "crawler", &err.to_string(), unix_now()).await;
                     time::sleep(Duration::from_secs(2)).await;
                 }
             }
