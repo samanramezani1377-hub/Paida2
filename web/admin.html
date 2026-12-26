@@ -169,6 +169,8 @@
         <button class="nav-link" type="button" data-target="index"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16M4 12h16M4 19h16"/><circle cx="8" cy="5" r="1.5" fill="currentColor"/><circle cx="16" cy="12" r="1.5" fill="currentColor"/></svg>ایندکس و رسانه</button>
         <button class="nav-link" type="button" data-target="analytics">آمار جست‌وجو</button>
         <button class="nav-link" type="button" data-target="audit">تاریخچه مدیریتی</button>
+        <button class="nav-link" type="button" data-target="events">گزارش سرویس</button>
+        <button class="nav-link" type="button" data-target="resources">منابع سیستم</button>
         <button class="nav-link" type="button" data-target="backup"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4v6h6M20 20v-6h-6"/><path d="M5.5 15a7 7 0 0 0 12 2L20 14M4 10l2.5-3a7 7 0 0 1 12 2"/></svg>پشتیبان‌گیری</button>
       </nav>
       <div class="sidebar-bottom">Paida2 · کنترل عملیاتی مستقل<br>اطلاعات از PostgreSQL و سرویس‌های زنده دریافت می‌شود.</div>
@@ -194,6 +196,10 @@
             <div id="updatedAt" class="updated">هنوز به‌روزرسانی نشده است</div>
           </div>
           <p id="globalNotice" class="notice" role="status" aria-live="polite" hidden></p>
+          <article id="alertsPanel" class="panel" hidden style="margin-bottom:16px">
+            <div class="panel-head"><div><h3>هشدارهای عملیاتی</h3><p>هشدارها از سلامت سرویس‌ها و وضعیت صف به‌صورت زنده محاسبه می‌شوند.</p></div></div>
+            <div id="alertsList" class="detail-list"></div>
+          </article>
 
           <div class="section-title"><div><h2>سلامت سرویس‌ها</h2><p>وضعیت اتصال واقعی به اجزای اصلی Paida2</p></div></div>
           <div class="health-grid">
@@ -248,6 +254,10 @@
               </div>
             </article>
           </div>
+          <article class="panel" style="margin-top:14px">
+            <div class="panel-head"><div><h3>جزئیات کارهای صف</h3><p>۱۰۰ کار اول؛ شامل URL، اولویت، تلاش‌ها و آخرین خطا</p></div><button id="queueRefresh" class="primary-button" type="button">به‌روزرسانی صف</button></div>
+            <div class="table-wrap"><table><thead><tr><th>URL</th><th>نوع</th><th>اولویت</th><th>تلاش</th><th>وضعیت/خطا</th></tr></thead><tbody id="queueRows"><tr><td colspan="5">در حال دریافت…</td></tr></tbody></table></div>
+          </article>
         </section>
 
         <section id="index">
@@ -291,14 +301,29 @@
           <div class="section-title"><div><h2>تاریخچه مدیریتی</h2><p>ثبت تغییر وضعیت‌های حساس از پنل</p></div></div>
           <div class="panel"><div class="table-wrap"><table><thead><tr><th>زمان</th><th>مدیر</th><th>عملیات</th><th>جزئیات</th></tr></thead><tbody id="auditRows"><tr><td colspan="4">در حال دریافت…</td></tr></tbody></table></div></div>
         </section>
+        <section id="events">
+          <div class="section-title"><div><h2>گزارش سرویس و خطاها</h2><p>خطاهای ثبت‌شدهٔ crawler، indexer و عملیات پشتیبان‌گیری؛ بدون ذخیرهٔ توکن یا بدنهٔ درخواست</p></div><button id="eventsRefresh" class="primary-button" type="button">به‌روزرسانی</button></div>
+          <div class="panel"><div class="table-wrap"><table><thead><tr><th>زمان</th><th>سطح</th><th>بخش</th><th>پیام</th></tr></thead><tbody id="eventRows"><tr><td colspan="4">در حال دریافت…</td></tr></tbody></table></div></div>
+        </section>
+        <section id="resources">
+          <div class="section-title"><div><h2>منابع سیستم</h2><p>اطلاعات میزبان لینوکسی از /proc؛ در محیط‌های دیگر فیلدهای پشتیبانی‌نشده خالی می‌مانند.</p></div></div>
+          <div class="metric-grid">
+            <article class="metric-card"><div class="metric-label">کل حافظه میزبان</div><div id="resource-total" class="metric-value">—</div></article>
+            <article class="metric-card"><div class="metric-label">حافظه در دسترس</div><div id="resource-available" class="metric-value">—</div></article>
+            <article class="metric-card"><div class="metric-label">RAM مصرفی فرایند Paida</div><div id="resource-rss" class="metric-value">—</div></article>
+            <article class="metric-card"><div class="metric-label">Load Average (۱ / ۵ / ۱۵ دقیقه)</div><div id="resource-load" class="metric-value" style="font-size:19px">—</div></article>
+          </div>
+        </section>
         <section id="backup">
           <div class="section-title"><div><h2>پشتیبان‌گیری</h2><p>فایل‌های چرخشی PostgreSQL که توسط خود Paida2 ساخته می‌شوند</p></div></div>
           <article class="panel">
+            <div class="control-actions" style="margin-bottom:14px"><button id="backupCreate" class="primary-button" type="button">ساخت پشتیبان همین حالا</button><button id="backupRefresh" class="icon-button" type="button" aria-label="به‌روزرسانی فهرست پشتیبان">↻</button></div>
             <div class="backup-card">
               <div class="backup-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 17v3h16v-3"/></svg></div>
               <div class="backup-copy"><strong id="backup-title">در انتظار دریافت وضعیت پشتیبان</strong><span id="backup-detail">—</span><span id="backup-meta">—</span></div>
             </div>
-            <p class="progress-note" style="margin-top:13px">نمایش این قسمت فقط فرادادهٔ فایل‌های موجود در پوشهٔ backup است. ساخت و اعتبارسنجی فایل هنگام اجرای عملیات پشتیبان‌گیری انجام می‌شود؛ این صفحه عملیات restore یا حذف فایل را اجرا نمی‌کند.</p>
+            <div class="table-wrap" style="margin-top:18px"><table><thead><tr><th>نام فایل</th><th>حجم</th><th>تاریخ</th><th>عملیات</th></tr></thead><tbody id="backupRows"><tr><td colspan="4">در حال دریافت…</td></tr></tbody></table></div>
+            <p class="progress-note" style="margin-top:13px">Restore مستقیم روی دیتابیس فعال عمداً غیرفعال است تا اطلاعات موجود بازنویسی نشود. برای بازیابی، از فرمان CLI و یک دیتابیس خالی استفاده کنید. حذف فایل نیز فقط پس از تأیید انجام می‌شود.</p>
           </article>
         </section>
 
