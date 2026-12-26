@@ -184,7 +184,9 @@ fn stem_word(word: &str) -> String {
             return base.to_owned();
         }
     }
-    if let Some(base) = joined.strip_suffix("تر") && COMPARATIVE_BASES.contains(&base) {
+    if let Some(base) = joined.strip_suffix("تر")
+        && COMPARATIVE_BASES.contains(&base)
+    {
         return base.to_owned();
     }
     // Linking yeh in compounds such as راهنمای or هوای; avoid گوشی/ایرانی.
