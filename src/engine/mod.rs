@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::Result;
@@ -14,6 +14,7 @@ use crate::{
     answer::{DirectAnswer, extract_direct_answer, should_try_answer},
     crawl::{self, FetchLimits, Fetcher},
     index::{SearchHit, SearchIndex},
+    scheduler::{AdaptiveBudget, ResourceGovernor, SearchLoadGuard},
     storage::{Storage, StorageStats},
 };
 
@@ -32,6 +33,7 @@ pub struct Engine {
     pub index: Arc<SearchIndex>,
     pub control: Arc<EngineControl>,
     fetcher: Fetcher,
+    governor: Arc<ResourceGovernor>,
 }
 
 impl Engine {
@@ -60,7 +62,16 @@ impl Engine {
             index,
             control,
             fetcher: Fetcher::new(fetch_limits),
+            governor: Arc::new(ResourceGovernor::new()),
         })
+    }
+
+    pub fn search_load_guard(&self) -> SearchLoadGuard {
+        self.governor.search_guard()
+    }
+
+    pub fn adaptive_budget(&self) -> AdaptiveBudget {
+        self.governor.budget()
     }
 
     pub async fn search(&self, query: &str, offset: usize, limit: usize) -> Result<Vec<SearchHit>> {
@@ -391,14 +402,21 @@ impl Engine {
         }))
     }
 
-    /// The indexer is asynchronous and independent of the crawler's lifecycle.
-    pub async fn run_index_maintenance(self: Arc<Self>, batch_size: usize) {
-        let mut interval = time::interval(Duration::from_secs(2));
+    /// Continuously drain the PostgreSQL outbox. Batch size follows live resource pressure.
+    pub async fn run_index_maintenance(self: Arc<Self>, _configured_batch_size: usize) {
         loop {
-            interval.tick().await;
-            match self.sync_index(batch_size).await {
-                Ok(count) if count > 0 => info!(indexed = count, "Vespa documents indexed"),
-                Ok(_) => {}
+            let budget = self.governor.budget();
+            match self.sync_index(budget.index_batch_size).await {
+                Ok(count) if count > 0 => {
+                    info!(
+                        indexed = count,
+                        batch_size = budget.index_batch_size,
+                        active_searches = budget.active_searches,
+                        "adaptive index maintenance completed"
+                    );
+                    tokio::task::yield_now().await;
+                }
+                Ok(_) => time::sleep(Duration::from_millis(350)).await,
                 Err(err) => {
                     error!(error = %err, "index maintenance failed; PostgreSQL outbox retained for retry");
                     let _ = self
@@ -411,27 +429,53 @@ impl Engine {
         }
     }
 
-    /// Crawl is a separate resource-controlled loop; it never owns the search index writer.
-    pub async fn run_crawler(self: Arc<Self>, batch_size: usize) {
-        let mut throttle = HashMap::<String, Instant>::new();
+    /// Keep a dynamic worker pool inside the always-on service. Workers claim one
+    /// queue item at a time; the shared host gate preserves robots crawl-delay across
+    /// workers while the resource governor scales the pool up/down around search load.
+    pub async fn run_crawler(self: Arc<Self>, _configured_batch_size: usize) {
+        let throttle = Arc::new(tokio::sync::Mutex::new(HashMap::<String, Instant>::new()));
+        let mut workers = tokio::task::JoinSet::new();
+
         loop {
             if !self.control.is_running() {
+                workers.abort_all();
+                while workers.join_next().await.is_some() {}
                 time::sleep(Duration::from_secs(1)).await;
                 continue;
             }
 
-            match crawl::crawl_batch(&self.storage, &self.fetcher, batch_size, &mut throttle).await
-            {
-                Ok(0) => time::sleep(Duration::from_millis(500)).await,
-                Ok(count) => info!(completed = count, "crawl batch completed"),
-                Err(err) => {
-                    error!(error = %err, "crawler batch failed");
-                    let _ = self
-                        .storage
-                        .record_service_event("error", "crawler", &err.to_string(), unix_now())
-                        .await;
-                    time::sleep(Duration::from_secs(2)).await;
+            let budget = self.governor.budget();
+            while workers.len() < budget.crawl_concurrency {
+                let engine = Arc::clone(&self);
+                let host_throttle = Arc::clone(&throttle);
+                workers.spawn(async move {
+                    crawl::crawl_batch(
+                        &engine.storage,
+                        &engine.fetcher,
+                        1,
+                        &host_throttle,
+                    )
+                    .await
+                });
+            }
+
+            tokio::select! {
+                joined = workers.join_next(), if !workers.is_empty() => {
+                    match joined {
+                        Some(Ok(Ok(count))) if count > 0 => {
+                            info!(completed = count, active_workers = workers.len(), "adaptive crawl worker completed");
+                        }
+                        Some(Ok(Ok(_))) => time::sleep(Duration::from_millis(300)).await,
+                        Some(Ok(Err(err))) => {
+                            error!(error = %err, "crawler worker failed");
+                            let _ = self.storage.record_service_event("error", "crawler", &err.to_string(), unix_now()).await;
+                            time::sleep(Duration::from_secs(1)).await;
+                        }
+                        Some(Err(err)) => error!(error = %err, "crawler worker task failed"),
+                        None => {}
+                    }
                 }
+                _ = time::sleep(Duration::from_millis(200)) => {}
             }
         }
     }
