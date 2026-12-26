@@ -325,6 +325,9 @@
             <article class="metric-card"><div class="metric-label">فضای کل دیسک داده</div><div id="resource-disk-total" class="metric-value">—</div></article>
             <article class="metric-card"><div class="metric-label">فضای آزاد دیسک داده</div><div id="resource-disk-free" class="metric-value">—</div></article>
             <article class="metric-card"><div class="metric-label">Load Average (۱ / ۵ / ۱۵ دقیقه)</div><div id="resource-load" class="metric-value" style="font-size:19px">—</div></article>
+            <article class="metric-card"><div class="metric-label">هم‌زمانی پویای خزنده</div><div id="resource-crawl-workers" class="metric-value">—</div></article>
+            <article class="metric-card"><div class="metric-label">ظرفیت دستهٔ ایندکس</div><div id="resource-index-batch" class="metric-value">—</div></article>
+            <article class="metric-card"><div class="metric-label">جست‌وجوهای فعال</div><div id="resource-search-active" class="metric-value">—</div></article>
           </div>
         </section>
         <section id="backup">
@@ -547,6 +550,10 @@
         $("resource-disk-free").textContent = resources.disk_available_bytes == null ? "—" : formatBytes(resources.disk_available_bytes);
         $("resource-load").textContent = Array.isArray(resources.load_average_1_5_15)
           ? resources.load_average_1_5_15.map(v => Number(v).toFixed(2)).join(" / ") : "—";
+        const budget = resources.adaptive_budget || {};
+        $("resource-crawl-workers").textContent = budget.crawl_concurrency == null ? "—" : number(budget.crawl_concurrency);
+        $("resource-index-batch").textContent = budget.index_batch_size == null ? "—" : number(budget.index_batch_size);
+        $("resource-search-active").textContent = budget.active_searches == null ? "—" : number(budget.active_searches);
 
         $("updatedAt").textContent = "آخرین بررسی: " + formatDate(data.observed_at);
       }
