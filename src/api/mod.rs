@@ -381,9 +381,9 @@ async fn authorized_admin(state: &ApiState, headers: &HeaderMap) -> bool {
 }
 
 async fn admin_status(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if authorized(&state, &headers).await.is_none() {
+    let Some(admin_role) = authorized(&state, &headers).await else {
         return StatusCode::UNAUTHORIZED.into_response();
-    }
+    };
     let (stats, postgres, (vespa, embeddings)) = tokio::join!(
         state.engine.stats(),
         state.engine.storage.ping(),
