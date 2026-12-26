@@ -15,7 +15,7 @@ on:
         description: "Force download the latest Paida source artifacts"
         required: false
         type: boolean
-        default: false:
+        default: false
 permissions:
   actions: read
   contents: read
