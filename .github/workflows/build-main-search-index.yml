@@ -65,6 +65,16 @@ jobs:
           run-id: ${{ steps.database.outputs.run_id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/snapshot
+      - name: Verify database artifact and record initial runner disk capacity
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump"
+          test -s "$RUNNER_TEMP/snapshot/snapshot-id.txt"
+          echo "Imported PostgreSQL dump size:"
+          stat -c '%n %s bytes' "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump"
+          du -sh "$RUNNER_TEMP/snapshot"
+          echo "Runner disk after artifact download:"
+          df -h / "$RUNNER_TEMP"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
