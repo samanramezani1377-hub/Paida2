@@ -235,12 +235,14 @@ impl Engine {
         Ok(path)
     }
 
-    pub async fn read_backup(&self, name: &str) -> Result<Vec<u8>> {
+    pub async fn open_backup(&self, name: &str) -> Result<tokio::fs::File> {
         let path = self.backup_file_path(name)?;
-        Ok(tokio::fs::read(path).await?)
+        Ok(tokio::fs::File::open(path).await?)
     }
 
     pub fn delete_backup(&self, name: &str) -> Result<()> {
+        let backups = self.list_backups();
+        anyhow::ensure!(backups.len() > 1, "refusing to delete the last available backup");
         let path = self.backup_file_path(name)?;
         std::fs::remove_file(path)?;
         Ok(())
