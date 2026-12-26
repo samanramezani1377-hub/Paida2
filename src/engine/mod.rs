@@ -518,13 +518,14 @@ impl Engine {
             while workers.len() < budget.crawl_concurrency {
                 let engine = Arc::clone(&self);
                 let host_throttle = Arc::clone(&throttle);
+                let worker_host_locks = Arc::clone(&host_locks);
                 workers.spawn(async move {
                     crawl::crawl_batch(
                         &engine.storage,
                         &engine.fetcher,
                         1,
                         &host_throttle,
-                        &host_locks,
+                        &worker_host_locks,
                     )
                     .await
                 });
