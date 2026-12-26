@@ -15,7 +15,8 @@ def workflow_triggers(path):
     return {
         line.strip().removesuffix(":")
         for line in lines[start + 1 : end]
-        if line and line[0].isspace() and not line.lstrip().startswith("#")
+        if line.startswith("  ") and not line.startswith("   ")
+        and not line.lstrip().startswith("#")
         and not line.lstrip().startswith("-")
     }
 
@@ -35,6 +36,9 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         builder = (ROOT / "tools/build_main_search_index.py").read_text(encoding="utf-8")
         self.assertIn("PAIDA_DATABASE_URL", builder)
         self.assertIn('"index_kind": "paida2-main-search"', builder)
+        self.assertIn("legacy_spam_rank_factor", builder)
+        self.assertIn("anchor_observations", builder)
+        self.assertIn("inbound_sites", builder)
 
     def test_judge_is_a_manual_consumer_of_the_primary_index(self):
         path = ROOT / ".github/workflows/judge.yml"
@@ -43,6 +47,7 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         workflow = path.read_text(encoding="utf-8")
         self.assertIn("paida2-main-search-index-", workflow)
         self.assertIn("source-dataset.dump", workflow)
+        self.assertNotIn("build_main_search_index.py", workflow)
 
     def test_ci_is_separate_and_runs_on_code_changes(self):
         triggers = workflow_triggers(ROOT / ".github/workflows/ci.yml")
