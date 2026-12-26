@@ -860,13 +860,25 @@ mod integration_tests {
         // CI supplies a dedicated disposable database. Reset only Paida2's tables so
         // tests are deterministic without relying on connection-specific search_path.
         sqlx::query(
-            "TRUNCATE TABLE links, media, pages, crawl_queue, sitemap_registry, robots, hosts, system_meta RESTART IDENTITY CASCADE"
+            "TRUNCATE TABLE admin_audit, search_events, links, media, pages, crawl_queue, sitemap_registry, robots, hosts, system_meta RESTART IDENTITY CASCADE"
         )
         .execute(storage.pool())
         .await?;
 
         storage.ping().await?;
         storage.integrity_check().await?;
+
+        storage.initialize_crawler_autostart(100).await?;
+        assert!(storage.desired_running().await?);
+        storage.set_desired_running(false, 101).await?;
+        storage.initialize_crawler_autostart(102).await?;
+        assert!(!storage.desired_running().await?, "a later manual stop must survive restart initialization");
+        storage.record_search_event("آزمایش جست‌وجو", "web", 0, 17, 103).await?;
+        let analytics = storage.admin_analytics(30).await?;
+        assert_eq!(analytics["searches"], 1);
+        assert_eq!(analytics["zero_results"], 1);
+        storage.record_admin_audit("crawler.stop", serde_json::json!({}), 104).await?;
+        assert_eq!(storage.admin_audit(10).await?.len(), 1);
 
         let first_lock = storage
             .try_indexer_lock()
