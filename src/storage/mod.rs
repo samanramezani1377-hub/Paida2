@@ -752,7 +752,9 @@ mod integration_tests {
             })
             .await?;
         assert_eq!(storage.pending_pages(10).await?.len(), 1);
-        storage.mark_indexed(std::slice::from_ref(&page_url), now).await?;
+        storage
+            .mark_indexed(std::slice::from_ref(&page_url), now)
+            .await?;
         assert!(storage.pending_pages(10).await?.is_empty());
 
         storage
