@@ -306,7 +306,7 @@ impl SearchIndex {
         compound_phrases.sort();
         compound_phrases.dedup();
         let mut seen = Vec::<u64>::new();
-        let mut ranked = Vec::<(f32, SearchHit)>::new();
+        let mut ranked = Vec::<(u8, f32, SearchHit)>::new();
         for child in response_children(&value) {
             let fields = child.get("fields").unwrap_or(&Value::Null);
             let Some(url) = fields
@@ -433,7 +433,22 @@ impl SearchIndex {
             let body = field_string(fields, "body");
             let host = field_string(fields, "host");
             let title = field_string(fields, "title_display");
+            let searchable_fields = [
+                title_index.as_str(),
+                description_index.as_str(),
+                body_index.as_str(),
+                anchor_index.as_str(),
+                domain_index.as_str(),
+            ];
+            let full_match = !parsed_terms.is_empty()
+                && parsed_terms.iter().all(|term| {
+                    searchable_fields.iter().any(|field| {
+                        field.split_whitespace().any(|indexed_term| indexed_term == term)
+                    })
+                });
+            let match_tier = if full_match { 0 } else { 1 };
             ranked.push((
+                match_tier,
                 score,
                 SearchHit {
                     url: url.to_owned(),
@@ -447,22 +462,22 @@ impl SearchIndex {
             ));
         }
         ranked.sort_by(|left, right| {
-            right
-                .0
-                .total_cmp(&left.0)
-                .then_with(|| left.1.url.cmp(&right.1.url))
+            left.0
+                .cmp(&right.0)
+                .then_with(|| right.1.total_cmp(&left.1))
+                .then_with(|| left.2.url.cmp(&right.2.url))
         });
         // Keep the best-ranked title when one site has duplicate listings.
         let mut seen_titles = HashSet::new();
         let mut deduplicated = Vec::with_capacity(ranked.len());
         for item in ranked {
             let site = item
-                .1
+                .2
                 .host
                 .strip_prefix("www.")
-                .unwrap_or(&item.1.host)
+                .unwrap_or(&item.2.host)
                 .to_owned();
-            let title = item.1.title.trim().to_owned();
+            let title = item.2.title.trim().to_owned();
             if !title.is_empty() && !seen_titles.insert((site, title)) {
                 continue;
             }
@@ -473,7 +488,7 @@ impl SearchIndex {
         let mut per_site = HashMap::<String, usize>::new();
         let mut preferred = Vec::new();
         let mut deferred = Vec::new();
-        for (score, hit) in deduplicated {
+        for (tier, score, hit) in deduplicated {
             let site = hit
                 .host
                 .strip_prefix("www.")
@@ -482,9 +497,9 @@ impl SearchIndex {
             let count = per_site.entry(site).or_default();
             if *count < 2 {
                 *count += 1;
-                preferred.push((score, hit));
+                preferred.push((tier, score, hit));
             } else {
-                deferred.push((score, hit));
+                deferred.push((tier, score, hit));
             }
         }
         let needed = limit.clamp(1, 100).saturating_sub(preferred.len());
@@ -492,7 +507,7 @@ impl SearchIndex {
         Ok(preferred
             .into_iter()
             .take(limit.clamp(1, 100))
-            .map(|(_, hit)| hit)
+            .map(|(_, _, hit)| hit)
             .collect())
     }
 
