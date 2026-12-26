@@ -150,9 +150,9 @@ def main():
     parser.add_argument("--plan-file", type=Path, help="Immutable source plan from the prepare stage")
     parser.add_argument("--manifest-out", type=Path, default=Path("source-artifacts/source-artifacts.json"))
     args = parser.parse_args()
-    token = os.environ.get("PAIDA_SOURCE_READ_TOKEN")
+    token = os.environ.get("PAIDA_SOURCE_READ_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if not token:
-        print("PAIDA_SOURCE_READ_TOKEN is unset; attempting anonymous read of the public source repository.", flush=True)
+        print("No source PAT configured; using the current workflow token for public source-repository reads.", flush=True)
     if args.plan_file:
         plan = json.loads(args.plan_file.read_text(encoding="utf-8"))
         if plan.get("source_repository") != SOURCE_REPO:

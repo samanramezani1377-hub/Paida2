@@ -24,6 +24,7 @@ jobs:
       - name: Download exact latest successful Paida artifacts
         env:
           PAIDA_SOURCE_READ_TOKEN: ${{ secrets.PAIDA_SOURCE_READ_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/paida-source"
