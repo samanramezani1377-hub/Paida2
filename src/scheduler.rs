@@ -33,12 +33,6 @@ pub struct SearchLoadGuard {
     active_searches: Arc<AtomicUsize>,
 }
 
-impl Default for ResourceGovernor {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl ResourceGovernor {
     pub fn new(data_dir: &Path) -> Self {
         Self {
