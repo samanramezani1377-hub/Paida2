@@ -293,6 +293,7 @@ impl SearchIndex {
         };
         let today = ranking_now / 86_400;
         let about_subject = asks_about_spam_subject(raw_query);
+        let query_phrase = query_terms(raw_query).join(" ");
         let mut seen = Vec::<u64>::new();
         let mut ranked = Vec::<(f32, SearchHit)>::new();
         for child in response_children(&value) {
@@ -327,7 +328,6 @@ impl SearchIndex {
                 .unwrap_or(0.0) as f32;
             // Restore Paida 1's exact-phrase bonuses on title, trusted anchors
             // and body. Text is already normalized identically at index time.
-            let query_phrase = query_terms(raw_query).join(" ");
             if !query_phrase.is_empty() {
                 let title_phrase = index_text(&field_string(fields, "title_display"));
                 let anchor_phrase = field_string(fields, "anchor");
