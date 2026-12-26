@@ -151,10 +151,7 @@ def main():
     args = parser.parse_args()
     token = os.environ.get("PAIDA_SOURCE_READ_TOKEN")
     if not token:
-        raise RuntimeError(
-            "Missing PAIDA_SOURCE_READ_TOKEN. Add a fine-grained PAT secret with "
-            "read-only Actions access to the source repository Paida."
-        )
+        print("PAIDA_SOURCE_READ_TOKEN is unset; attempting anonymous read of the public source repository.", flush=True)
     plan = latest_artifacts(token)
     artifacts = plan["artifacts"]
     print("Selected latest successful source artifacts:")
