@@ -171,13 +171,34 @@ jobs:
         run: |
           set -euo pipefail
           (cd deploy/vespa-judge && zip -qr "$RUNNER_TEMP/app.zip" .)
-          curl --fail --silent --show-error --retry 5 --retry-delay 5 \
-            -X POST -H "Content-Type: application/zip" --data-binary @"$RUNNER_TEMP/app.zip" \
-            http://127.0.0.1:19071/application/v2/tenant/default/prepareandactivate
+          deploy_status=$(curl --silent --show-error --retry 5 --retry-delay 5 \
+            -o "$RUNNER_TEMP/vespa-deploy-response.json" \
+            -w '%{http_code}' -X POST -H "Content-Type: application/zip" \
+            --data-binary @"$RUNNER_TEMP/app.zip" \
+            http://127.0.0.1:19071/application/v2/tenant/default/prepareandactivate)
+          echo "Vespa application deployment HTTP status: $deploy_status"
+          cat "$RUNNER_TEMP/vespa-deploy-response.json"
+          [[ "$deploy_status" =~ ^2 ]] || {
+            echo "Vespa rejected the Judge application package (HTTP $deploy_status)." >&2
+            exit 1
+          }
           for attempt in $(seq 1 180); do
-            curl -fsS http://127.0.0.1:8080/state/v1/health >/dev/null && exit 0 || true
+            serving_status=$(curl --silent --show-error --max-time 5 \
+              -o "$RUNNER_TEMP/vespa-serving-health.json" \
+              -w '%{http_code}' http://127.0.0.1:8080/state/v1/health || true)
+            if [[ "$serving_status" == "200" ]]; then
+              echo "Vespa serving endpoint is healthy after application deployment."
+              cat "$RUNNER_TEMP/vespa-serving-health.json"
+              exit 0
+            fi
+            if (( attempt % 6 == 0 )); then
+              echo "Waiting for Vespa serving health: attempt=$attempt/180 HTTP=$serving_status"
+              docker logs --tail 80 paida2-judge-vespa 2>&1 || true
+            fi
             sleep 10
           done
+          echo "Vespa serving endpoint did not become healthy after application deployment." >&2
+          cat "$RUNNER_TEMP/vespa-serving-health.json" 2>/dev/null || true
           exit 1
       - name: Build full page, image and video index
         run: |
@@ -241,6 +262,8 @@ jobs:
             curl -sS --max-time 10 -D "$out/$label-headers.txt" -o "$out/$label-body.txt" -w 'http_code=%{http_code}\ntime_total=%{time_total}\n' "$url" > "$out/$label-curl.txt" 2>&1 || true
           done
           cp "$RUNNER_TEMP/resource-monitor.log" "$out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/vespa-deploy-response.json" "$out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/vespa-serving-health.json" "$out/" 2>/dev/null || true
           (journalctl -u docker --no-pager -n 1000 || true) > "$out/docker-journal.txt" 2>&1
           (dmesg -T 2>/dev/null | tail -n 1000 || true) > "$out/kernel-messages.txt"
           if [[ -d "$RUNNER_TEMP/snapshot" ]]; then
