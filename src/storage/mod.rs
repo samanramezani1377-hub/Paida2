@@ -531,20 +531,24 @@ impl Storage {
         if query.is_empty() || query.chars().count() > 256 || !matches!(category, "web" | "news" | "image" | "video") {
             return Ok(());
         }
-        sqlx::query("INSERT INTO search_events(query,category,results_count,elapsed_ms,created_at) VALUES($1,$2,$3,$4,$5)")
+        let id: i64 = sqlx::query_scalar("INSERT INTO search_events(query,category,results_count,elapsed_ms,created_at) VALUES($1,$2,$3,$4,$5) RETURNING id")
             .bind(query).bind(category)
             .bind(i32::try_from(results).unwrap_or(i32::MAX))
             .bind(i32::try_from(elapsed_ms).unwrap_or(i32::MAX))
-            .bind(now).execute(&self.pool).await?;
-        // Raw query telemetry is retained for 30 days; aggregate reports are computed on demand.
-        sqlx::query("DELETE FROM search_events WHERE created_at < $1")
-            .bind(now.saturating_sub(30 * 86_400)).execute(&self.pool).await?;
+            .bind(now).fetch_one(&self.pool).await?;
+        // Run retention cleanup once per 128 events, not on every public search.
+        if id % 128 == 0 {
+            sqlx::query("DELETE FROM search_events WHERE created_at < $1")
+                .bind(now.saturating_sub(30 * 86_400)).execute(&self.pool).await?;
+        }
         Ok(())
     }
 
     pub async fn record_admin_audit(&self, action: &str, details: serde_json::Value, now: i64) -> Result<()> {
         sqlx::query("INSERT INTO admin_audit(actor,action,details,created_at) VALUES('admin',$1,$2,$3)")
             .bind(action).bind(details).bind(now).execute(&self.pool).await?;
+        sqlx::query("DELETE FROM admin_audit WHERE created_at < $1")
+            .bind(now.saturating_sub(365 * 86_400)).execute(&self.pool).await?;
         Ok(())
     }
 
