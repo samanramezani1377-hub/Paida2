@@ -3,12 +3,7 @@ on:
   workflow_run:
     workflows: ["Prepare Judge Snapshot"]
     types: [completed]
-  push:
-    branches: [main]
-    paths:
-      - "tools/import_paida_snapshot.py"
-      - "tools/extract_paida_artifacts.py"
-      - "migrations/0003_judge_snapshot.sql"
+  # Database import is intentionally manual or chained from a successful Prepare run.
   workflow_dispatch:
     inputs:
       source_run_id:
