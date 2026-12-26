@@ -1,14 +1,6 @@
 name: Build Judge Vespa Index
 on:
-  workflow_run:
-    workflows: ["Import Judge Snapshot Database"]
-    types: [completed]
-  # Rebuild the index from the latest migrated database when this workflow changes.
-  # This deliberately does not trigger source preparation or database migration.
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/build-judge-index.yml"
+  workflow_dispatch:
 permissions:
   actions: write
   contents: read
@@ -17,7 +9,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   index:
-    if: ${{ github.event_name == 'push' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     services:
