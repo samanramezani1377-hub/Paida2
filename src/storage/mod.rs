@@ -613,6 +613,57 @@ impl Storage {
             .collect()
     }
 
+
+    /// Record a sanitized operational event; never persist credentials or request bodies.
+    pub async fn record_service_event(
+        &self,
+        level: &str,
+        source: &str,
+        message: &str,
+        now: i64,
+    ) -> Result<()> {
+        if !matches!(level, "error" | "warn" | "info") {
+            return Ok(());
+        }
+        let source = source.chars().take(80).collect::<String>();
+        let message = message.chars().take(1000).collect::<String>();
+        sqlx::query("INSERT INTO service_events(level,source,message,created_at) VALUES($1,$2,$3,$4)")
+            .bind(level).bind(source).bind(message).bind(now)
+            .execute(&self.pool).await?;
+        Ok(())
+    }
+
+    pub async fn admin_service_events(&self, limit: i64) -> Result<Vec<serde_json::Value>> {
+        let rows = sqlx::query(
+            "SELECT id,level,source,message,created_at FROM service_events ORDER BY id DESC LIMIT $1"
+        ).bind(limit.clamp(1, 200)).fetch_all(&self.pool).await?;
+        rows.into_iter().map(|row| Ok(serde_json::json!({
+            "id": row.try_get::<i64,_>("id")?,
+            "level": row.try_get::<String,_>("level")?,
+            "source": row.try_get::<String,_>("source")?,
+            "message": row.try_get::<String,_>("message")?,
+            "created_at": row.try_get::<i64,_>("created_at")?
+        }))).collect()
+    }
+
+    pub async fn admin_queue_items(&self, limit: i64) -> Result<Vec<serde_json::Value>> {
+        let rows = sqlx::query(
+            "SELECT url,host,depth,priority,scheduled_at,attempts,last_error,claimed_at,kind
+             FROM crawl_queue ORDER BY priority DESC, scheduled_at ASC, url ASC LIMIT $1"
+        ).bind(limit.clamp(1, 200)).fetch_all(&self.pool).await?;
+        rows.into_iter().map(|row| Ok(serde_json::json!({
+            "url": row.try_get::<String,_>("url")?,
+            "host": row.try_get::<String,_>("host")?,
+            "depth": row.try_get::<i32,_>("depth")?,
+            "priority": row.try_get::<f64,_>("priority")?,
+            "scheduled_at": row.try_get::<i64,_>("scheduled_at")?,
+            "attempts": row.try_get::<i32,_>("attempts")?,
+            "last_error": row.try_get::<Option<String>,_>("last_error")?,
+            "claimed_at": row.try_get::<Option<i64>,_>("claimed_at")?,
+            "kind": row.try_get::<String,_>("kind")?
+        }))).collect()
+    }
+
     /// Enable crawler automatically once on first install, without overriding later manual stops.
     pub async fn initialize_crawler_autostart(&self, now: i64) -> Result<()> {
         let inserted = sqlx::query("INSERT INTO system_meta(key,value) VALUES('crawler_autostart_initialized','1') ON CONFLICT(key) DO NOTHING")
