@@ -3,7 +3,7 @@ pub mod graph;
 
 use std::collections::HashMap;
 
-use crate::process::tokens;
+use crate::process::{persian::query_terms, tokens};
 
 /// Search-time signals. The primary snapshot carries the legacy Paida spam
 /// factor and independent-site link-authority multiplier as indexed attributes.
@@ -174,6 +174,25 @@ fn finite_unit(value: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_spam_rank_factor_respects_trust_and_subject_queries() {
+        let penalized = legacy_spam_rank_factor(
+            "ordinary.ir", 1.0, true, 1.0, 0.5, 0.5, false, false
+        );
+        let trusted = legacy_spam_rank_factor(
+            "ordinary.ir", 1.0, true, 1.0, 0.5, 0.5, true, false
+        );
+        let subject = legacy_spam_rank_factor(
+            "ordinary.ir", 1.0, true, 1.0, 0.5, 0.5, false, true
+        );
+        assert!(trusted > penalized);
+        assert!(subject > penalized);
+        assert!(is_known_spam_host("promo-1xbet.example"));
+        assert!(!is_known_spam_host("specialis.example"));
+        assert!(asks_about_spam_subject("آموزش بک لینک"));
+        assert!(!asks_about_spam_subject("آموزش پایتون"));
+    }
 
     #[test]
     fn relevance_is_primary_and_legacy_multipliers_are_applied() {
