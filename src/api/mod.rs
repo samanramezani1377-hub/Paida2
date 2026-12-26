@@ -77,7 +77,7 @@ pub fn router(engine: Arc<Engine>) -> Router {
         .route("/admin/resources", get(admin_resources))
         .route("/admin/backups", get(admin_backups))
         .route("/admin/backups/create", post(admin_backup_create))\n        .route("/admin/backups/{name}", get(admin_backup_download))\n        .route("/admin/backups/{name}/delete", post(admin_backup_delete))
-        .route("/admin/session", post(admin_session_login))
+        .route("/admin/session", post(admin_session_login))\n        .route("/admin/session/logout", post(admin_session_logout))
         .route("/admin/accounts", get(admin_accounts).post(admin_account_create))
         .route("/admin/accounts/{id}", post(admin_account_revoke))
         .route("/admin/sessions", get(admin_sessions))
@@ -328,6 +328,15 @@ async fn admin_session_login(State(state): State<ApiState>, Json(input): Json<Ad
     ).await {
         Ok(Some(id)) => Json(serde_json::json!({"ok":true,"session_token":session_token,"session_id":id,"expires_at":now.saturating_add(12*3600)})).into_response(),
         Ok(None) => StatusCode::UNAUTHORIZED.into_response(),
+        Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
+    }
+}
+
+async fn admin_session_logout(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    let Some(token) = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer ")) else { return StatusCode::UNAUTHORIZED.into_response(); };
+    match state.engine.storage.revoke_admin_session_token(&token_digest(token), unix_now()).await {
+        Ok(_) => Json(serde_json::json!({"ok":true})).into_response(),
         Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
     }
 }
