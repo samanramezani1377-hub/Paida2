@@ -1,7 +1,10 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -34,6 +37,7 @@ pub struct Engine {
     pub control: Arc<EngineControl>,
     fetcher: Fetcher,
     governor: Arc<ResourceGovernor>,
+    shutdown_requested: AtomicBool,
 }
 
 impl Engine {
@@ -63,6 +67,7 @@ impl Engine {
             control,
             fetcher: Fetcher::new(fetch_limits),
             governor: Arc::new(ResourceGovernor::new(data_dir)),
+            shutdown_requested: AtomicBool::new(false),
         })
     }
 
@@ -437,10 +442,26 @@ impl Engine {
         let mut workers = tokio::task::JoinSet::new();
 
         loop {
-            if !self.control.is_running() {
-                workers.abort_all();
-                while workers.join_next().await.is_some() {}
-                time::sleep(Duration::from_secs(1)).await;
+            if !self.control.is_running() || self.shutdown_requested.load(Ordering::Acquire) {
+                if workers.is_empty() {
+                    if self.shutdown_requested.load(Ordering::Acquire) {
+                        break;
+                    }
+                    time::sleep(Duration::from_secs(1)).await;
+                } else if let Ok(Some(joined)) =
+                    time::timeout(Duration::from_millis(200), workers.join_next()).await
+                {
+                    match joined {
+                        Ok(Ok(count)) if count > 0 => {
+                            info!(completed = count, "crawl worker drained after stop request");
+                        }
+                        Ok(Err(err)) => {
+                            error!(error = %err, "crawler worker failed while draining");
+                        }
+                        Err(err) => error!(error = %err, "crawler worker task failed while draining"),
+                        _ => {}
+                    }
+                }
                 continue;
             }
 
@@ -516,6 +537,7 @@ impl Engine {
 
     pub fn shutdown(&self) {
         self.control.set_running(false);
+        self.shutdown_requested.store(true, Ordering::Release);
     }
 }
 
