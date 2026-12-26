@@ -1,320 +1,55 @@
-name: Import Judge Snapshot
-
+name: Prepare Judge Snapshot
 on:
   push:
     branches: [main]
     paths:
       - ".github/workflows/import-judge-snapshot.yml"
       - "tools/fetch_paida_artifacts.py"
-      - "tools/extract_paida_artifacts.py"
-      - "tools/import_paida_snapshot.py"
   workflow_dispatch:
-    inputs:
-      snapshot_store:
-        description: "Snapshot workspace directory on this hosted runner"
-        required: true
-        default: /tmp/paida2-judge-snapshots
-        type: string
-
 permissions:
   actions: read
   contents: read
-
 concurrency:
-  group: paida2-judge-snapshot-import
+  group: paida2-judge-snapshot-pipeline
   cancel-in-progress: false
-
 jobs:
-  import:
-    name: Import the latest successful Paida Crawl, Spam and Media artifacts
+  prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
-    services:
-      postgres:
-        image: postgres:19
-        env:
-          POSTGRES_USER: paida
-          POSTGRES_PASSWORD: paida_snapshot_temp_only
-          POSTGRES_DB: paida2_judge
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U paida -d paida2_judge"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 60
-    env:
-      PAIDA_DATABASE_URL: postgresql://paida:paida_snapshot_temp_only@127.0.0.1:5432/paida2_judge
-      PGPASSWORD: paida_snapshot_temp_only
-      PAIDA_VESPA_URL: http://127.0.0.1:8080
-      PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
-      SNAPSHOT_STORE: ${{ inputs.snapshot_store || '/tmp/paida2-judge-snapshots' }}
-
+    timeout-minutes: 180
     steps:
-      - name: Checkout Paida2
-        uses: actions/checkout@v4
-
-      - name: Install runner system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes zstd zip jq curl
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
-      - name: Install migration dependencies
-        run: |
-          python3 -m pip install --upgrade pip
-          python3 -m pip install "psycopg[binary]==3.2.*" "zstandard>=0.23,<1"
-
-      - name: Resolve latest successful source artifacts and snapshot ID
-        id: snapshot
+      - name: Download exact latest successful Paida artifacts
         env:
           PAIDA_SOURCE_READ_TOKEN: ${{ secrets.PAIDA_SOURCE_READ_TOKEN }}
         run: |
           set -euo pipefail
-          mkdir -p "$SNAPSHOT_STORE"
+          mkdir -p "$RUNNER_TEMP/paida-source"
           python3 tools/fetch_paida_artifacts.py \
-            --plan-only \
-            --output-dir "$SNAPSHOT_STORE/.downloads" \
-            --manifest-out "$RUNNER_TEMP/paida-source-plan.json"
-          python3 - "$RUNNER_TEMP/paida-source-plan.json" "$SNAPSHOT_STORE" <<'PY'
-          import json, pathlib, sys
-          plan = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-          artifacts = plan["artifacts"]
-          snapshot_id = (
-              f"paida-main-{artifacts['paida_data']['id']}"
-              f"-media-{'-'.join(str(item['id']) for item in artifacts['media'])}"
-              f"-spam-{artifacts['spam_audit_report']['id']}"
-          )
-          store = pathlib.Path(sys.argv[2])
-          target = store / snapshot_id
-          complete = (
-              (target / "paida2-judge-snapshot.dump").is_file()
-              and (target / "vespa-index.tar.zst").is_file()
-              and (target / "index-manifest.json").is_file()
-              and (target / "SHA256SUMS").is_file()
-          )
-          resumable = (target / "paida2-judge-snapshot.dump").is_file() and not complete
-          if not complete and not resumable and target.exists():
-              import shutil
-              shutil.rmtree(target)
-          target.mkdir(parents=True, exist_ok=True)
-          print(f"snapshot_id={snapshot_id}")
-          print(f"snapshot_dir={target}")
-          print(f"mode={'complete' if complete else 'resume' if resumable else 'fresh'}")
-          pathlib.Path(sys.argv[2], ".snapshot-plan.json").write_text(
-              json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8"
-          )
-          with open(pathlib.Path(sys.argv[2], ".snapshot-result.env"), "w", encoding="utf-8") as f:
-              f.write(f"SNAPSHOT_ID={snapshot_id}\nSNAPSHOT_DIR={target}\nMODE={'complete' if complete else 'resume' if resumable else 'fresh'}\n")
+            --output-dir "$RUNNER_TEMP/paida-source/archives" \
+            --manifest-out "$RUNNER_TEMP/paida-source/source-artifacts.json"
+      - name: Inspect archive members before handing off
+        run: |
+          python3 - "$RUNNER_TEMP/paida-source" <<'PY'
+          import json, pathlib, sys, zipfile
+          root=pathlib.Path(sys.argv[1])
+          manifest=json.loads((root/"source-artifacts.json").read_text())
+          selected=[manifest["artifacts"]["paida_data"],manifest["artifacts"]["spam_audit_report"],*manifest["artifacts"]["media"]]
+          report={}
+          for item in selected:
+              path=pathlib.Path(item["download_path"])
+              with zipfile.ZipFile(path) as z:
+                  report[item["name"]]={"archive_bytes":path.stat().st_size,"expanded_bytes":sum(x.file_size for x in z.infolist() if not x.is_dir()),"members":len(z.infolist()),"db_members":[{"name":x.filename,"bytes":x.file_size} for x in z.infolist() if pathlib.PurePosixPath(x.filename).name in {"paida.db","images.db"}]}
+          (root/"archive-inventory.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
           PY
-          source "$SNAPSHOT_STORE/.snapshot-result.env"
-          echo "id=$SNAPSHOT_ID" >> "$GITHUB_OUTPUT"
-          echo "path=$SNAPSHOT_DIR" >> "$GITHUB_OUTPUT"
-          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
-          echo "SNAPSHOT_ID=$SNAPSHOT_ID" >> "$GITHUB_ENV"
-          echo "SNAPSHOT_DIR=$SNAPSHOT_DIR" >> "$GITHUB_ENV"
-          echo "Snapshot $SNAPSHOT_ID mode=$MODE"
-
-      - name: Download latest successful Paida artifacts
-        if: steps.snapshot.outputs.mode == 'fresh'
-        env:
-          PAIDA_SOURCE_READ_TOKEN: ${{ secrets.PAIDA_SOURCE_READ_TOKEN }}
-        run: |
-          python3 tools/fetch_paida_artifacts.py \
-            --output-dir "$SNAPSHOT_DIR/source-artifacts" \
-            --manifest-out "$SNAPSHOT_DIR/source-artifacts.json"
-
-      - name: Extract crawler DB, media DB/manifest and Spam Audit report
-        if: steps.snapshot.outputs.mode == 'fresh'
-        run: |
-          python3 tools/extract_paida_artifacts.py \
-            --source-manifest "$SNAPSHOT_DIR/source-artifacts.json" \
-            --output-dir "$RUNNER_TEMP/paida-extracted"
-
-      - name: Validate source SQLite databases and media checksum
-        if: steps.snapshot.outputs.mode == 'fresh'
-        run: |
-          python3 tools/import_paida_snapshot.py \
-            --validate-only \
-            --snapshot-id "$SNAPSHOT_ID" \
-            --main-db "$RUNNER_TEMP/paida-extracted/main/paida.db" \
-            --media-db "$RUNNER_TEMP/paida-extracted/media/images.db" \
-            --media-manifest "$RUNNER_TEMP"/paida-extracted/media/manifests/*.json \
-            --spam-audit-dir "$RUNNER_TEMP/paida-extracted/spam-audit" \
-            --source-manifest "$SNAPSHOT_DIR/source-artifacts.json"
-
-      - name: Create isolated PostgreSQL snapshot schema and import all records
-        if: steps.snapshot.outputs.mode == 'fresh'
-        run: |
-          set -euo pipefail
-          docker run --rm --network host \
-            -e PGPASSWORD="$PGPASSWORD" \
-            -v "$GITHUB_WORKSPACE/migrations:/migrations:ro" \
-            postgres:19 \
-            psql -h 127.0.0.1 -U paida -d paida2_judge \
-              -v ON_ERROR_STOP=1 -f /migrations/0003_judge_snapshot.sql
-
-          python3 tools/import_paida_snapshot.py \
-            --database-url "$PAIDA_DATABASE_URL" \
-            --snapshot-id "$SNAPSHOT_ID" \
-            --main-db "$RUNNER_TEMP/paida-extracted/main/paida.db" \
-            --media-db "$RUNNER_TEMP/paida-extracted/media/images.db" \
-            --media-manifest "$RUNNER_TEMP"/paida-extracted/media/manifests/*.json \
-            --spam-audit-dir "$RUNNER_TEMP/paida-extracted/spam-audit" \
-            --source-manifest "$SNAPSHOT_DIR/source-artifacts.json"
-
-          docker run --rm --network host \
-            -e PGPASSWORD="$PGPASSWORD" \
-            -v "$SNAPSHOT_DIR:/backup" \
-            postgres:19 \
-            pg_dump -h 127.0.0.1 -U paida -d paida2_judge \
-              --schema=judge_snapshot --format=custom --compress=1 \
-              --no-owner --no-acl \
-              --file=/backup/paida2-judge-snapshot.dump
-
-          docker run --rm --network host \
-            -v "$SNAPSHOT_DIR:/backup:ro" \
-            postgres:19 pg_restore --list /backup/paida2-judge-snapshot.dump >/dev/null
-
-          cp "$RUNNER_TEMP/paida-extracted/extracted-manifest.json" \
-             "$SNAPSHOT_DIR/extracted-manifest.json"
-          rm -rf "$SNAPSHOT_DIR/source-artifacts" "$RUNNER_TEMP/paida-extracted"
-
-      - name: Restore PostgreSQL snapshot when resuming interrupted indexing
-        if: steps.snapshot.outputs.mode == 'resume'
-        run: |
-          set -euo pipefail
-          docker run --rm --network host \
-            -e PGPASSWORD="$PGPASSWORD" \
-            postgres:19 \
-            psql -h 127.0.0.1 -U paida -d paida2_judge -v ON_ERROR_STOP=1 \
-            -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='paida_snapshot_reader') THEN CREATE ROLE paida_snapshot_reader NOLOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF; END \$\$;"
-          docker run --rm --network host \
-            -e PGPASSWORD="$PGPASSWORD" \
-            -v "$SNAPSHOT_DIR:/backup:ro" \
-            postgres:19 \
-            pg_restore -h 127.0.0.1 -U paida -d paida2_judge \
-              --exit-on-error --no-owner --no-acl \
-              /backup/paida2-judge-snapshot.dump
-          docker run --rm --network host \
-            -e PGPASSWORD="$PGPASSWORD" postgres:19 \
-            psql -h 127.0.0.1 -U paida -d paida2_judge -v ON_ERROR_STOP=1 \
-            -c "GRANT USAGE ON SCHEMA judge_snapshot TO paida_snapshot_reader; GRANT SELECT ON ALL TABLES IN SCHEMA judge_snapshot TO paida_snapshot_reader; ALTER ROLE paida_snapshot_reader SET default_transaction_read_only=on;"
-
-      - name: Create and verify SELECT-only snapshot reader
-        if: steps.snapshot.outputs.mode != 'complete'
-        run: |
-          set -euo pipefail
-          READER_PASSWORD="$(python3 tools/create_judge_reader.py)"
-          echo "::add-mask::$READER_PASSWORD"
-          echo "JUDGE_DATABASE_URL=postgresql://paida_judge_reader:${READER_PASSWORD}@127.0.0.1:5432/paida2_judge" >> "$GITHUB_ENV"
-          JUDGE_DATABASE_URL="postgresql://paida_judge_reader:${READER_PASSWORD}@127.0.0.1:5432/paida2_judge" \
-            python3 tools/verify_judge_reader.py
-
-      - name: Start persistent Vespa and E5 inference services
-        if: steps.snapshot.outputs.mode != 'complete'
-        run: |
-          set -euo pipefail
-          mkdir -p "$SNAPSHOT_DIR/vespa-var" "$SNAPSHOT_DIR/embedding-cache"
-          docker rm -f paida2-judge-vespa paida2-judge-embeddings >/dev/null 2>&1 || true
-          docker run -d --name paida2-judge-vespa --hostname vespa --privileged \
-            --ulimit nofile=65535:65535 \
-            -p 8080:8080 -p 19071:19071 \
-            -v "$SNAPSHOT_DIR/vespa-var:/opt/vespa/var" \
-            vespaengine/vespa:8.763.13
-          docker run -d --name paida2-judge-embeddings \
-            -p 8081:80 \
-            -v "$SNAPSHOT_DIR/embedding-cache:/data" \
-            ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
-            --model-id intfloat/multilingual-e5-small --max-client-batch-size 32
-
-          config_ok=0
-          embed_ok=0
-          for attempt in $(seq 1 180); do
-            curl -fsS http://127.0.0.1:19071/state/v1/health >/dev/null && config_ok=1 || true
-            curl -fsS http://127.0.0.1:8081/health >/dev/null && embed_ok=1 || true
-            if [[ "$config_ok" == "1" && "$embed_ok" == "1" ]]; then break; fi
-            sleep 10
-          done
-          test "$config_ok" = "1"
-          test "$embed_ok" = "1"
-
-      - name: Deploy Judge Vespa application package
-        if: steps.snapshot.outputs.mode != 'complete'
-        run: |
-          set -euo pipefail
-          (cd deploy/vespa-judge && zip -qr "$RUNNER_TEMP/paida2-judge-vespa-app.zip" .)
-          curl --fail --silent --show-error --retry 5 --retry-delay 5 \
-            -X POST -H "Content-Type: application/zip" \
-            --data-binary @"$RUNNER_TEMP/paida2-judge-vespa-app.zip" \
-            http://127.0.0.1:19071/application/v2/tenant/default/prepareandactivate
-
-          serving_ok=0
-          for attempt in $(seq 1 180); do
-            curl -fsS http://127.0.0.1:8080/state/v1/health >/dev/null && serving_ok=1 || true
-            if [[ "$serving_ok" == "1" ]]; then break; fi
-            sleep 10
-          done
-          test "$serving_ok" = "1"
-
-      - name: Build or resume the full Vespa page, image and video index
-        if: steps.snapshot.outputs.mode != 'complete'
-        run: |
-          python3 tools/judge_prepare.py \
-            --database-url "$JUDGE_DATABASE_URL" \
-            --vespa-url "$PAIDA_VESPA_URL" \
-            --embedding-url "$PAIDA_EMBEDDING_URL" \
-            --state-file "$SNAPSHOT_DIR/index-state.json" \
-            --output "$SNAPSHOT_DIR/index-manifest.json"
-
-      - name: Stop Vespa cleanly and create verified immutable index archive
-        if: steps.snapshot.outputs.mode != 'complete'
-        run: |
-          set -euo pipefail
-          docker stop --time 180 paida2-judge-vespa
-          tar --zstd -cf "$SNAPSHOT_DIR/vespa-index.tar.zst" \
-            -C "$SNAPSHOT_DIR/vespa-var" .
-          tar --zstd -tf "$SNAPSHOT_DIR/vespa-index.tar.zst" >/dev/null
-          (cd "$SNAPSHOT_DIR" && sha256sum \
-            paida2-judge-snapshot.dump vespa-index.tar.zst index-manifest.json \
-            source-artifacts.json extracted-manifest.json > SHA256SUMS)
-          rm -rf "$SNAPSHOT_DIR/vespa-var"
-
-      - name: Verify completed snapshot and print record counts
-        run: |
-          set -euo pipefail
-          cd "$SNAPSHOT_DIR"
-          sha256sum --check SHA256SUMS
-          cat index-manifest.json
-          ls -lh paida2-judge-snapshot.dump vespa-index.tar.zst index-manifest.json
-
-      - name: Mark this fully verified version as current
-        run: |
-          set -euo pipefail
-          link="$SNAPSHOT_STORE/.current-$GITHUB_RUN_ID"
-          ln -s "$SNAPSHOT_ID" "$link"
-          mv -Tf "$link" "$SNAPSHOT_STORE/current"
-
-      - name: Upload immutable migrated snapshot backup to Paida2 Actions
+      - name: Upload source handoff for the next execution
         uses: actions/upload-artifact@v4
         with:
-          name: paida2-judge-snapshot-${{ steps.snapshot.outputs.id }}
-          path: |
-            ${{ inputs.snapshot_store }}/${{ steps.snapshot.outputs.id }}/paida2-judge-snapshot.dump
-            ${{ inputs.snapshot_store }}/${{ steps.snapshot.outputs.id }}/vespa-index.tar.zst
-            ${{ inputs.snapshot_store }}/${{ steps.snapshot.outputs.id }}/index-manifest.json
-            ${{ inputs.snapshot_store }}/${{ steps.snapshot.outputs.id }}/source-artifacts.json
-            ${{ inputs.snapshot_store }}/${{ steps.snapshot.outputs.id }}/extracted-manifest.json
-            ${{ inputs.snapshot_store }}/${{ steps.snapshot.outputs.id }}/SHA256SUMS
+          name: paida2-judge-source-${{ github.run_id }}
+          path: ${{ runner.temp }}/paida-source
           if-no-files-found: error
           compression-level: 0
-          retention-days: 90
-
-      - name: Stop temporary inference services
-        if: always()
-        run: |
-          docker rm -f paida2-judge-embeddings paida2-judge-vespa >/dev/null 2>&1 || true
+          retention-days: 3

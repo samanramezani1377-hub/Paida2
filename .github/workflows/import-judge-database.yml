@@ -1,0 +1,109 @@
+name: Import Judge Snapshot Database
+on:
+  workflow_run:
+    workflows: ["Prepare Judge Snapshot"]
+    types: [completed]
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: paida2-judge-snapshot-pipeline
+  cancel-in-progress: false
+jobs:
+  import:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_USER: paida
+          POSTGRES_PASSWORD: paida_snapshot_temp_only
+          POSTGRES_DB: paida2_judge
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U paida -d paida2_judge"
+          --health-interval 10s --health-timeout 5s --health-retries 60
+    env:
+      PAIDA_DATABASE_URL: postgresql://paida:paida_snapshot_temp_only@127.0.0.1:5432/paida2_judge
+      PGPASSWORD: paida_snapshot_temp_only
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download source handoff
+        uses: actions/download-artifact@v4
+        with:
+          name: paida2-judge-source-${{ github.event.workflow_run.id }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/paida-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install migration dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes zstd
+          python3 -m pip install --upgrade pip
+          python3 -m pip install "psycopg[binary]==3.2.*" "zstandard>=0.23,<1"
+      - name: Extract and validate all source datasets
+        run: |
+          set -euo pipefail
+          python3 tools/extract_paida_artifacts.py \
+            --source-manifest "$RUNNER_TEMP/paida-source/source-artifacts.json" \
+            --output-dir "$RUNNER_TEMP/paida-extracted"
+          python3 tools/import_paida_snapshot.py --validate-only --snapshot-id pending \
+            --main-db "$RUNNER_TEMP/paida-extracted/main/paida.db" \
+            --media-db "$RUNNER_TEMP/paida-extracted/media/images.db" \
+            --media-manifest "$RUNNER_TEMP"/paida-extracted/media/manifests/*.json \
+            --spam-audit-dir "$RUNNER_TEMP/paida-extracted/spam-audit" \
+            --source-manifest "$RUNNER_TEMP/paida-source/source-artifacts.json"
+      - name: Import into isolated PostgreSQL schema and create database handoff
+        id: import
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/paida-source/source-artifacts.json" "$GITHUB_OUTPUT" <<'PY'
+          import json,sys
+          a=json.load(open(sys.argv[1]))["artifacts"]
+          ids=[str(a["paida_data"]["id"]),*[str(x["id"]) for x in a["media"]],str(a["spam_audit_report"]["id"])]
+          sid="paida-main-"+ids[0]+"-media-"+"-".join(ids[1:-1])+"-spam-"+ids[-1]
+          with open(sys.argv[2],"a") as f:f.write("id="+sid+"\n")
+          PY
+          snapshot_id=$(grep '^id=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2-)
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" \
+            -v "$GITHUB_WORKSPACE/migrations:/migrations:ro" postgres:19 \
+            psql -h 127.0.0.1 -U paida -d paida2_judge -v ON_ERROR_STOP=1 -f /migrations/0003_judge_snapshot.sql
+          python3 tools/import_paida_snapshot.py --database-url "$PAIDA_DATABASE_URL" \
+            --snapshot-id "$snapshot_id" \
+            --main-db "$RUNNER_TEMP/paida-extracted/main/paida.db" \
+            --media-db "$RUNNER_TEMP/paida-extracted/media/images.db" \
+            --media-manifest "$RUNNER_TEMP"/paida-extracted/media/manifests/*.json \
+            --spam-audit-dir "$RUNNER_TEMP/paida-extracted/spam-audit" \
+            --source-manifest "$RUNNER_TEMP/paida-source/source-artifacts.json" \
+            --delete-source-databases-after-import
+          mkdir -p "$RUNNER_TEMP/paida2-database"
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" \
+            -v "$RUNNER_TEMP/paida2-database:/backup" postgres:19 \
+            pg_dump -h 127.0.0.1 -U paida -d paida2_judge --schema=judge_snapshot \
+              --format=custom --compress=1 --no-owner --no-acl \
+              --file=/backup/paida2-judge-snapshot.dump
+          docker run --rm --network host -v "$RUNNER_TEMP/paida2-database:/backup:ro" \
+            postgres:19 pg_restore --list /backup/paida2-judge-snapshot.dump >/dev/null
+          cp "$RUNNER_TEMP/paida-source/source-artifacts.json" "$RUNNER_TEMP/paida2-database/"
+          cp "$RUNNER_TEMP/paida-extracted/extracted-manifest.json" "$RUNNER_TEMP/paida2-database/"
+          printf '%s\n' "$snapshot_id" > "$RUNNER_TEMP/paida2-database/snapshot-id.txt"
+      - name: Upload PostgreSQL handoff for the index execution
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-judge-database-${{ github.run_id }}
+          path: ${{ runner.temp }}/paida2-database
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+      - name: Delete consumed source handoff
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${{ github.event.workflow_run.id }}/artifacts" --jq '.artifacts[] | select(.name=="paida2-judge-source-${{ github.event.workflow_run.id }}") | .id' | head -n1)
+          if [[ -n "$id" ]]; then gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; fi

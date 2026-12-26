@@ -349,6 +349,7 @@ def main():
     parser.add_argument("--source-manifest", type=Path, required=True)
     parser.add_argument("--batch-size", type=int, default=4000)
     parser.add_argument("--validate-only", action="store_true")
+    parser.add_argument("--delete-source-databases-after-import", action="store_true")
     args = parser.parse_args()
     source_artifacts = json.loads(args.source_manifest.read_text(encoding="utf-8"))
     validation = validate_inputs(args)
@@ -396,7 +397,11 @@ def main():
         conn.commit()
 
         main_counts = import_main_database(conn, args.main_db, args.batch_size)
+        if args.delete_source_databases_after_import:
+            args.main_db.unlink(missing_ok=True)
         media_counts = import_media_database(conn, args.media_db, args.media_manifest, args.batch_size)
+        if args.delete_source_databases_after_import:
+            args.media_db.unlink(missing_ok=True)
         spam_summary, spam_counts = import_spam_audit(conn, args.spam_audit_dir, args.snapshot_id)
         counts = {"crawler": main_counts, "media": media_counts, "spam_audit": spam_counts}
         conn.execute(

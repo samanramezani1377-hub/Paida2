@@ -147,12 +147,18 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-dir", type=Path, default=Path("source-artifacts"))
     parser.add_argument("--plan-only", action="store_true")
+    parser.add_argument("--plan-file", type=Path, help="Immutable source plan from the prepare stage")
     parser.add_argument("--manifest-out", type=Path, default=Path("source-artifacts/source-artifacts.json"))
     args = parser.parse_args()
     token = os.environ.get("PAIDA_SOURCE_READ_TOKEN")
     if not token:
         print("PAIDA_SOURCE_READ_TOKEN is unset; attempting anonymous read of the public source repository.", flush=True)
-    plan = latest_artifacts(token)
+    if args.plan_file:
+        plan = json.loads(args.plan_file.read_text(encoding="utf-8"))
+        if plan.get("source_repository") != SOURCE_REPO:
+            raise RuntimeError("artifact plan belongs to an unexpected source repository")
+    else:
+        plan = latest_artifacts(token)
     artifacts = plan["artifacts"]
     print("Selected latest successful source artifacts:")
     for key, selected in artifacts.items():
@@ -164,24 +170,21 @@ def main():
                   f"commit={run['head_sha']}")
     required = sum(int(item["size_in_bytes"]) for selected in artifacts.values()
                    for item in (selected if isinstance(selected, list) else [selected]))
-    free = shutil.disk_usage(args.output_dir.parent if args.output_dir.parent.exists() else Path(".")).free
-    min_free = max(150 * 1024**3, int(8.0 * required))
-    meminfo = Path("/proc/meminfo").read_text()
-    available_kb = int(re.search(r"MemAvailable:\s+(\d+)", meminfo).group(1))
-    print(f"Capacity check: free_disk={free/1024**3:.1f} GiB, "
-          f"required_free>={min_free/1024**3:.1f} GiB, "
-          f"MemAvailable={available_kb/1024**2:.1f} GiB")
-    if free < min_free or available_kb < 48 * 1024 * 1024:
-        raise RuntimeError(
-            "The import requires a dedicated Linux x64 runner with at least 48 GiB available RAM "
-            "and at least 150 GiB free SSD. Standard GitHub-hosted Ubuntu runners have 14 GiB SSD "
-            "and cannot hold this source dataset plus PostgreSQL/Vespa."
-        )
     args.manifest_out.parent.mkdir(parents=True, exist_ok=True)
     args.manifest_out.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
     if args.plan_only:
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return
+    free = shutil.disk_usage(args.output_dir.parent if args.output_dir.parent.exists() else Path(".")).free
+    min_free = max(20 * 1024**3, int(1.5 * required))
+    print(f"Download capacity check: free_disk={free/1024**3:.1f} GiB, "
+          f"required_free>={min_free/1024**3:.1f} GiB, "
+          f"compressed_source={required/1024**3:.1f} GiB")
+    if free < min_free:
+        raise RuntimeError(
+            f"Not enough free disk for source download: {free/1024**3:.1f} GiB available, "
+            f"{min_free/1024**3:.1f} GiB required."
+        )
     args.output_dir.mkdir(parents=True, exist_ok=True)
     for key, selected in list(artifacts.items()):
         artifacts[key] = ([download(item, args.output_dir, token) for item in selected]
