@@ -749,7 +749,7 @@ impl Storage {
              ) RETURNING id"
         ).bind(level).bind(source).bind(message).bind(now)
          .fetch_optional(&self.pool).await?;
-        if id.is_some_and(|value| value % 128 == 0) {
+        if id.is_some() {
             sqlx::query("DELETE FROM service_events WHERE created_at < $1")
                 .bind(now.saturating_sub(30 * 86_400)).execute(&self.pool).await?;
         }
