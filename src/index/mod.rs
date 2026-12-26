@@ -342,7 +342,7 @@ impl SearchIndex {
             let title_index = index_text(&field_string(fields, "title_display"));
             let description_index = field_string(fields, "description");
             let anchor_index = field_string(fields, "anchor");
-            let body_index = field_string(fields, "body");
+            let body_index = index_text(&body);
             let domain_index = field_string(fields, "domain");
             if !query_phrase.is_empty() {
                 if title_index.contains(&query_phrase) {
@@ -430,7 +430,7 @@ impl SearchIndex {
                 freshness_multiplier,
             }
             .score();
-            let body = field_string(fields, "body");
+            let body = field_string(fields, "body_preview");
             let host = field_string(fields, "host");
             let title = field_string(fields, "title_display");
             let searchable_fields = [
@@ -826,13 +826,18 @@ fn make_snippet(body: &str, query: &str) -> String {
         return String::new();
     }
 
-    let normalized_query = index_text(query).to_lowercase();
-    let normalized_body = body.to_lowercase();
-    let match_byte = normalized_query
+    let normalized_query = query_terms(query);
+    let match_byte = body
         .split_whitespace()
-        .filter(|term| term.chars().count() >= 2)
-        .filter_map(|term| normalized_body.find(term))
-        .min()
+        .find(|word| {
+            let normalized_word = index_text(word);
+            normalized_query.iter().any(|term| {
+                normalized_word
+                    .split_whitespace()
+                    .any(|indexed_term| indexed_term == term)
+            })
+        })
+        .and_then(|word| body.find(word))
         .unwrap_or(0);
     let chars = body.chars().collect::<Vec<_>>();
     let match_char = normalized_body[..match_byte].chars().count();
