@@ -13,6 +13,7 @@ use tokio::sync::Semaphore;
 use crate::{
     VERSION,
     answer::DirectAnswer,
+    admin::{generate_admin_token, token_digest},
     engine::{Engine, unix_now},
 };
 
@@ -76,6 +77,11 @@ pub fn router(engine: Arc<Engine>) -> Router {
         .route("/admin/resources", get(admin_resources))
         .route("/admin/backups", get(admin_backups))
         .route("/admin/backups/create", post(admin_backup_create))\n        .route("/admin/backups/{name}", get(admin_backup_download))\n        .route("/admin/backups/{name}/delete", post(admin_backup_delete))
+        .route("/admin/session", post(admin_session_login))
+        .route("/admin/accounts", get(admin_accounts).post(admin_account_create))
+        .route("/admin/accounts/{id}", post(admin_account_revoke))
+        .route("/admin/sessions", get(admin_sessions))
+        .route("/admin/sessions/{id}/revoke", post(admin_session_revoke))
         .with_state(ApiState {
             engine,
             search_slots: Arc::new(Semaphore::new(32)),
@@ -286,19 +292,92 @@ async fn media_search(
     }))
 }
 
-fn authorized(state: &ApiState, headers: &HeaderMap) -> bool {
-    let Some(token) = headers
-        .get(AUTHORIZATION)
+async fn authorized(state: &ApiState, headers: &HeaderMap) -> Option<String> {
+    let token = headers.get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-    else {
-        return false;
+        .and_then(|value| value.strip_prefix("Bearer "))?;
+    state.engine.admin_role(token).await.ok().flatten()
+}
+
+#[derive(Debug, Deserialize)]
+struct AdminLogin { username: String, token: String }
+
+#[derive(Debug, Deserialize)]
+struct AdminAccountCreate { username: String, role: String }
+
+async fn admin_session_login(State(state): State<ApiState>, Json(input): Json<AdminLogin>) -> Response {
+    let username = input.username.trim();
+    if username.len() < 3 || username.len() > 64
+        || !username.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        || input.token.len() < 32 || input.token.len() > 256 {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let (session_token, session_hash) = match generate_admin_token() {
+        Ok(value) => value,
+        Err(error) => return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
     };
-    state.engine.admin_authorized(token)
+    let now = unix_now();
+    match state.engine.storage.create_admin_session(
+        username, &token_digest(&input.token), &session_hash, now, now.saturating_add(12 * 3600)
+    ).await {
+        Ok(Some(id)) => Json(serde_json::json!({"ok":true,"session_token":session_token,"session_id":id,"expires_at":now.saturating_add(12*3600)})).into_response(),
+        Ok(None) => StatusCode::UNAUTHORIZED.into_response(),
+        Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
+    }
+}
+
+async fn admin_accounts(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if authorized(&state, &headers).await.as_deref() != Some("owner") { return StatusCode::FORBIDDEN.into_response(); }
+    match state.engine.storage.admin_accounts().await {
+        Ok(accounts) => Json(serde_json::json!({"accounts":accounts})).into_response(),
+        Err(error) => (StatusCode::SERVICE_UNAVAILABLE,error.to_string()).into_response(),
+    }
+}
+
+async fn admin_account_create(State(state): State<ApiState>, headers: HeaderMap, Json(input): Json<AdminAccountCreate>) -> Response {
+    if authorized(&state, &headers).await.as_deref() != Some("owner") { return StatusCode::FORBIDDEN.into_response(); }
+    let username=input.username.trim();
+    if username.len()<3 || username.len()>64
+        || !username.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c,'_'|'-'|'.'))
+        || !matches!(input.role.as_str(),"admin"|"readonly") { return StatusCode::BAD_REQUEST.into_response(); }
+    let (login_token,digest)=match generate_admin_token(){Ok(v)=>v,Err(e)=>return (StatusCode::INTERNAL_SERVER_ERROR,e.to_string()).into_response()};
+    match state.engine.storage.create_admin_account(username,&input.role,&digest,unix_now()).await {
+        Ok(id)=>{
+            let _=state.engine.storage.record_admin_audit("admin.account.create",serde_json::json!({"username":username,"role":input.role}),unix_now()).await;
+            Json(serde_json::json!({"ok":true,"id":id,"username":username,"role":input.role,"login_token":login_token})).into_response()
+        },
+        Err(error)=>(StatusCode::CONFLICT,error.to_string()).into_response()
+    }
+}
+
+async fn admin_account_revoke(State(state): State<ApiState>, headers: HeaderMap, AxumPath(id): AxumPath<i64>) -> Response {
+    if authorized(&state,&headers).await.as_deref()!=Some("owner"){return StatusCode::FORBIDDEN.into_response();}
+    match state.engine.storage.revoke_admin_account(id,unix_now()).await {
+        Ok(true)=>Json(serde_json::json!({"ok":true})).into_response(),
+        Ok(false)=>StatusCode::NOT_FOUND.into_response(),
+        Err(error)=>(StatusCode::SERVICE_UNAVAILABLE,error.to_string()).into_response()
+    }
+}
+
+async fn admin_sessions(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if authorized(&state,&headers).await.as_deref()!=Some("owner"){return StatusCode::FORBIDDEN.into_response();}
+    match state.engine.storage.admin_sessions().await {
+        Ok(sessions)=>Json(serde_json::json!({"sessions":sessions})).into_response(),
+        Err(error)=>(StatusCode::SERVICE_UNAVAILABLE,error.to_string()).into_response()
+    }
+}
+
+async fn admin_session_revoke(State(state): State<ApiState>, headers: HeaderMap, AxumPath(id): AxumPath<i64>) -> Response {
+    if authorized(&state,&headers).await.as_deref()!=Some("owner"){return StatusCode::FORBIDDEN.into_response();}
+    match state.engine.storage.revoke_admin_session(id,unix_now()).await {
+        Ok(true)=>Json(serde_json::json!({"ok":true})).into_response(),
+        Ok(false)=>StatusCode::NOT_FOUND.into_response(),
+        Err(error)=>(StatusCode::SERVICE_UNAVAILABLE,error.to_string()).into_response()
+    }
 }
 
 async fn admin_status(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&state, &headers) {
+    if authorized(&state, &headers).await.is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let (stats, postgres, (vespa, embeddings)) = tokio::join!(
@@ -362,7 +441,7 @@ async fn admin_analytics(
     headers: HeaderMap,
     Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    if !authorized(&state, &headers) {
+    if authorized(&state, &headers).await.is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let days = params
@@ -376,7 +455,7 @@ async fn admin_analytics(
 }
 
 async fn admin_audit(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&state, &headers) {
+    if authorized(&state, &headers).await.is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     match state.engine.storage.admin_audit(100).await {
@@ -387,7 +466,7 @@ async fn admin_audit(State(state): State<ApiState>, headers: HeaderMap) -> Respo
 
 
 async fn admin_events(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    if authorized(&state, &headers).await.is_none() { return StatusCode::UNAUTHORIZED.into_response(); }
     match state.engine.storage.admin_service_events(100).await {
         Ok(events) => Json(serde_json::json!({"events": events})).into_response(),
         Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
@@ -395,7 +474,7 @@ async fn admin_events(State(state): State<ApiState>, headers: HeaderMap) -> Resp
 }
 
 async fn admin_queue(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    if authorized(&state, &headers).await.is_none() { return StatusCode::UNAUTHORIZED.into_response(); }
     match state.engine.storage.admin_queue_items(100).await {
         Ok(items) => Json(serde_json::json!({"items": items})).into_response(),
         Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
@@ -403,12 +482,12 @@ async fn admin_queue(State(state): State<ApiState>, headers: HeaderMap) -> Respo
 }
 
 async fn admin_resources(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    if authorized(&state, &headers).await.is_none() { return StatusCode::UNAUTHORIZED.into_response(); }
     Json(state.engine.resource_metrics()).into_response()
 }
 
 async fn admin_backups(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    if authorized(&state, &headers).await.is_none() { return StatusCode::UNAUTHORIZED.into_response(); }
     Json(serde_json::json!({"backups": state.engine.list_backups()})).into_response()
 }
 
@@ -418,7 +497,7 @@ async fn admin_backup_download(
     headers: HeaderMap,
     AxumPath(name): AxumPath<String>,
 ) -> Response {
-    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    if authorized(&state, &headers).await.is_none() { return StatusCode::UNAUTHORIZED.into_response(); }
     match state.engine.read_backup(&name).await {
         Ok(bytes) => {
             let mut response = Response::new(Body::from(bytes));
@@ -438,7 +517,7 @@ async fn admin_backup_delete(
     headers: HeaderMap,
     AxumPath(name): AxumPath<String>,
 ) -> Response {
-    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    if authorized(&state, &headers).await.is_none() { return StatusCode::UNAUTHORIZED.into_response(); }
     match state.engine.delete_backup(&name) {
         Ok(()) => {
             let _ = state.engine.storage.record_admin_audit(
@@ -451,7 +530,7 @@ async fn admin_backup_delete(
 }
 
 async fn admin_backup_create(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    if authorized(&state, &headers).await.is_none() { return StatusCode::UNAUTHORIZED.into_response(); }
     match state.engine.create_backup().await {
         Ok(backup) => {
             let _ = state.engine.storage.record_admin_audit(
@@ -467,7 +546,7 @@ async fn admin_backup_create(State(state): State<ApiState>, headers: HeaderMap) 
 }
 
 async fn admin_start(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&state, &headers) {
+    if authorized(&state, &headers).await.is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     match state.engine.start_crawling().await {
@@ -484,7 +563,7 @@ async fn admin_start(State(state): State<ApiState>, headers: HeaderMap) -> Respo
 }
 
 async fn admin_stop(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&state, &headers) {
+    if authorized(&state, &headers).await.is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     match state.engine.stop_crawling().await {
