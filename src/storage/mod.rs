@@ -752,7 +752,7 @@ impl Storage {
         .fetch_one(&self.pool)
         .await
         .context("Paida2 PostgreSQL schema version is missing")?;
-        anyhow::ensure!(version == 3, "unsupported Paida2 schema version {version}");
+        anyhow::ensure!(version == 4, "unsupported Paida2 schema version {version}");
         Ok(())
     }
 
