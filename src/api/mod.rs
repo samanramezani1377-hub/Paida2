@@ -71,6 +71,11 @@ pub fn router(engine: Arc<Engine>) -> Router {
         .route("/admin/engine/stop", post(admin_stop))
         .route("/admin/analytics", get(admin_analytics))
         .route("/admin/audit", get(admin_audit))
+        .route("/admin/events", get(admin_events))
+        .route("/admin/queue", get(admin_queue))
+        .route("/admin/resources", get(admin_resources))
+        .route("/admin/backups", get(admin_backups))
+        .route("/admin/backups/create", post(admin_backup_create))
         .with_state(ApiState {
             engine,
             search_slots: Arc::new(Semaphore::new(32)),
@@ -344,6 +349,49 @@ async fn admin_audit(State(state): State<ApiState>, headers: HeaderMap) -> Respo
     match state.engine.storage.admin_audit(100).await {
         Ok(data) => Json(serde_json::json!({"events":data})).into_response(),
         Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
+    }
+}
+
+
+async fn admin_events(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    match state.engine.storage.admin_service_events(100).await {
+        Ok(events) => Json(serde_json::json!({"events": events})).into_response(),
+        Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
+    }
+}
+
+async fn admin_queue(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    match state.engine.storage.admin_queue_items(100).await {
+        Ok(items) => Json(serde_json::json!({"items": items})).into_response(),
+        Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
+    }
+}
+
+async fn admin_resources(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    Json(state.engine.resource_metrics()).into_response()
+}
+
+async fn admin_backups(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    Json(serde_json::json!({"backups": state.engine.list_backups()})).into_response()
+}
+
+async fn admin_backup_create(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    match state.engine.create_backup().await {
+        Ok(backup) => {
+            let _ = state.engine.storage.record_admin_audit(
+                "backup.create", serde_json::json!({"name": backup["name"]}), unix_now()
+            ).await;
+            Json(serde_json::json!({"ok": true, "backup": backup})).into_response()
+        }
+        Err(error) => {
+            let _ = state.engine.storage.record_service_event("error", "backup", &error.to_string(), unix_now()).await;
+            (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response()
+        }
     }
 }
 
