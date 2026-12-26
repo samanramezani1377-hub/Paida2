@@ -460,6 +460,53 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   line-height: 2.05;
   overflow-wrap: anywhere;
 }
+
+.direct-answer {
+  margin: 18px 0 7px;
+  padding: 17px 19px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  animation: result-in .22s ease both;
+}
+.direct-answer[hidden] { display: none; }
+.direct-answer__heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 8px;
+  color: var(--accent-strong);
+  font-size: 15px;
+  font-weight: 750;
+}
+.direct-answer__heading svg { width: 19px; height: 19px; flex: 0 0 auto; }
+.direct-answer__text {
+  margin: 0;
+  color: var(--fg);
+  font-size: 15px;
+  line-height: 2.05;
+  overflow-wrap: anywhere;
+}
+.direct-answer__sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 13px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+.direct-answer__source-label { color: var(--subtle); }
+.direct-answer__sources a {
+  color: var(--accent-strong);
+  text-decoration: none;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+.direct-answer__sources a:hover { text-decoration: underline; }
+
 .empty-state {
   padding: 42px 20px 46px;
   border: 1px dashed var(--line-strong);
@@ -749,6 +796,17 @@ button:focus-visible, a:focus-visible, input:focus-visible {
       <button class="result-tab" type="button" data-kind="news" aria-pressed="false">اخبار</button>
     </nav>
     <p id="status" class="status-line" role="status" aria-live="polite" aria-atomic="true"></p>
+    <section id="directAnswer" class="direct-answer" aria-labelledby="directAnswerHeading" hidden>
+      <h2 id="directAnswerHeading" class="direct-answer__heading">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/>
+          <path d="m19 15 .9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15Z"/>
+        </svg>
+        پاسخ مستقیم
+      </h2>
+      <p id="directAnswerText" class="direct-answer__text"></p>
+      <div id="directAnswerSources" class="direct-answer__sources"></div>
+    </section>
     <section id="results" class="results-list" aria-label="نتایج جست‌وجو" aria-busy="false"></section>
 
     <section id="emptyState" class="empty-state" aria-live="polite" hidden>
@@ -796,6 +854,9 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   const homeQuery = $("homeQuery");
   const resultsQuery = $("resultsQuery");
   const results = $("results");
+  const directAnswer = $("directAnswer");
+  const directAnswerText = $("directAnswerText");
+  const directAnswerSources = $("directAnswerSources");
   const status = $("status");
   const emptyState = $("emptyState");
   const errorState = $("errorState");
@@ -1029,6 +1090,37 @@ button:focus-visible, a:focus-visible, input:focus-visible {
     results.append(item);
   }
 
+  function clearDirectAnswer() {
+    directAnswer.hidden = true;
+    directAnswerText.textContent = "";
+    directAnswerSources.replaceChildren();
+  }
+
+  function renderDirectAnswer(value) {
+    clearDirectAnswer();
+    if (!value || typeof value.text !== "string" || !value.text.trim() || !Array.isArray(value.sources)) return;
+    const sources = value.sources.filter(source =>
+      source && typeof source.title === "string" && safeHttpUrl(source.url)
+    );
+    if (sources.length === 0) return;
+
+    directAnswerText.textContent = value.text.trim();
+    const label = document.createElement("span");
+    label.className = "direct-answer__source-label";
+    label.textContent = "منابع:";
+    directAnswerSources.append(label);
+
+    for (const source of sources.slice(0, 3)) {
+      const link = document.createElement("a");
+      link.href = safeHttpUrl(source.url);
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = source.title.trim() || new URL(link.href).hostname;
+      directAnswerSources.append(link);
+    }
+    directAnswer.hidden = false;
+  }
+
   async function requestPage(targetPage, append) {
     if (loading || targetPage < 0 || targetPage > 50) return;
 
@@ -1068,6 +1160,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
       if (version !== requestVersion) return;
 
       if (!append) {
+        renderDirectAnswer(payload.direct_answer);
         results.replaceChildren();
         if (resultKind === "images" || resultKind === "videos") results.classList.add("image-grid");
         else results.classList.remove("image-grid");
@@ -1134,6 +1227,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
     clearValidation();
     setMode(true);
     results.replaceChildren();
+    clearDirectAnswer();
     emptyState.hidden = true;
     errorState.hidden = true;
     endNote.hidden = true;
@@ -1153,7 +1247,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
       document.querySelectorAll("[data-kind]").forEach(tab => tab.setAttribute("aria-pressed", String(tab.dataset.kind === next)));
       if (activeController) activeController.abort();
       requestVersion += 1; loading = false; currentPage = -1; hasMore = false; failedPage = null;
-      results.replaceChildren(); status.textContent = ""; emptyState.hidden = true; errorState.hidden = true;
+      results.replaceChildren(); clearDirectAnswer(); status.textContent = ""; emptyState.hidden = true; errorState.hidden = true;
       endNote.hidden = true; more.hidden = true; requestPage(0, false);
     });
   });

@@ -11,6 +11,7 @@ use tracing::{error, info};
 
 use crate::{
     admin::{EngineControl, verify_token},
+    answer::{DirectAnswer, extract_direct_answer, should_try_answer},
     crawl::{self, FetchLimits, Fetcher},
     index::{SearchHit, SearchIndex},
     storage::{Storage, StorageStats},
@@ -63,6 +64,59 @@ impl Engine {
 
     pub async fn search(&self, query: &str, offset: usize, limit: usize) -> Result<Vec<SearchHit>> {
         self.index.search(query, offset, limit).await
+    }
+
+    /// Keep regular search authoritative; attach an answer only on the first page.
+    pub async fn search_with_answer(
+        &self,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(Vec<SearchHit>, Option<DirectAnswer>)> {
+        let hits = self.index.search(query, offset, limit).await?;
+        let answer = if offset == 0 {
+            self.answer_from_hits(query, &hits).await
+        } else {
+            None
+        };
+        Ok((hits, answer))
+    }
+
+    pub async fn search_news_with_answer(
+        &self,
+        query: &str,
+        offset: usize,
+        limit: usize,
+        now: i64,
+    ) -> Result<(Vec<SearchHit>, Option<DirectAnswer>)> {
+        let hits = self.index.search_news(query, offset, limit, now).await?;
+        let answer = if offset == 0 {
+            self.answer_from_hits(query, &hits).await
+        } else {
+            None
+        };
+        Ok((hits, answer))
+    }
+
+    async fn answer_from_hits(
+        &self,
+        query: &str,
+        hits: &[SearchHit],
+    ) -> Option<DirectAnswer> {
+        if hits.is_empty() || !should_try_answer(query) {
+            return None;
+        }
+        let urls = hits.iter().take(5).map(|hit| hit.url.clone()).collect::<Vec<_>>();
+        match self.storage.answer_pages(&urls).await {
+            Ok(pages) => extract_direct_answer(query, &pages),
+            Err(error) => {
+                tracing::warn!(
+                    error = %error,
+                    "direct-answer lookup failed; preserving normal search results"
+                );
+                None
+            }
+        }
     }
 
     pub async fn stats(&self) -> Result<StorageStats> {

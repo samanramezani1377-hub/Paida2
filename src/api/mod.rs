@@ -12,6 +12,7 @@ use tokio::sync::Semaphore;
 
 use crate::{
     VERSION,
+    answer::DirectAnswer,
     engine::{Engine, unix_now},
 };
 
@@ -42,6 +43,7 @@ struct SearchResponse {
     query: String,
     page: usize,
     limit: usize,
+    direct_answer: Option<DirectAnswer>,
     results: Vec<crate::index::SearchHit>,
 }
 
@@ -138,15 +140,16 @@ async fn search(
     let page = params.page.unwrap_or(1).clamp(1, 100);
     let limit = params.limit.unwrap_or(10).clamp(1, 50);
     let offset = (page - 1).saturating_mul(limit);
-    let results = state
+    let (results, direct_answer) = state
         .engine
-        .search(&query, offset, limit)
+        .search_with_answer(&query, offset, limit)
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
     Ok(Json(SearchResponse {
         query,
         page,
         limit,
+        direct_answer,
         results,
     }))
 }
@@ -171,16 +174,16 @@ async fn news_search(
     let page = params.page.unwrap_or(1).clamp(1, 100);
     let limit = params.limit.unwrap_or(10).clamp(1, 50);
     let offset = (page - 1).saturating_mul(limit);
-    let results = state
+    let (results, direct_answer) = state
         .engine
-        .index
-        .search_news(&query, offset, limit, crate::engine::unix_now())
+        .search_news_with_answer(&query, offset, limit, crate::engine::unix_now())
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
     Ok(Json(SearchResponse {
         query,
         page,
         limit,
+        direct_answer,
         results,
     }))
 }

@@ -25,6 +25,13 @@ pub struct PageRecord {
     pub http_status: u16,
 }
 #[derive(Clone, Debug)]
+pub struct PageText {
+    pub url: String,
+    pub title: String,
+    pub description: String,
+    pub body: String,
+}
+#[derive(Clone, Debug)]
 pub struct PendingPage {
     pub url: String,
     pub revision: i64,
@@ -178,6 +185,36 @@ impl Storage {
         .bind(&page.host).bind(page.fetched_at).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Fetch only a few original page texts selected by Vespa.
+    /// PostgreSQL keeps the unexpanded text used for user-facing citations.
+    pub async fn answer_pages(&self, urls: &[String]) -> Result<Vec<PageText>> {
+        let urls = urls.iter().take(5).cloned().collect::<Vec<_>>();
+        if urls.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let rows = sqlx::query(
+            "SELECT url,title,description,LEFT(body,16000) AS body
+             FROM pages
+             WHERE url = ANY($1::text[])
+             ORDER BY array_position($1::text[], url)",
+        )
+        .bind(urls)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter()
+            .map(|row| {
+                Ok(PageText {
+                    url: row.try_get("url")?,
+                    title: row.try_get("title")?,
+                    description: row.try_get("description")?,
+                    body: row.try_get("body")?,
+                })
+            })
+            .collect()
     }
 
     pub async fn pending_pages(&self, limit: usize) -> Result<Vec<PendingPage>> {
