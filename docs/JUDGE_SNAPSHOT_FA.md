@@ -35,23 +35,23 @@ Vespa روی snapshot صفحات، تصاویر و ویدئوها ایندکس �
 دو تنظیم GitHub لازم است که از داخل ابزار GitHub قابل ایجاد یا ثبت نیستند و باید در تنظیمات repository انجام شوند:
 
 1. در `Paida2 > Settings > Secrets and variables > Actions` یک Repository Secret به نام `PAIDA_SOURCE_READ_TOKEN` بساز. مقدار آن یک fine-grained Personal Access Token فقط‌خواندنی است که فقط به repository `Paida` دسترسی دارد و مجوز `Actions: Read-only` دارد. این توکن صرفاً برای فهرست و دانلود Artifactهای repo منبع استفاده می‌شود؛ `GITHUB_TOKEN` مخزن Paida2 به‌تنهایی مجوز خواندن Artifactهای repo دیگر را ندارد.
-2. یک Linux x64 self-hosted runner به Paida2 متصل کن و label اختصاصی `paida-large-disk` به آن بده. روی همان ماشین Docker، zstd و حداقل ۶۴ GiB RAM و ۱۵۰ GiB SSD آزاد لازم است. مسیر پیش‌فرض نگهداری نسخه‌ها `/srv/paida2/judge-snapshots` است؛ این پوشه باید پیش از ثبت Runner ساخته و برای کاربر runner قابل نوشتن باشد. چون مسیر باید بین اجراها باقی بماند، Runner نباید ephemeral باشد.
+2. یک Linux x64 self-hosted runner به Paida2 متصل کن و label اختصاصی `paida-large-disk` به آن بده. روی همان ماشین Docker، zstd و حداقل ۶۴ GiB RAM و ۱۵۰ GiB SSD آزاد لازم است. مسیر پیش‌فرض نگهداری نسخه‌ها `/srv/paida2/main-search-indexes` است؛ این پوشه باید پیش از ثبت Runner ساخته و برای کاربر runner قابل نوشتن باشد. چون مسیر باید بین اجراها باقی بماند، Runner نباید ephemeral باشد.
 
 نمونه آماده‌سازی مسیر روی ماشین Runner:
 
 ```bash
-sudo mkdir -p /srv/paida2/judge-snapshots
+sudo mkdir -p /srv/paida2/main-search-indexes
 sudo chown -R <runner-user>:<runner-user> /srv/paida2
 ```
 
 به‌جای label پیش‌فرض، می‌توان در اجرای workflow مقدار label واقعی Runner خود را وارد کرد. Runner باید حداقل ۴۸ GiB RAM آزاد هنگام شروع Import داشته باشد. روی Runner استاندارد GitHub-hosted، فضای SSD به‌طور معمول فقط ۱۴ GiB است و برای این corpus کافی نیست.
 
 ## اجرای دستی
-1. از Actions، workflow **Import Judge Snapshot** را باز کن؛ label و مسیر snapshot را بررسی کن و Run workflow را بزن.
+1. از Actions، workflow **Import main search-index bundle** را باز کن؛ label و مسیر snapshot را بررسی کن و Run workflow را بزن.
 2. اگر کار ایندکس‌سازی قبل از پایان timeout متوقف شود، همان workflow را دوباره اجرا کن؛ روی همان Runner و همان snapshot ID، DB dump و Vespa checkpoint حفظ شده‌اند و مرحلهٔ indexing ادامه پیدا می‌کند.
-3. بعد از ساخت Artifact `paida2-judge-snapshot-<snapshot-id>`، workflow **Judge** را هر زمان لازم داشتی به‌صورت دستی اجرا کن. می‌توانی snapshot ID خالی بگذاری تا نسخهٔ current انتخاب شود، یا ID نسخهٔ مشخصی را وارد کنی.
+3. بعد از ساخت Artifact `paida2-main-search-index-<snapshot-id>`، workflow **Judge** را هر زمان لازم داشتی به‌صورت دستی اجرا کن. می‌توانی snapshot ID خالی بگذاری تا نسخهٔ current انتخاب شود، یا ID نسخهٔ مشخصی را وارد کنی.
 
-Import و Judge فقط `workflow_dispatch` دارند؛ با push، pull request، Crawl، Measure یا Spam Scan خودکار اجرا نمی‌شوند.
+Import و Build Main Search Index و Judge فقط `workflow_dispatch` دارند؛ با push، pull request، Crawl، Measure یا Spam Scan خودکار اجرا نمی‌شوند.
 
 ## نگهداری نسخه
 نسخهٔ کامل روی مسیر دائمی `snapshot_store/<snapshot-id>/` باقی می‌ماند و شامل PostgreSQL custom dump، آرشیو Vespa، index manifest، provenance و checksum است. برای دسترسی جایگزین، همین فایل‌ها با Artifact retention برابر ۹۰ روز در Paida2 ذخیره می‌شوند. اگر Runner عوض یا دیسک آن پاک شود، تا زمان انقضای Artifact می‌توان نسخه را از GitHub Actions بازیابی کرد؛ برای نگهداری بلندمدت مستقل از Artifact، مسیر snapshot باید روی دیسک پشتیبان‌گیری‌شده یا volume پایدار باقی بماند.
