@@ -574,6 +574,7 @@ async fn admin_status(State(state): State<ApiState>, headers: HeaderMap) -> Resp
                 "vespa": component_health(vespa),
                 "embeddings": component_health(embeddings)
             });
+            let resources = state.engine.resource_metrics();
             let mut alerts = Vec::<serde_json::Value>::new();
             for component in ["postgres", "vespa", "embeddings"] {
                 if health[component]["ok"] != true {
@@ -602,13 +603,25 @@ async fn admin_status(State(state): State<ApiState>, headers: HeaderMap) -> Resp
                     "message": "تعداد کارهای دارای retry از ۱۰۰۰ بیشتر شده است."
                 }));
             }
+            if resources["memory_available_bytes"].as_u64().is_some_and(|bytes| bytes < 512 * 1024 * 1024) {
+                alerts.push(serde_json::json!({
+                    "severity": "critical", "code": "memory_pressure",
+                    "message": "حافظهٔ آزاد میزبان کمتر از ۵۱۲ مگابایت است."
+                }));
+            }
+            if resources["disk_available_bytes"].as_u64().is_some_and(|bytes| bytes < 5 * 1024 * 1024 * 1024) {
+                alerts.push(serde_json::json!({
+                    "severity": "critical", "code": "disk_space_low",
+                    "message": "فضای آزاد دیسک داده کمتر از ۵ گیگابایت است."
+                }));
+            }
             Json(serde_json::json!({
                 "engine_running": running,
                 "admin_role": admin_role,
                 "stats": stats,
                 "health": health,
                 "alerts": alerts,
-                "resources": state.engine.resource_metrics(),
+                "resources": resources,
                 "backup": state.engine.backup_status(),
                 "observed_at": unix_now(),
                 "version": VERSION
