@@ -13,10 +13,6 @@ import re
 import time
 from pathlib import Path
 
-import psycopg
-import requests
-import zstandard
-
 from judge_text import index_text
 
 DIMENSION = 384
@@ -70,6 +66,7 @@ def fetch_excerpts(conn, urls):
         FROM judge_snapshot.pages
         WHERE url = ANY(%s)
     """, (urls,)).fetchall()
+    import zstandard
     decompressor = zstandard.ZstdDecompressor()
     excerpts = {}
     for url, title, description, body_z in rows:
@@ -94,6 +91,8 @@ def main():
     if not args.database_url:
         parser.error("--database-url or JUDGE_DATABASE_URL is required")
 
+    import psycopg
+    import requests
     queries = load_queries(args.queries)
     session = requests.Session()
     results = []

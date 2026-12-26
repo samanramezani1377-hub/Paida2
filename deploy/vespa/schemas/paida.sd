@@ -36,6 +36,12 @@ schema paida {
         field page_url type string {
             indexing: summary | attribute
         }
+        field thumbnail_url type string {
+            indexing: summary
+        }
+        field duration type string {
+            indexing: summary | attribute
+        }
         field media_type type string {
             indexing: attribute | summary
             attribute: fast-search

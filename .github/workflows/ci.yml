@@ -62,3 +62,6 @@ jobs:
         run: target/release/paida eval
       - name: Synthetic Persian preprocessing benchmark smoke
         run: target/release/paida bench --rows 1000
+
+      - name: Python Judge unit tests (no models or source database required)
+        run: python3 -m unittest discover -s tools -p 'test_*.py'
