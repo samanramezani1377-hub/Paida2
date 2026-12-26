@@ -63,5 +63,21 @@ jobs:
       - name: Synthetic Persian preprocessing benchmark smoke
         run: target/release/paida bench --rows 1000
 
-      - name: Python Judge unit tests (no models or source database required)
+      - name: Install Python test dependencies and PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+          python3 -m pip install "psycopg[binary]==3.2.*" "zstandard>=0.23,<1"
+
+      - name: Apply isolated Judge snapshot schema to CI PostgreSQL
+        run: psql "$PAIDA_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0003_judge_snapshot.sql
+
+      - name: Compile Judge/import scripts
+        run: |
+          python3 -m py_compile \
+            tools/judge.py tools/judge_search.py tools/judge_text.py tools/judge_prepare.py \
+            tools/fetch_paida_artifacts.py tools/extract_paida_artifacts.py \
+            tools/import_paida_snapshot.py tools/create_judge_reader.py tools/verify_judge_reader.py
+
+      - name: Test Persian Judge and snapshot migration/import
         run: python3 -m unittest discover -s tools -p 'test_*.py'
