@@ -69,6 +69,8 @@ pub fn router(engine: Arc<Engine>) -> Router {
         .route("/admin/status", get(admin_status))
         .route("/admin/engine/start", post(admin_start))
         .route("/admin/engine/stop", post(admin_stop))
+        .route("/admin/analytics", get(admin_analytics))
+        .route("/admin/audit", get(admin_audit))
         .with_state(ApiState {
             engine,
             search_slots: Arc::new(Semaphore::new(32)),
@@ -130,6 +132,7 @@ async fn search(
                 "search capacity is temporarily full".into(),
             )
         })?;
+    let started = std::time::Instant::now();
     let query = params.q.trim().to_owned();
     if query.is_empty() || query.chars().count() > 256 {
         return Err((
@@ -164,6 +167,7 @@ async fn news_search(
             "news search capacity is temporarily full".into(),
         )
     })?;
+    let started = std::time::Instant::now();
     let query = params.q.trim().to_owned();
     if query.is_empty() || query.chars().count() > 256 {
         return Err((
@@ -213,6 +217,7 @@ async fn media_search(
             "media search capacity is temporarily full".into(),
         )
     })?;
+    let started = std::time::Instant::now();
     let query = params.q.trim().to_owned();
     if query.is_empty() || query.chars().count() > 256 {
         return Err((
@@ -229,6 +234,8 @@ async fn media_search(
         .search_media(&query, media_type, offset, limit)
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let category = if media_type == "image" { "image" } else { "video" };
+    let _ = state.engine.storage.record_search_event(&query, category, results.len(), started.elapsed().as_millis(), unix_now()).await;
     Ok(Json(MediaSearchResponse {
         query,
         page,
@@ -272,6 +279,24 @@ async fn admin_status(State(state): State<ApiState>, headers: HeaderMap) -> Resp
             "version": VERSION
         }))
         .into_response(),
+        Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
+    }
+}
+
+
+async fn admin_analytics(State(state): State<ApiState>, headers: HeaderMap, Query(params): Query<std::collections::HashMap<String, String>>) -> Response {
+    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    let days = params.get("days").and_then(|v| v.parse::<i64>().ok()).unwrap_or(30);
+    match state.engine.storage.admin_analytics(days).await {
+        Ok(data) => Json(data).into_response(),
+        Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
+    }
+}
+
+async fn admin_audit(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    match state.engine.storage.admin_audit(100).await {
+        Ok(data) => Json(serde_json::json!({"events":data})).into_response(),
         Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
     }
 }
