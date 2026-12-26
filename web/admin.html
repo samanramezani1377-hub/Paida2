@@ -797,11 +797,13 @@
       });
       $("startButton").addEventListener("click", () => controlEngine("start"));
       $("stopButton").addEventListener("click", () => controlEngine("stop"));
-      $("logoutButton").addEventListener("click", () => {
+      $("logoutButton").addEventListener("click", async () => {
+        try { if (state.token) await request("/admin/session/logout", { method: "POST" }); } catch (_) {}
         stopPolling();
         state.token = "";
         try { sessionStorage.removeItem("paida-admin-token"); } catch (_) {}
         $("token").value = "";
+        $("username").value = "";
         showLogin("");
       });
       $("themeButton").addEventListener("click", () => {
