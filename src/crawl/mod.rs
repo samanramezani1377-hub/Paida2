@@ -351,7 +351,7 @@ async fn load_robots(
     now: i64,
 ) -> Result<RobotsPolicy> {
     let origin = url.origin().ascii_serialization();
-    let body = if let Some(body) = storage.robots(&origin, now)? {
+    let body = if let Some(body) = storage.robots(&origin, now).await? {
         body
     } else {
         let response = fetcher.get(&url.join("/robots.txt")?).await?;
@@ -365,7 +365,7 @@ async fn load_robots(
             ),
             status => bail!("unexpected HTTP {status} while fetching robots.txt"),
         };
-        storage.save_robots(&origin, &body, now, now + ROBOTS_TTL_SECS)?;
+        storage.save_robots(&origin, &body, now, now + ROBOTS_TTL_SECS).await?;
         body
     };
     Ok(RobotsPolicy::parse(&String::from_utf8_lossy(&body)))
@@ -432,19 +432,19 @@ pub async fn crawl_batch(
     batch_size: usize,
     throttle: &mut HashMap<String, Instant>,
 ) -> Result<usize> {
-    let batch = storage.claim_due(unix_now(), batch_size)?;
+    let batch = storage.claim_due(unix_now(), batch_size).await?;
     let mut completed = 0;
     for item in batch {
         let url = match Url::parse(&item.url) {
             Ok(url) => url,
             Err(_) => {
-                storage.finish_queue_item(&item.url)?;
+                storage.finish_queue_item(&item.url).await?;
                 completed += 1;
                 continue;
             }
         };
         if validate_url(&url).is_err() || item.depth > MAX_CRAWL_DEPTH {
-            storage.finish_queue_item(&item.url)?;
+            storage.finish_queue_item(&item.url).await?;
             completed += 1;
             continue;
         }
@@ -460,7 +460,7 @@ pub async fn crawl_batch(
                     &item.url,
                     unix_now() + retry_delay(item.attempts, None),
                     &error.to_string(),
-                )?;
+                ).await?;
                 continue;
             }
         };
@@ -490,11 +490,11 @@ pub async fn crawl_batch(
                 sitemap_url.as_str(),
                 &sitemap_host.to_ascii_lowercase(),
                 unix_now(),
-            )?;
+            ).await?;
         }
 
         if !policy.allows(&url) {
-            storage.finish_queue_item(&item.url)?;
+            storage.finish_queue_item(&item.url).await?;
             completed += 1;
             continue;
         }
@@ -526,7 +526,7 @@ pub async fn crawl_batch(
                                         target.as_str(),
                                         &target_host.to_ascii_lowercase(),
                                         unix_now(),
-                                    )?;
+                                    ).await?;
                                 } else {
                                     storage.enqueue(
                                         target.as_str(),
@@ -534,10 +534,10 @@ pub async fn crawl_batch(
                                         0,
                                         0.25,
                                         unix_now(),
-                                    )?;
+                                    ).await?;
                                 }
                             }
-                            storage.finish_queue_item(&item.url)?;
+                            storage.finish_queue_item(&item.url).await?;
                             completed += 1;
                         }
                         Err(error) => {
@@ -545,7 +545,7 @@ pub async fn crawl_batch(
                                 &item.url,
                                 unix_now() + retry_delay(item.attempts, None),
                                 &error.to_string(),
-                            )?;
+                            ).await?;
                         }
                     }
                 }
@@ -557,10 +557,10 @@ pub async fn crawl_batch(
                         &item.url,
                         unix_now() + retry_delay(item.attempts, Some(response.metadata.status)),
                         &format!("Sitemap HTTP {}", response.metadata.status),
-                    )?;
+                    ).await?;
                 }
                 Ok(_) => {
-                    storage.finish_queue_item(&item.url)?;
+                    storage.finish_queue_item(&item.url).await?;
                     completed += 1;
                 }
                 Err(error) => {
@@ -568,7 +568,7 @@ pub async fn crawl_batch(
                         &item.url,
                         unix_now() + retry_delay(item.attempts, None),
                         &error.to_string(),
-                    )?;
+                    ).await?;
                 }
             }
             continue;
@@ -589,7 +589,7 @@ pub async fn crawl_batch(
                         response.metadata.robots_header.as_deref(),
                         "noindex",
                     ) {
-                        storage.finish_queue_item(&item.url)?;
+                        storage.finish_queue_item(&item.url).await?;
                         completed += 1;
                         continue;
                     }
@@ -615,7 +615,7 @@ pub async fn crawl_batch(
                         published_at: page.published_at,
                         fetched_at: unix_now(),
                         http_status: status,
-                    })?;
+                    }).await?;
                     let mut links = Vec::new();
                     if !robots_directive(
                         &html,
@@ -638,17 +638,17 @@ pub async fn crawl_batch(
                         }
                     }
                     let media = page.media.iter().map(media_record).collect::<Vec<_>>();
-                    storage.save_edges(&response.metadata.final_url, &links, &media, unix_now())?;
-                    storage.finish_queue_item(&item.url)?;
+                    storage.save_edges(&response.metadata.final_url, &links, &media, unix_now()).await?;
+                    storage.finish_queue_item(&item.url).await?;
                     completed += 1;
                 } else if status == 429 || (500..600).contains(&status) {
                     storage.retry_queue_item(
                         &item.url,
                         unix_now() + retry_delay(item.attempts, Some(status)),
                         &format!("HTTP {status}"),
-                    )?;
+                    ).await?;
                 } else {
-                    storage.finish_queue_item(&item.url)?;
+                    storage.finish_queue_item(&item.url).await?;
                     completed += 1;
                 }
             }
@@ -657,7 +657,7 @@ pub async fn crawl_batch(
                     &item.url,
                     unix_now() + retry_delay(item.attempts, None),
                     &error.to_string(),
-                )?;
+                ).await?;
             }
         }
     }

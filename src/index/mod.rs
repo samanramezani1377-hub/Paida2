@@ -499,12 +499,12 @@ fn page_document(page: &PendingPage, embedding: &[f32]) -> Value {
         "embedding": {"values": embedding}
     });
     if let Some(published_at) = page.published_at {
-        fields["fields"]["published_at"] = json!(published_at);
+        fields["published_at"] = json!(published_at);
     }
     if let Some(fingerprint) = duplicate_fingerprint(&page.body) {
-        fields["fields"]["duplicate_fingerprint"] = json!(fingerprint as i64);
+        fields["duplicate_fingerprint"] = json!(fingerprint as i64);
     }
-    fields
+    json!({"fields": fields})
 }
 
 fn media_document(item: &PendingMedia, embedding: &[f32]) -> Value {
@@ -526,13 +526,9 @@ fn media_document(item: &PendingMedia, embedding: &[f32]) -> Value {
         "authority": 0.0,
         "embedding": {"values": embedding}
     });
-    if let Some(width) = item.width {
-        fields["fields"]["width"] = json!(width);
-    }
-    if let Some(height) = item.height {
-        fields["fields"]["height"] = json!(height);
-    }
-    fields
+    if let Some(width) = item.width { fields["width"] = json!(width); }
+    if let Some(height) = item.height { fields["height"] = json!(height); }
+    json!({"fields": fields})
 }
 
 fn document_id(kind: &str, value: &str) -> String {
