@@ -158,13 +158,8 @@ impl SearchIndex {
 
         // Mark only after every feed/delete has been accepted by Vespa. If the process
         // stops before this transaction, stable document IDs make the replay harmless.
-        let page_urls = pages
-            .iter()
-            .map(|page| page.url.clone())
-            .collect::<Vec<_>>();
-        let media_ids = media.iter().map(|item| item.id).collect::<Vec<_>>();
-        storage.mark_indexed(&page_urls, now).await?;
-        storage.mark_media_indexed(&media_ids, now).await?;
+        storage.mark_indexed(&pages, now).await?;
+        storage.mark_media_indexed(&media, now).await?;
         Ok(pages.len() + media.len())
     }
 

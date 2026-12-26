@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use percent_encoding::percent_decode_str;
 use sqlx::{PgPool, Row, postgres::PgPoolOptions};
 
-const SCHEMA: &str = include_str!("../../migrations/0001_init.sql");
+static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 #[derive(Clone, Debug)]
 pub struct PageRecord {
@@ -27,6 +27,7 @@ pub struct PageRecord {
 #[derive(Clone, Debug)]
 pub struct PendingPage {
     pub url: String,
+    pub revision: i64,
     pub host: String,
     pub title: String,
     pub description: String,
@@ -38,6 +39,7 @@ pub struct PendingPage {
 #[derive(Clone, Debug)]
 pub struct PendingMedia {
     pub id: i64,
+    pub revision: i64,
     pub page_url: String,
     pub page_host: String,
     pub media_url: String,
@@ -95,10 +97,10 @@ impl Storage {
             .connect(database_url)
             .await
             .context("could not connect to PostgreSQL")?;
-        sqlx::raw_sql(SCHEMA)
-            .execute(&pool)
+        MIGRATOR
+            .run(&pool)
             .await
-            .context("could not apply Paida2 PostgreSQL schema")?;
+            .context("could not apply Paida2 PostgreSQL migrations")?;
         Ok(Self {
             pool,
             database_url: database_url.to_owned(),
@@ -122,10 +124,19 @@ impl Storage {
                 language=EXCLUDED.language,content_hash=EXCLUDED.content_hash,
                 published_at=EXCLUDED.published_at,fetched_at=EXCLUDED.fetched_at,
                 http_status=EXCLUDED.http_status,
+                revision=CASE WHEN pages.content_hash <> EXCLUDED.content_hash
+                    OR pages.title <> EXCLUDED.title
+                    OR pages.description <> EXCLUDED.description
+                    OR pages.body <> EXCLUDED.body
+                    OR pages.language <> EXCLUDED.language
+                    OR pages.published_at IS DISTINCT FROM EXCLUDED.published_at
+                    THEN pages.revision + 1 ELSE pages.revision END,
                 indexed_at=CASE WHEN pages.content_hash <> EXCLUDED.content_hash
                     OR pages.title <> EXCLUDED.title
                     OR pages.description <> EXCLUDED.description
                     OR pages.body <> EXCLUDED.body
+                    OR pages.language <> EXCLUDED.language
+                    OR pages.published_at IS DISTINCT FROM EXCLUDED.published_at
                     THEN NULL ELSE pages.indexed_at END,
                 updated_at=EXCLUDED.updated_at"#,
         )
@@ -154,7 +165,7 @@ impl Storage {
 
     pub async fn pending_pages(&self, limit: usize) -> Result<Vec<PendingPage>> {
         let rows = sqlx::query(
-            "SELECT url,host,title,description,body,language,published_at,fetched_at
+            "SELECT url,revision,host,title,description,body,language,published_at,fetched_at
              FROM pages WHERE indexed_at IS NULL ORDER BY id LIMIT $1",
         )
         .bind(limit.clamp(1, 10_000) as i64)
@@ -164,6 +175,7 @@ impl Storage {
             .map(|row| {
                 Ok(PendingPage {
                     url: row.try_get("url")?,
+                    revision: row.try_get("revision")?,
                     host: row.try_get("host")?,
                     title: row.try_get("title")?,
                     description: row.try_get("description")?,
@@ -176,21 +188,30 @@ impl Storage {
             .collect()
     }
 
-    pub async fn mark_indexed(&self, urls: &[String], indexed_at: i64) -> Result<()> {
-        if urls.is_empty() {
+    /// Acknowledge only the exact page revisions that were fed to Vespa.
+    /// A concurrent recrawl increments revision and therefore remains pending.
+    pub async fn mark_indexed(&self, pages: &[PendingPage], indexed_at: i64) -> Result<()> {
+        if pages.is_empty() {
             return Ok(());
         }
-        sqlx::query("UPDATE pages SET indexed_at=$1 WHERE url=ANY($2)")
-            .bind(indexed_at)
-            .bind(urls)
-            .execute(&self.pool)
-            .await?;
+        let urls = pages.iter().map(|page| page.url.clone()).collect::<Vec<_>>();
+        let revisions = pages.iter().map(|page| page.revision).collect::<Vec<_>>();
+        sqlx::query(
+            "UPDATE pages AS p SET indexed_at=$1
+             FROM unnest($2::text[], $3::bigint[]) AS pending(url, revision)
+             WHERE p.url=pending.url AND p.revision=pending.revision"
+        )
+        .bind(indexed_at)
+        .bind(urls)
+        .bind(revisions)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
     pub async fn pending_media(&self, limit: usize) -> Result<Vec<PendingMedia>> {
         let rows = sqlx::query(
-            "SELECT media.id,media.page_url,pages.host AS page_host,media.media_url,
+            "SELECT media.id,media.revision,media.page_url,pages.host AS page_host,media.media_url,
                     media.media_type,media.title,media.description,media.width,
                     media.height,media.active
              FROM media JOIN pages ON pages.url=media.page_url
@@ -219,15 +240,23 @@ impl Storage {
             .collect()
     }
 
-    pub async fn mark_media_indexed(&self, ids: &[i64], indexed_at: i64) -> Result<()> {
-        if ids.is_empty() {
+    /// Acknowledge only the exact media revisions that were fed or deleted in Vespa.
+    pub async fn mark_media_indexed(&self, media: &[PendingMedia], indexed_at: i64) -> Result<()> {
+        if media.is_empty() {
             return Ok(());
         }
-        sqlx::query("UPDATE media SET indexed_at=$1 WHERE id=ANY($2)")
-            .bind(indexed_at)
-            .bind(ids)
-            .execute(&self.pool)
-            .await?;
+        let ids = media.iter().map(|item| item.id).collect::<Vec<_>>();
+        let revisions = media.iter().map(|item| item.revision).collect::<Vec<_>>();
+        sqlx::query(
+            "UPDATE media AS m SET indexed_at=$1
+             FROM unnest($2::bigint[], $3::bigint[]) AS pending(id, revision)
+             WHERE m.id=pending.id AND m.revision=pending.revision"
+        )
+        .bind(indexed_at)
+        .bind(ids)
+        .bind(revisions)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
@@ -410,7 +439,8 @@ impl Storage {
             .execute(&mut *tx)
             .await?;
         }
-        sqlx::query("UPDATE media SET active=FALSE,indexed_at=NULL WHERE page_url=$1")
+        sqlx::query("UPDATE media SET active=FALSE,indexed_at=NULL,revision=revision+1
+             WHERE page_url=$1 AND (active=TRUE OR indexed_at IS NOT NULL)")
             .bind(source_url)
             .execute(&mut *tx)
             .await?;
@@ -498,7 +528,7 @@ impl Storage {
         .fetch_one(&self.pool)
         .await
         .context("Paida2 PostgreSQL schema version is missing")?;
-        anyhow::ensure!(version == 1, "unsupported Paida2 schema version {version}");
+        anyhow::ensure!(version == 2, "unsupported Paida2 schema version {version}");
         Ok(())
     }
 
@@ -747,11 +777,8 @@ mod integration_tests {
                 http_status: 200,
             })
             .await?;
-        assert_eq!(storage.pending_pages(10).await?.len(), 1);
-        storage
-            .mark_indexed(std::slice::from_ref(&page_url), now)
-            .await?;
-        assert!(storage.pending_pages(10).await?.is_empty());
+        let page_snapshot_v1 = storage.pending_pages(10).await?;
+        assert_eq!(page_snapshot_v1.len(), 1);
 
         storage
             .save_page(&PageRecord {
@@ -768,7 +795,12 @@ mod integration_tests {
                 http_status: 200,
             })
             .await?;
-        assert_eq!(storage.pending_pages(10).await?.len(), 1);
+        storage.mark_indexed(&page_snapshot_v1, now).await?;
+        let page_snapshot_v2 = storage.pending_pages(10).await?;
+        assert_eq!(page_snapshot_v2.len(), 1, "stale page acknowledgement must not clear a newer revision");
+        assert!(page_snapshot_v2[0].revision > page_snapshot_v1[0].revision);
+        storage.mark_indexed(&page_snapshot_v2, now + 1).await?;
+        assert!(storage.pending_pages(10).await?.is_empty());
 
         storage
             .save_edges(
@@ -790,9 +822,26 @@ mod integration_tests {
                 now + 1,
             )
             .await?;
-        let media = storage.pending_media(10).await?;
-        assert_eq!(media.len(), 1);
-        storage.mark_media_indexed(&[media[0].id], now + 2).await?;
+        let media_snapshot_v1 = storage.pending_media(10).await?;
+        assert_eq!(media_snapshot_v1.len(), 1);
+        storage.save_edges(
+            &page_url,
+            &[],
+            &[MediaRecord {
+                url: format!("{base}image.png"),
+                media_type: "image".into(),
+                title: "updated synthetic image".into(),
+                description: "updated fixture".into(),
+                width: Some(640),
+                height: Some(480),
+            }],
+            now + 2,
+        ).await?;
+        storage.mark_media_indexed(&media_snapshot_v1, now + 3).await?;
+        let media_snapshot_v2 = storage.pending_media(10).await?;
+        assert_eq!(media_snapshot_v2.len(), 1, "stale media acknowledgement must not clear a newer revision");
+        assert!(media_snapshot_v2[0].revision > media_snapshot_v1[0].revision);
+        storage.mark_media_indexed(&media_snapshot_v2, now + 4).await?;
         assert!(storage.pending_media(10).await?.is_empty());
 
         storage
