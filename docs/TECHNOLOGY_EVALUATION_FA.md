@@ -1,64 +1,46 @@
-# ارزیابی فناوری برای Paida2
+# تصمیم نهایی فناوری Paida2
 
-## اصل ارزیابی
-این سند انتخاب نهایی را با ادعای benchmark نشده اشتباه نمی‌گیرد. تا زمانی که workload یکسان، corpus یکسان، سخت‌افزار یکسان و سنجه‌های ثبت‌شده وجود نداشته باشد، ادعای «سریع‌تر/کم‌مصرف‌تر» مجاز نیست. نسخه اول با interfaceهای قابل تعویض طراحی می‌شود تا benchmark بتواند انتخاب را تغییر دهد.
+## اصل تصمیم
+معماری مصوب از این commit به بعد **Vespa + PostgreSQL + multilingual E5** است. عوض‌کردن فناوری به‌تنهایی تضمین نمی‌کند همه queryها سریع‌تر یا نتایج بهتر شوند؛ معیار نهایی benchmark یک workload ثابت روی سخت‌افزار هدف است.
 
-## workload مبنا
-مشخصات محصول قدیمی از حدود ۲ میلیون صفحه و ۱۲ میلیون URL شناخته‌شده صحبت می‌کند؛ این اعداد فقط برای طراحی workload آزمایش‌اند، نه داده یا ورودی Paida2. سناریوی هدف اولیه: Linux، حدود ۴ vCPU و ۸ GiB RAM (فرض سند قبلی، نه مشخصات تأییدشده سرور)، دیسک SSD/NVMe، یک node و هم‌زمانی جست‌وجو با ingest.
+## معماری نهایی
+| لایه | انتخاب | مسئولیت |
+|---|---|---|
+| Search / retrieval | **Vespa** | BM25، فیلترها، vector ANN با HNSW، جست‌وجوی hybrid و ranking |
+| Operational database | **PostgreSQL 19** | صفحات مرجع، hostها، crawl queue، robots، link graph، metadata و outbox |
+| Rust data access | **SQLx 0.9 async** | connection pool، queryهای async و transactionهای PostgreSQL |
+| Embeddings | **intfloat/multilingual-e5-small** | embedding چندزبانه ۳۸۴بعدی برای query و passage |
+| Inference serving | **Hugging Face TEI** | سرویس جداگانه batch embedding |
+| Application | Rust + Tokio + Axum | API، crawler، scheduler و هماهنگ‌سازی ingestion |
 
-سنجه‌ها: p50/p95/p99 search latency، QPS در concurrencyهای 1/8/32، ingest docs/sec، update/delete throughput، RAM steady/peak، index/database bytes per document، startup/recovery time، correctness، MRR/nDCG@10/hit@10 و زمان visibility تغییرات.
+## چرا Vespa
+Vespa در یک موتور، retrieval متنی BM25، vector nearest-neighbor و hybrid ranking را فراهم می‌کند. بنابراین Tantivy و یک vector database جدا در این معماری لازم نیستند. سندهای قابل جست‌وجو در Vespa یک projection مشتق‌شده هستند؛ PostgreSQL مرجع قطعی داده و وضعیت باقی می‌ماند.
 
-## پایگاه داده عملیاتی
+## چرا PostgreSQL به‌جای SQLite
+Paida2 فقط فایل ایندکس نیست. صف URL، lease چند worker، محدودیت میزبان، robots cache، page upsert، media tombstone و link graph به transaction و query رابطه‌ای احتیاج دارند. PostgreSQL با MVCC و چند session مستقل، مسیر طبیعی‌تری برای workerهای هم‌زمان و رشد لایه برنامه است. SQLx نیز connection pool و API async Rust را فراهم می‌کند.
 
-### SQLite (WAL)
-مزایا: embedded، بدون process جدا، عملیات ساده، SQL کامل و مناسب برای یک VPS. WAL اجازه می‌دهد readerها هم‌زمان با writer کار کنند، اما در هر لحظه تنها یک writer فعال است و WAL به فایل‌سیستم محلی نیاز دارد. این محدودیت برای طراحی تک‌نویسنده با batch transaction قابل‌قبول است، اما باید در بار واقعی سنجیده شود.
-ریسک/محدودیت: contention نویسنده، checkpoint و transactionهای طولانی، WAL growth و قابلیت scale-out محدود.
-منبع: مستند رسمی SQLite WAL.
+این یک **تصمیم مهندسی بر اساس workload مورد انتظار** است، نه ادعای عددی مبنی بر سریع‌تر بودن PostgreSQL در تمام workloadها. SQLite ممکن است برای workload تک‌نویسنده کوچک کم‌هزینه‌تر باشد؛ انتخاب آن برای معماری چند worker مناسب‌تر تشخیص داده نشد. benchmark نهایی باید p95، throughput، RAM، disk I/O و recovery را ثبت کند.
 
-### PostgreSQL
-مزایا: MVCC، concurrency قوی‌تر برای چند session و جداسازی reader/writer با snapshot؛ SQL بالغ، indexهای متنوع و عملیات مناسب‌تر برای توسعه چند worker.
-هزینه: process/service مستقل، RAM و عملیات نگهداری بیشتر؛ هزینه واقعی روی corpus و workload موردنظر باید سنجیده شود.
-منبع: مستند رسمی PostgreSQL MVCC.
+## مرز مسئولیت DB و search engine
+- PostgreSQL تنها منبع truth برای صفحات و crawl state است.
+- Vespa اسناد جست‌وجوپذیر را نگه می‌دارد و از PostgreSQL قابل بازسازی است.
+- indexed_at فقط بعد از feed موفق در Vespa ثبت می‌شود.
+- feedها شناسه پایدار و idempotent دارند؛ توقف بین feed و acknowledgement باعث از دست رفتن سند نمی‌شود و replay امن است.
+- عملیات چندرکوردی در PostgreSQL انجام می‌شود؛ Vespa به‌عنوان DB تراکنشی crawler استفاده نمی‌شود.
 
-### redb / RocksDB
-redb یک embedded ACID key-value store با B-tree copy-on-write و پشتیبانی از transaction/MVCC است؛ اما SQL نیست و queryهای رابطه‌ای/گزارش‌گیری و مدل entityها باید در برنامه بازسازی شود. RocksDB یک key-value LSM engine است و می‌تواند throughput بالایی داشته باشد، ولی هزینه compaction، write amplification، مدیریت schema و ساختن query layer را اضافه می‌کند. این‌ها گزینه جایگزین SQL در workload key-value هستند، نه برنده قطعی یک دیتابیس relational.
-منبع redb: مستندات رسمی و crates.io.
+## بازیابی و embedding
+Vespa از schema application package و vector tensor ۳۸۴بعدی استفاده می‌کند. query و passage برای E5 با prefix مربوط فرستاده می‌شوند. اگر cluster جست‌وجو خالی شود، outbox در PostgreSQL برای بازایندکس فعال می‌شود. وزن‌های ranking فعلی baseline مهندسی‌اند و تا ارزیابی با queryهای برچسب‌خورده نباید مدل نهایی تلقی شوند.
 
-### تصمیم فعلی
-**هیچ برنده عملکردی اعلام نمی‌شود.** برای اجرای نمونه اول، repository interface مستقل از SQL و تست workload اضافه می‌شود. SQLite و PostgreSQL باید با schema منطقی هم‌ارز و dataset مصنوعی سنجیده شوند. انتخاب نهایی براساس p95، throughput ingest، peak RAM، حجم دیسک و recovery است. اگر PostgreSQL به‌طور معنادار بهتر باشد و هزینه عملیاتی‌اش با هدف استقرار سازگار باشد، جایگزین SQLite می‌شود. اگر SQLite با writer واحد به SLO برسد، سادگی عملیاتی دلیل نگه‌داشتنش است، نه وفاداری به Paida.
+## نیاز منابع و ریسک عملیات
+این معماری از SQLite/Tantivy سنگین‌تر است: PostgreSQL، Vespa و سرویس مدل embedding جداگانه اجرا می‌شوند. برای استقرار اولیه، VPS با حداقل حدود ۸ GiB RAM و ترجیحاً ۱۲ GiB یا بیشتر نقطه شروع معقول‌تری است؛ نیاز نهایی باید با تعداد سند و نرخ ingest اندازه‌گیری شود. همه سرویس‌ها در Compose فقط روی loopback publish می‌شوند و نباید مستقیم روی اینترنت باز شوند.
 
-## موتور جست‌وجو و ایندکس
+## مواردی که هنوز باید اثبات شوند
+1. تست end-to-end با Vespa واقعی: deploy schema، feed، delete، BM25، vector و hybrid query.
+2. تست PostgreSQL چند worker: SKIP LOCKED، fairness، lease expiry و retry.
+3. benchmark ثابت: Vespa BM25 در برابر hybrid، مدل embedding CPU و تنظیمات batch/concurrency.
+4. کیفیت فارسی: MRR/nDCG@10/hit@10 روی query set برچسب‌خورده و مستقل.
+5. p50/p95/p99 و throughput در زمان crawl هم‌زمان با search.
+6. backup/restore PostgreSQL و rebuild کامل Vespa از outbox.
+7. تست پایداری ۷۲ ساعته روی VPS مقصد.
 
-### Tantivy
-کتابخانه full-text جست‌وجوی Rust با BM25، incremental indexing، mmap و analyzer/tokenizer قابل‌سفارشی‌سازی است. tokenizer پیش‌فرض انگلیسی‌محور است؛ بنابراین نرمال‌سازی و tokenizer فارسی باید مستقل و با تست انجام شود. Commit و reload reader روی زمان دیده‌شدن تغییر اثر دارد.
-منبع: مستندات رسمی crate Tantivy و tokenizer.
-
-### Manticore Search
-سرویس search با real-time table، full-text ranking، attributes، tokenization و امکانات query/analytics. یک جایگزین جدی برای benchmark end-to-end است؛ مزیت آن قابلیت‌های آماده و real-time است، هزینه آن process و عملیات جدا و wire/API coupling است.
-منبع: Manticore Search Manual.
-
-### تصمیم فعلی
-Tantivy فقط candidate داخلی اولیه است، نه انتخاب نهایی. یک interface `SearchBackend` تعریف می‌شود تا Tantivy و Manticore روی یک corpus/query set یکسان مقایسه شوند. benchmark باید indexing، incremental update، delete، fresh visibility، top-k latency و RAM را بسنجد. معیار اصلی search quality است، نه صرفاً سریع‌ترین microbenchmark.
-
-## زبان و runtime
-
-Rust با Tokio/Axum انتخاب اولیه است چون مرجع رفتاری موجود هم Rust بوده، اکوسیستم async/network و performance مناسبی دارد و امکان ساخت یک باینری قابل‌استقرار را می‌دهد. این انتخاب مانع جایگزینی مؤلفه مستقل با سرویس خارجی نیست، اما بازنویسی کل محصول به زبان دیگر باید دلیل قابل‌اندازه‌گیری داشته باشد.
-
-## Parser و استخراج
-`scraper`/HTML5 parser برای prototype مناسب است. باید در benchmark با parserهای کم‌هزینه‌تر و fixtureهای خراب/فارسی مقایسه شود. مهم‌تر از انتخاب crate، یک‌بار parse کردن هر پاسخ و استخراج یکپارچه متن/لینک/media است.
-
-## طراحی تست فناوری
-- benchmark فقط از داده synthetic تولیدشده و seed ثابت استفاده می‌کند.
-- profile جدا برای SQLite و PostgreSQL؛ مقایسه SQL با dataset هم‌ارز.
-- profile جدا برای Tantivy و Manticore؛ query set و analyzer یکسان یا تفاوت analyzer به‌وضوح گزارش شود.
-- cold/warm cache مجزا؛ runهای تکراری، median و p95؛ ثبت نسخه، CPU flags و تنظیمات.
-- تست‌ها زیر بار crawl + search هم‌زمان نیز اجرا شوند.
-- CI correctness را enforce می‌کند؛ benchmark performance baseline را گزارش می‌کند و تنها با runner پایدار، regression threshold فعال می‌شود.
-
-## منابع رسمی
-- SQLite WAL: https://www.sqlite.org/wal.html
-- PostgreSQL MVCC: https://www.postgresql.org/docs/16/mvcc-intro.html
-- Tantivy: https://docs.rs/tantivy/latest/tantivy/
-- Tantivy tokenizer: https://docs.rs/tantivy/latest/tantivy/tokenizer/
-- Manticore: https://manual.manticoresearch.com/
-- redb: https://github.com/cberner/redb
+هیچ کدام از این کارها به انتقال داده یا Artifact از Paida قدیمی وابسته نیستند.

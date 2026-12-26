@@ -1,0 +1,15 @@
+[Unit]
+Description=Paida2 infrastructure (PostgreSQL, Vespa, multilingual embeddings)
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/paida2
+ExecStart=/usr/bin/docker compose --env-file /etc/paida/infra.env -f /opt/paida2/deploy/docker-compose.yml up -d --wait
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=multi-user.target

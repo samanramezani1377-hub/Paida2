@@ -1,9 +1,9 @@
 [Unit]
 Description=Paida2 Persian-first hybrid search engine
 Documentation=https://github.com/samanramezani1377-hub/Paida2
-After=network-online.target postgresql.service
+After=network-online.target docker.service paida-infra.service
 Wants=network-online.target
-Requires=postgresql.service
+Requires=paida-infra.service
 
 [Service]
 Type=simple

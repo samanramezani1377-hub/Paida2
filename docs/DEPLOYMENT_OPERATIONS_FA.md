@@ -1,78 +1,78 @@
 # نصب و عملیات Paida2
 
-## وضعیت پشتیبانی از سیستم‌عامل
+## معماری سرویس‌ها
+Paida2 از سه سرویس زیرساختی مستقل و یک برنامه Rust تشکیل شده است:
+- PostgreSQL 19 برای داده مرجع و صف خزنده
+- Vespa برای BM25، بردارها و hybrid ranking
+- Hugging Face TEI با مدل intfloat/multilingual-e5-small برای embeddingهای ۳۸۴بعدی
+- برنامه Paida2 که با systemd اجرا می‌شود
 
-بستهٔ انتشار فعلی برای Linux x86_64 تعریف شده است. بستهٔ ARM64 هنوز ساخته نمی‌شود و installer عمداً روی معماری ناشناخته متوقف می‌شود.
+این ترکیب از SQLite/Tantivy سنگین‌تر است. برای شروع عملی، حداقل حدود ۸ GiB RAM و ترجیحاً ۱۲ GiB یا بیشتر در نظر بگیر؛ ظرفیت واقعی باید با تعداد سند و نرخ embedding اندازه‌گیری شود.
 
-## نصب از Release
+## پیش‌نیازهای نصب
+- Linux x86_64
+- Docker Engine و Docker Compose v2.20 یا جدیدتر
+- Vespa CLI نصب‌شده و در PATH
+- curl, sha256sum, openssl, pg_dump, pg_restore, psql و systemd
+- checkout مخزن Paida2
 
-پس از انتشار یک tag نسخه و سبز شدن workflow انتشار:
+## نصب
+پس از clone کردن مخزن:
+    cd Paida2
+    sudo bash scripts/install.sh
 
-```bash
-git clone https://github.com/samanramezani1377-hub/Paida2.git
-cd Paida2
-sudo bash scripts/install.sh
-```
+Installer باینری را از آخرین GitHub Release دریافت و SHA-256 آن را بررسی می‌کند. سپس فایل‌های زیرساخت را در /opt/paida2 قرار می‌دهد، رمز تصادفی PostgreSQL می‌سازد و آن را فقط در /etc/paida/infra.env با مجوز محدود ذخیره می‌کند. URL اتصال برنامه در /etc/paida/paida.env از همان رمز ساخته می‌شود.
 
-installer:
-- کاربر سیستمی `paida` می‌سازد.
-- فایل اجرایی را از آخرین GitHub Release دریافت می‌کند.
-- SHA-256 باینری را پیش از نصب بررسی می‌کند.
-- سرویس systemd واحد را نصب و فعال می‌کند.
-- دیتابیس خالی Paida2 را در مسیر داده خودش ایجاد می‌کند؛ هیچ منبع خارجی برای داده تنظیم نمی‌شود.
+سپس Docker Compose را بالا می‌آورد، health سرویس‌ها را بررسی می‌کند، schema برنامه Vespa را deploy می‌کند و سرویس Paida2 را فعال می‌کند. installer به انتشار یک Release واقعی نیاز دارد؛ تا پیش از سبز شدن CI نباید Release ساخته شود.
 
-فایل تنظیمات در `/etc/paida/paida.env` است. پیش‌فرض listener برابر `127.0.0.1:8080` است و باید پشت reverse proxy دارای TLS قرار گیرد؛ پورت را مستقیم در اینترنت منتشر نکنید.
+## تنظیمات
+فایل‌های زیر محرمانه‌اند و نباید commit شوند:
+- /etc/paida/infra.env: رمز PostgreSQL برای Docker Compose، mode 0600
+- /etc/paida/paida.env: تنظیمات برنامه و URL اتصال DB، mode 0640 و گروه paida
 
-## اولین راه‌اندازی
+تنظیمات اصلی:
+- PAIDA_DATABASE_URL
+- PAIDA_VESPA_URL (پیش‌فرض loopback:8080)
+- PAIDA_EMBEDDING_URL (پیش‌فرض loopback:8081)
+- PAIDA_LISTEN (پیش‌فرض 127.0.0.1:8082)
 
-```bash
-sudo -u paida /usr/local/bin/paida admin-init
-```
+هیچ‌یک از endpointهای PostgreSQL، Vespa یا TEI را مستقیم در اینترنت publish نکن. فقط API برنامه را از reverse proxy دارای TLS در دسترس قرار بده.
 
-توکن فقط یک‌بار در خروجی نمایش داده می‌شود. آن را در password manager امن نگه دارید. پنل در `/admin` و کنترل موتور با Bearer token انجام می‌شود. موتور crawl پس از شروع سرویس در حالت متوقف می‌ماند تا اپراتور از پنل آن را آغاز کند.
+## راه‌اندازی و بررسی
+    sudo systemctl status paida
+    sudo systemctl status paida-infra
+    sudo journalctl -u paida -f
+    sudo docker compose --env-file /etc/paida/infra.env -f /opt/paida2/deploy/docker-compose.yml ps
+    sudo -u paida /usr/local/bin/paida check
 
-## عملیات CLI
+Readiness در مسیر /ready سلامت PostgreSQL، Vespa و embedding service را بررسی می‌کند. Health سادهٔ /health فقط زنده‌بودن فرایند API را گزارش می‌کند.
 
-```bash
-paida serve
-paida seed --url https://example.org/
-paida admin-init
-paida check
-paida backup --output /var/lib/paida/data/backup/manual.db
-paida restore --source /path/to/paida2-backup.db --data-dir /var/lib/paida/restore-test
-paida eval
-paida bench --rows 5000
-```
+## اولین توکن مدیر
+    sudo -u paida /usr/local/bin/paida admin-init
 
-`restore` فقط به یک دایرکتوری دادهٔ جدید و خالی بازیابی می‌کند؛ فایل موجود را overwrite نمی‌کند. این backup و restore فقط برای دیتابیس تولیدشده توسط Paida2 هستند.
+توکن یک‌بار نمایش داده می‌شود و فقط hash آن نگهداری می‌شود.
 
-## به‌روزرسانی و rollback
+## CLI
+    paida seed --url https://example.org/
+    paida check
+    paida backup --output /var/lib/paida/data/backup/manual.dump
+    PAIDA_RESTORE_DATABASE_URL=postgresql://... paida restore --source /path/to/paida2.dump
+    paida eval
+    paida bench --rows 5000
 
-```bash
-sudo bash scripts/update.sh
-sudo bash scripts/rollback.sh
-```
+Restore فقط برای dumpهای خود Paida2 است و به یک دیتابیس PostgreSQL از قبل ساخته‌شده و خالی نیاز دارد. قبل از restore نام DB مقصد را بررسی کن؛ دستور عمداً از overwrite دیتابیس دارای table جلوگیری می‌کند. هیچ import یا migration از مخزن Paida وجود ندارد.
 
-Update قبل از تغییر باینری، executable قبلی و یک backup بررسی‌شده از دیتابیس Paida2 را نگه می‌دارد. Rollback فقط executable را برمی‌گرداند و دیتابیس را تغییر نمی‌دهد. اگر نسخهٔ جدید schema را جلو برده باشد، نسخهٔ قبلی ممکن است با schema جدید سازگار نباشد؛ در آن حالت بدون بررسی backup و سازگاری schema سرویس را به نسخهٔ قدیمی برنگردانید.
+## Backup و به‌روزرسانی
+    sudo -u paida /usr/local/bin/paida backup --output /var/lib/paida/data/backup/manual.dump
+    sudo bash scripts/update.sh
+    sudo bash scripts/rollback.sh
 
-## Backup
+Backup از نوع PostgreSQL custom format است و با pg_restore --list اعتبارسنجی می‌شود. update پیش از جایگزینی باینری، dump مستقل ایجاد می‌کند. rollback فقط باینری را برمی‌گرداند و schema دیتابیس را خودکار rollback نمی‌کند.
 
-موتور روزانه یک backup از DB خودش زیر `$PAIDA_DATA_DIR/backup` می‌سازد، `integrity_check` می‌گیرد و سپس فایل نهایی را اتمیک منتشر می‌کند. پس از موفقیت، فقط ۷ backup آخر نگه داشته می‌شود. شکست backup نباید backup سالم قبلی را حذف کند.
+## سرویس‌ها
+- paida-infra.service سرویس‌های Docker را بالا نگه می‌دارد.
+- paida.service خود موتور Paida2 را اجرا می‌کند.
+- با توقف سرویس app، containerهای PostgreSQL/Vespa/TEI حذف نمی‌شوند و داده‌های volume باقی می‌مانند.
 
-قبل از به‌روزرسانی مهم، backup دستی جداگانه هم توصیه می‌شود.
-
-## سرویس و گزارش‌ها
-
-```bash
-sudo systemctl status paida
-sudo journalctl -u paida -f
-sudo systemctl restart paida
-```
-
-## محدودیت‌های فعلی
-
-- Release workflow فقط Linux x86_64 را package می‌کند.
-- نصب و update به وجود یک GitHub Release منتشرشده نیاز دارد؛ هنوز انتشار واقعی انجام نشده است.
-- TLS termination، reverse proxy، DNS و firewall باید در محیط مقصد تنظیم شوند.
-- تست پایداری ۷۲ ساعته، benchmark روی VPS مقصد و تست بازیابی عملیاتی هنوز باید انجام شوند.
-- این سند هیچ مرحله‌ای برای import یا مهاجرت داده از مخزن Paida ندارد؛ اجرای Paida2 از دیتابیس خالی آغاز می‌شود.
+## وضعیت اثبات
+CI، benchmark واقعی، query quality، تست بازیابی عملی، soak test ۷۲ ساعته و بررسی منابع VPS مقصد باید قبل از اعلام آمادگی تولید تکمیل شوند.

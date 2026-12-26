@@ -1,34 +1,31 @@
 # Paida2
 
-بازنویسی مستقل و از صفر موتور جست‌وجوی Paida با تمرکز بر کیفیت نتایج، سرعت، مصرف منابع، امنیت و قابلیت نگهداری.
+بازنویسی مستقل موتور جست‌وجوی Paida با تمرکز بر جست‌وجوی فارسی، کیفیت رتبه‌بندی، سرعت، امنیت و قابلیت نگهداری.
 
-> **Paida2 پروژه مهاجرت نیست. هیچ دیتابیس، رکورد، فایل داده، index، backup یا Artifactای از مخزن Paida به این مخزن منتقل نمی‌شود.** مخزن قدیمی فقط مرجع read-only برای شناخت قابلیت‌ها و هدف‌های محصول است.
+> **Paida2 پروژه مهاجرت نیست. هیچ دیتابیس، رکورد، فایل داده، index، backup، Artifact یا وضعیت عملیاتی از Paida به این مخزن منتقل نمی‌شود.** Paida فقط مرجع read-only برای شناخت قابلیت‌ها است.
 
-## اصول پروژه
+## معماری مصوب
+- **Vespa**: موتور جست‌وجوی متن و بردار، BM25، HNSW و hybrid ranking.
+- **PostgreSQL 19**: مرجع قطعی داده صفحات، صف crawl، hostها، لینک‌ها، robots و outbox.
+- **SQLx async**: دسترسی Rust و connection pool.
+- **multilingual E5-small**: embedding چندزبانه ۳۸۴بعدی، از طریق Hugging Face TEI.
+- **Rust / Tokio / Axum**: crawler، API و مدیریت سرویس.
 
-- پیاده‌سازی کد از صفر؛ بدون کپی مکانیکی ساختار قدیمی
-- انتخاب آزاد دیتابیس، موتور ایندکس، زبان و کتابخانه‌ها بر اساس benchmark و نیاز واقعی
-- حفظ هدف و رفتار مفید قابلیت‌ها، نه الزاماً الگوریتم یا فناوری قبلی
-- تست و benchmark با داده مصنوعی یا مستقل و مجاز
-- استقلال کامل از دیتابیس و زیرساخت عملیاتی Paida
+PostgreSQL برای تراکنش‌های عملیاتی انتخاب شده و Vespa فقط projection قابل‌بازسازی جست‌وجو است. هیچ ادعای سرعت یا کیفیت نهایی بدون benchmark روی workload و سخت‌افزار یکسان ارائه نمی‌شود.
+
+## نصب و پیش‌نیاز
+استقرار فعلی Linux x86_64 است و به Docker Compose v2، Vespa CLI و PostgreSQL client tools نیاز دارد. راهنمای کامل در docs/DEPLOYMENT_OPERATIONS_FA.md است.
 
 ## اسناد
+- docs/INDEPENDENT_REBUILD_POLICY_FA.md
+- docs/PLAN_FA.md
+- docs/SOURCE_MAP_FA.md
+- docs/DEPLOYMENT_OPERATIONS_FA.md
+- docs/BENCHMARK_PROTOCOL_FA.md
+- docs/CAPABILITY_CATALOG_FA.md
+- docs/ACCEPTANCE_MATRIX_FA.md
+- docs/TECHNOLOGY_EVALUATION_FA.md
+- docs/IMPLEMENTATION_STATUS_FA.md
 
-- [سیاست قطعی بازنویسی مستقل](docs/INDEPENDENT_REBUILD_POLICY_FA.md)
-- [برنامه بازنویسی](docs/PLAN_FA.md)
-- [نقشه مطالعاتی قابلیت‌های Paida؛ بدون انتقال](docs/SOURCE_MAP_FA.md)
-- [دستورالعمل عامل‌ها](AGENTS.md)
-- [راهنمای نصب و عملیات](docs/DEPLOYMENT_OPERATIONS_FA.md)
-- [پروتکل benchmark و انتخاب فناوری](docs/BENCHMARK_PROTOCOL_FA.md)
-- [فهرست قابلیت‌ها](docs/CAPABILITY_CATALOG_FA.md)
-- [ماتریس پذیرش](docs/ACCEPTANCE_MATRIX_FA.md)
-- [ارزیابی فناوری](docs/TECHNOLOGY_EVALUATION_FA.md)
-
-## وضعیت
-
-فعلاً مستندات پروژه به‌روزرسانی شده‌اند؛ پیاده‌سازی کد و ارزیابی فناوری باید در فازهای بعدی انجام شود.
-
-
-## نصب و انتشار
-
-پس از آماده‌شدن Release، نصب Linux x86_64 از checkout مخزن با `sudo bash scripts/install.sh` انجام می‌شود. راهنمای کامل در [Deployment Operations](docs/DEPLOYMENT_OPERATIONS_FA.md) است. انتشار فقط با tag نسخه و پس از موفقیت lint/test/build در workflow مربوط انجام می‌شود.
+## اعتبارسنجی
+smoke testهای CI فعلاً نرمال‌سازی/پیش‌پردازش فارسی را بررسی می‌کنند. برای اعلام production-ready هنوز feed/search واقعی Vespa، آزمون PostgreSQL چند worker، benchmark و ارزیابی relevance، backup/restore و soak test لازم است.
