@@ -88,7 +88,7 @@ jobs:
           name: ${{ steps.cache.outputs.name }}
           run-id: ${{ steps.cache.outputs.run_id }}
           github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/cached-source
+          path: ${{ runner.temp }}/paida-source
 
       - name: Reuse cache when source artifact IDs are unchanged
         id: reuse
@@ -117,25 +117,18 @@ jobs:
               with open(output_file,"a") as f:f.write("reused=false\n")
               raise SystemExit(0)
           out=pathlib.Path(output_root)
-          archives=out/"archives"
-          archives.mkdir(parents=True,exist_ok=True)
+          if out.resolve()!=root.resolve():
+              raise RuntimeError("Cached source must be downloaded directly into the handoff directory")
           for item in [cached["artifacts"]["paida_data"],cached["artifacts"]["spam_audit_report"],*cached["artifacts"]["media"]]:
               archive=pathlib.Path("archives")/(item["name"]+"-"+str(item["id"])+".zip")
               source=root/archive
               if not source.is_file():
-                  # Some artifact packaging layouts add a top-level directory.
                   matches=list(root.rglob(archive.name))
                   if len(matches)!=1:
                       raise RuntimeError(f"Cached source archive missing or ambiguous: {archive.name}")
                   source=matches[0]
-              target=out/archive
-              target.parent.mkdir(parents=True,exist_ok=True)
-              import shutil
-              shutil.copy2(source,target)
-              item["download_path"]=str(target)
-          (out/"source-artifacts.json").write_text(json.dumps(cached,ensure_ascii=False,indent=2))
-          inventory=root/"archive-inventory.json"
-          if inventory.is_file():shutil.copy2(inventory,out/"archive-inventory.json")
+              item["download_path"]=str(source)
+          (root/"source-artifacts.json").write_text(json.dumps(cached,ensure_ascii=False,indent=2))
           with open(output_file,"a") as f:f.write("reused=true\n")
           print("Reused the existing source artifact handoff; no multi-GB Paida downloads.")
           PY
@@ -147,6 +140,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          rm -rf "$RUNNER_TEMP/paida-source"
           mkdir -p "$RUNNER_TEMP/paida-source"
           python3 tools/fetch_paida_artifacts.py \
             --plan-file "$RUNNER_TEMP/current-source-plan.json" \
