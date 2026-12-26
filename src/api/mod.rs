@@ -603,13 +603,19 @@ async fn admin_status(State(state): State<ApiState>, headers: HeaderMap) -> Resp
                     "message": "تعداد کارهای دارای retry از ۱۰۰۰ بیشتر شده است."
                 }));
             }
-            if resources["memory_available_bytes"].as_u64().is_some_and(|bytes| bytes < 512 * 1024 * 1024) {
+            if resources["memory_available_bytes"]
+                .as_u64()
+                .is_some_and(|bytes| bytes < 512 * 1024 * 1024)
+            {
                 alerts.push(serde_json::json!({
                     "severity": "critical", "code": "memory_pressure",
                     "message": "حافظهٔ آزاد میزبان کمتر از ۵۱۲ مگابایت است."
                 }));
             }
-            if resources["disk_available_bytes"].as_u64().is_some_and(|bytes| bytes < 5 * 1024 * 1024 * 1024) {
+            if resources["disk_available_bytes"]
+                .as_u64()
+                .is_some_and(|bytes| bytes < 5 * 1024 * 1024 * 1024)
+            {
                 alerts.push(serde_json::json!({
                     "severity": "critical", "code": "disk_space_low",
                     "message": "فضای آزاد دیسک داده کمتر از ۵ گیگابایت است."
