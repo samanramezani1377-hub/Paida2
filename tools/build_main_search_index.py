@@ -74,6 +74,7 @@ def ranking_fields(host, page_spam, page_quality, site_spam, site_quality,
     authority = legacy_authority_multiplier(inbound_sites)
     return {
         "page_spam": float(page_spam or 0.0) / 100.0,
+        "page_spam_scored": page_spam is not None,
         "site_spam": float(site_spam or 0.0) / 100.0,
         "site_quality": _unit_percent(site_quality),
         "site_trust": float(site_trust or 0.0),
