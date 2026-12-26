@@ -224,7 +224,16 @@ def validate_inputs(args):
         for name in ("pages", "images", "videos")
     }
     media.close()
-    bundle = verify_media_manifest(args.media_manifest)
+    bundles = [verify_media_manifest(path) for path in args.media_manifest]
+    headers = [bundle["manifest"] for bundle in bundles]
+    if len(headers) < 2:
+        raise RuntimeError("both independent Media Crawler manifests must be imported")
+    if len({header["producer"] for header in headers}) != 1:
+        raise RuntimeError("media manifests belong to different producers")
+    ordered = sorted(headers, key=lambda header: int(header["version"]))
+    for previous, current in zip(ordered, ordered[1:]):
+        if int(current["parent_version"]) != int(previous["version"]):
+            raise RuntimeError("media manifest artifacts do not form a consecutive version chain")
 
     spam_summary = json.loads((args.spam_audit_dir / "summary.json").read_text(encoding="utf-8"))
     for name in ("page-review.csv", "site-review.csv", "report.md"):
@@ -235,11 +244,10 @@ def validate_inputs(args):
         "main_pages_with_text": stored,
         "media_database": media_counts,
         "media_manifest": {
-            "version": bundle["manifest"]["version"],
-            "parent_version": bundle["manifest"]["parent_version"],
-            "image_changes": len(bundle["records"]),
-            "video_changes": len(bundle["videos"]),
-            "checksum": bundle["manifest"]["checksum"],
+            "versions": [{"version": header["version"], "parent_version": header["parent_version"],
+                          "image_changes": len(bundle["records"]), "video_changes": len(bundle["videos"]),
+                          "checksum": header["checksum"]}
+                         for header, bundle in zip(headers, bundles)],
         },
         "spam_audit": {
             "candidate_pages_for_manual_review": spam_summary.get("candidate_pages_for_manual_review", 0),
@@ -249,7 +257,7 @@ def validate_inputs(args):
     }
 
 
-def import_media_database(pg, path: Path, manifest_path: Path, batch_size: int):
+def import_media_database(pg, path: Path, manifest_paths: list[Path], batch_size: int):
     source = sqlite_open(path)
     counts = {}
     mappings = {
@@ -274,30 +282,29 @@ def import_media_database(pg, path: Path, manifest_path: Path, batch_size: int):
             pg.commit()
         counts[source_table] = total
 
-    bundle = verify_media_manifest(manifest_path)
-    header = bundle["manifest"]
-    with pg.cursor().copy(
-        "COPY judge_snapshot.media_manifest "
-        "(producer,version,parent_version,format_version,created_at,image_records,video_records,checksum,crawl_state) FROM STDIN"
-    ) as copy:
-        copy.write_row((
-            header["producer"], header["version"], header["parent_version"],
-            header["format_version"], header["created_at"], header["records"],
-            header.get("video_records", 0), header["checksum"], header["crawl_state"],
-        ))
-    pg.commit()
-
-    for field, table in (("records", "media_manifest_image_changes"),
-                         ("videos", "media_manifest_video_changes")):
-        values = bundle.get(field, [])
-        statement = sql.SQL("COPY judge_snapshot.{} (producer,version,ordinal,record) FROM STDIN").format(
-            sql.Identifier(table)
-        )
-        with pg.cursor().copy(statement) as copy:
-            for ordinal, record in enumerate(values):
-                copy.write_row((header["producer"], header["version"], ordinal, Jsonb(record)))
+    manifest_counts = {}
+    for manifest_path in manifest_paths:
+        bundle = verify_media_manifest(manifest_path)
+        header = bundle["manifest"]
+        with pg.cursor().copy(
+            "COPY judge_snapshot.media_manifest "
+            "(producer,version,parent_version,format_version,created_at,image_records,video_records,checksum,crawl_state) FROM STDIN"
+        ) as copy:
+            copy.write_row((header["producer"], header["version"], header["parent_version"],
+                            header["format_version"], header["created_at"], header["records"],
+                            header.get("video_records", 0), header["checksum"], header["crawl_state"]))
         pg.commit()
-        counts[f"manifest_{field}"] = len(values)
+        for field, table in (("records", "media_manifest_image_changes"),
+                             ("videos", "media_manifest_video_changes")):
+            values = bundle.get(field, [])
+            statement = sql.SQL("COPY judge_snapshot.{} (producer,version,ordinal,record) FROM STDIN").format(sql.Identifier(table))
+            with pg.cursor().copy(statement) as copy:
+                for ordinal, record in enumerate(values):
+                    copy.write_row((header["producer"], header["version"], ordinal, Jsonb(record)))
+            pg.commit()
+            manifest_counts[f"v{header['version']}_{field}"] = len(values)
+    counts["manifest_versions"] = len(manifest_paths)
+    counts.update(manifest_counts)
     source.close()
     return counts
 
@@ -334,7 +341,7 @@ def main():
     parser.add_argument("--snapshot-id", required=True)
     parser.add_argument("--main-db", type=Path, required=True)
     parser.add_argument("--media-db", type=Path, required=True)
-    parser.add_argument("--media-manifest", type=Path, required=True)
+    parser.add_argument("--media-manifest", type=Path, nargs="+", required=True)
     parser.add_argument("--spam-audit-dir", type=Path, required=True)
     parser.add_argument("--source-manifest", type=Path, required=True)
     parser.add_argument("--batch-size", type=int, default=4000)

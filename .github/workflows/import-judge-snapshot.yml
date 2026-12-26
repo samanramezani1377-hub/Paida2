@@ -1,17 +1,19 @@
 name: Import Judge Snapshot
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/import-judge-snapshot.yml"
+      - "tools/fetch_paida_artifacts.py"
+      - "tools/extract_paida_artifacts.py"
+      - "tools/import_paida_snapshot.py"
   workflow_dispatch:
     inputs:
-      runner_label:
-        description: "Self-hosted Linux x64 runner label with at least 64 GiB RAM and 150 GiB free SSD"
-        required: true
-        default: paida-large-disk
-        type: string
       snapshot_store:
-        description: "Persistent directory on that runner (must survive workflow runs)"
+        description: "Snapshot workspace directory on this hosted runner"
         required: true
-        default: /srv/paida2/judge-snapshots
+        default: /tmp/paida2-judge-snapshots
         type: string
 
 permissions:
@@ -25,7 +27,7 @@ concurrency:
 jobs:
   import:
     name: Import the latest successful Paida Crawl, Spam and Media artifacts
-    runs-on: ${{ inputs.runner_label }}
+    runs-on: ubuntu-latest
     timeout-minutes: 350
     services:
       postgres:
@@ -46,7 +48,7 @@ jobs:
       PGPASSWORD: paida_snapshot_temp_only
       PAIDA_VESPA_URL: http://127.0.0.1:8080
       PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
-      SNAPSHOT_STORE: ${{ inputs.snapshot_store }}
+      SNAPSHOT_STORE: ${{ inputs.snapshot_store || '/tmp/paida2-judge-snapshots' }}
 
     steps:
       - name: Checkout Paida2
@@ -84,7 +86,7 @@ jobs:
           artifacts = plan["artifacts"]
           snapshot_id = (
               f"paida-main-{artifacts['paida_data']['id']}"
-              f"-media-{artifacts['media']['id']}"
+              f"-media-{'-'.join(str(item['id']) for item in artifacts['media'])}"
               f"-spam-{artifacts['spam_audit_report']['id']}"
           )
           store = pathlib.Path(sys.argv[2])
@@ -141,7 +143,7 @@ jobs:
             --snapshot-id "$SNAPSHOT_ID" \
             --main-db "$RUNNER_TEMP/paida-extracted/main/paida.db" \
             --media-db "$RUNNER_TEMP/paida-extracted/media/images.db" \
-            --media-manifest "$RUNNER_TEMP/paida-extracted/media/manifest.json" \
+            --media-manifest "$RUNNER_TEMP"/paida-extracted/media/manifests/*.json \
             --spam-audit-dir "$RUNNER_TEMP/paida-extracted/spam-audit" \
             --source-manifest "$SNAPSHOT_DIR/source-artifacts.json"
 

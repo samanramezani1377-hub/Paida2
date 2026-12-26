@@ -49,23 +49,35 @@ def main():
         Path(artifacts["paida_data"]["download_path"]), "paida.db", main_db
     )
 
-    media_archive = Path(artifacts["media"]["download_path"])
-    media_db = output / "media" / "images.db"
-    media_info = extract_unique(media_archive, "images.db", media_db)
-    with zipfile.ZipFile(media_archive) as archive:
-        manifests = [
-            info for info in archive.infolist()
-            if not info.is_dir() and info.filename.startswith("outgoing/")
-            and info.filename.endswith(".json")
-        ]
-        if len(manifests) != 1:
-            raise RuntimeError(f"expected one media delta manifest, found {len(manifests)}")
-        manifest_path = output / "media" / "manifest.json"
-        with archive.open(manifests[0], "r") as source, manifest_path.open("wb") as target:
-            shutil.copyfileobj(source, target, length=8 * 1024 * 1024)
-    media_manifest_info = {"archive_member": manifests[0].filename,
-                           "size_bytes": manifest_path.stat().st_size,
-                           "sha256": sha256(manifest_path)}
+    media_artifacts = artifacts["media"]
+    if not isinstance(media_artifacts, list) or len(media_artifacts) < 2:
+        raise RuntimeError("expected both independent Media Crawler artifacts")
+    media_dir = output / "media"
+    manifest_dir = media_dir / "manifests"
+    manifest_dir.mkdir(parents=True, exist_ok=True)
+    media_db = media_dir / "images.db"
+    media_info = None
+    media_manifest_infos = []
+    for artifact in media_artifacts:
+        media_archive = Path(artifact["download_path"])
+        if artifact is media_artifacts[-1]:
+            media_info = extract_unique(media_archive, "images.db", media_db)
+        with zipfile.ZipFile(media_archive) as archive:
+            manifests = [info for info in archive.infolist()
+                         if not info.is_dir() and info.filename.startswith("outgoing/")
+                         and info.filename.endswith(".json")]
+            if len(manifests) != 1:
+                raise RuntimeError(f"{artifact['name']}: expected one media delta manifest, found {len(manifests)}")
+            manifest_path = manifest_dir / f"{artifact['name']}.json"
+            with archive.open(manifests[0], "r") as source, manifest_path.open("wb") as target:
+                shutil.copyfileobj(source, target, length=8 * 1024 * 1024)
+        media_manifest_infos.append({
+            "artifact_id": artifact["id"], "artifact_name": artifact["name"],
+            "path": str(manifest_path), "archive_member": manifests[0].filename,
+            "size_bytes": manifest_path.stat().st_size, "sha256": sha256(manifest_path),
+        })
+    if media_info is None:
+        raise RuntimeError("latest media artifact did not provide images.db")
 
     spam_archive = Path(artifacts["spam_audit_report"]["download_path"])
     spam_dir = output / "spam-audit"
@@ -101,7 +113,8 @@ def main():
     print(json.dumps({
         "main_database_bytes": main_info["size_bytes"],
         "media_database_bytes": media_info["size_bytes"],
-        "media_manifest_bytes": media_manifest_info["size_bytes"],
+        "media_manifest_versions": [{"artifact": item["artifact_name"], "bytes": item["size_bytes"]}
+                                    for item in media_manifest_infos],
         "spam_audit_files": spam_files,
         "manifest": str(manifest_path),
     }, ensure_ascii=False, indent=2))

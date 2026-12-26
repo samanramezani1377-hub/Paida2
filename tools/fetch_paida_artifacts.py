@@ -83,21 +83,20 @@ def latest_artifacts(token: str | None):
 
     main = latest_success(data_candidates, {"Crawl", "Measure", "Spam Scan"})
     spam = latest_success(spam_candidates, {"Spam Scan"})
-    media = None
-    if media_candidates:
-        media_candidates.sort(
-            key=lambda a: (
-                int(MEDIA_RE.match(a["name"]).group(1)),
-                a.get("created_at", ""),
-            ),
-            reverse=True,
-        )
-        media = latest_success(media_candidates, {"Media Crawler"})
+    media_versions = {}
+    for candidate in media_candidates:
+        version = int(MEDIA_RE.match(candidate["name"]).group(1))
+        media_versions.setdefault(version, []).append(candidate)
+    media = []
+    for version in sorted(media_versions):
+        selected = latest_success(media_versions[version], {"Media Crawler"})
+        if selected is not None:
+            media.append(selected)
     missing = [name for name, value in (
         ("paida-data", main),
         ("spam-audit-report", spam),
         ("paida-images-v*", media),
-    ) if value is None]
+    ) if not value]
     if missing:
         raise RuntimeError(f"No latest successful, non-expired source artifact for: {', '.join(missing)}")
     return {"source_repository": SOURCE_REPO, "resolved_at": datetime.utcnow().isoformat() + "Z",
@@ -159,12 +158,15 @@ def main():
     plan = latest_artifacts(token)
     artifacts = plan["artifacts"]
     print("Selected latest successful source artifacts:")
-    for key, artifact in artifacts.items():
-        run = artifact["resolved_run"]
-        print(f"  {key}: {artifact['name']} id={artifact['id']} "
-              f"size={artifact['size_in_bytes']:,} run={run['id']} ({run['name']}) "
-              f"commit={run['head_sha']}")
-    required = sum(int(a["size_in_bytes"]) for a in artifacts.values())
+    for key, selected in artifacts.items():
+        items = selected if isinstance(selected, list) else [selected]
+        for artifact in items:
+            run = artifact["resolved_run"]
+            print(f"  {key}: {artifact['name']} id={artifact['id']} "
+                  f"size={artifact['size_in_bytes']:,} run={run['id']} ({run['name']}) "
+                  f"commit={run['head_sha']}")
+    required = sum(int(item["size_in_bytes"]) for selected in artifacts.values()
+                   for item in (selected if isinstance(selected, list) else [selected]))
     free = shutil.disk_usage(args.output_dir.parent if args.output_dir.parent.exists() else Path(".")).free
     min_free = max(150 * 1024**3, int(8.0 * required))
     meminfo = Path("/proc/meminfo").read_text()
@@ -184,8 +186,9 @@ def main():
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    for key, artifact in list(artifacts.items()):
-        artifacts[key] = download(artifact, args.output_dir, token)
+    for key, selected in list(artifacts.items()):
+        artifacts[key] = ([download(item, args.output_dir, token) for item in selected]
+                          if isinstance(selected, list) else download(selected, args.output_dir, token))
     args.manifest_out.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"source manifest: {args.manifest_out}")
 
