@@ -526,9 +526,19 @@ impl Storage {
     }
 
     /// Record aggregate-friendly search telemetry. No IP, user-agent, or session identifier is stored.
-    pub async fn record_search_event(&self, query: &str, category: &str, results: usize, elapsed_ms: u128, now: i64) -> Result<()> {
+    pub async fn record_search_event(
+        &self,
+        query: &str,
+        category: &str,
+        results: usize,
+        elapsed_ms: u128,
+        now: i64,
+    ) -> Result<()> {
         let query = query.trim();
-        if query.is_empty() || query.chars().count() > 256 || !matches!(category, "web" | "news" | "image" | "video") {
+        if query.is_empty()
+            || query.chars().count() > 256
+            || !matches!(category, "web" | "news" | "image" | "video")
+        {
             return Ok(());
         }
         let id: i64 = sqlx::query_scalar("INSERT INTO search_events(query,category,results_count,elapsed_ms,created_at) VALUES($1,$2,$3,$4,$5) RETURNING id")
@@ -539,16 +549,31 @@ impl Storage {
         // Run retention cleanup once per 128 events, not on every public search.
         if id % 128 == 0 {
             sqlx::query("DELETE FROM search_events WHERE created_at < $1")
-                .bind(now.saturating_sub(30 * 86_400)).execute(&self.pool).await?;
+                .bind(now.saturating_sub(30 * 86_400))
+                .execute(&self.pool)
+                .await?;
         }
         Ok(())
     }
 
-    pub async fn record_admin_audit(&self, action: &str, details: serde_json::Value, now: i64) -> Result<()> {
-        sqlx::query("INSERT INTO admin_audit(actor,action,details,created_at) VALUES('admin',$1,$2,$3)")
-            .bind(action).bind(details).bind(now).execute(&self.pool).await?;
+    pub async fn record_admin_audit(
+        &self,
+        action: &str,
+        details: serde_json::Value,
+        now: i64,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO admin_audit(actor,action,details,created_at) VALUES('admin',$1,$2,$3)",
+        )
+        .bind(action)
+        .bind(details)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
         sqlx::query("DELETE FROM admin_audit WHERE created_at < $1")
-            .bind(now.saturating_sub(365 * 86_400)).execute(&self.pool).await?;
+            .bind(now.saturating_sub(365 * 86_400))
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
@@ -563,26 +588,38 @@ impl Storage {
             .bind(cutoff).fetch_all(&self.pool).await?;
         let daily = daily.into_iter().map(|r| Ok(serde_json::json!({"day":r.try_get::<String,_>("day")?,"searches":r.try_get::<i64,_>("searches")?,"zero_results":r.try_get::<i64,_>("zero_results")?}))).collect::<Result<Vec<_>>>()?;
         let top = top.into_iter().map(|r| Ok(serde_json::json!({"query":r.try_get::<String,_>("query")?,"count":r.try_get::<i64,_>("count")?,"zero_results":r.try_get::<i64,_>("zero_results")?}))).collect::<Result<Vec<_>>>()?;
-        Ok(serde_json::json!({"days":days,"searches":totals.try_get::<i64,_>("searches")?,"zero_results":totals.try_get::<i64,_>("zero_results")?,"avg_ms":totals.try_get::<i64,_>("avg_ms")?,"daily":daily,"top_queries":top}))
+        Ok(
+            serde_json::json!({"days":days,"searches":totals.try_get::<i64,_>("searches")?,"zero_results":totals.try_get::<i64,_>("zero_results")?,"avg_ms":totals.try_get::<i64,_>("avg_ms")?,"daily":daily,"top_queries":top}),
+        )
     }
 
     pub async fn admin_audit(&self, limit: i64) -> Result<Vec<serde_json::Value>> {
-        let rows = sqlx::query("SELECT id,actor,action,details,created_at FROM admin_audit ORDER BY id DESC LIMIT $1")
-            .bind(limit.clamp(1, 200)).fetch_all(&self.pool).await?;
-        rows.into_iter().map(|r| Ok(serde_json::json!({
-            "id":r.try_get::<i64,_>("id")?,
-            "actor":r.try_get::<String,_>("actor")?,
-            "action":r.try_get::<String,_>("action")?,
-            "details":r.try_get::<serde_json::Value,_>("details")?,
-            "created_at":r.try_get::<i64,_>("created_at")?
-        }))).collect()
+        let rows = sqlx::query(
+            "SELECT id,actor,action,details,created_at FROM admin_audit ORDER BY id DESC LIMIT $1",
+        )
+        .bind(limit.clamp(1, 200))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|r| {
+                Ok(serde_json::json!({
+                    "id":r.try_get::<i64,_>("id")?,
+                    "actor":r.try_get::<String,_>("actor")?,
+                    "action":r.try_get::<String,_>("action")?,
+                    "details":r.try_get::<serde_json::Value,_>("details")?,
+                    "created_at":r.try_get::<i64,_>("created_at")?
+                }))
+            })
+            .collect()
     }
 
     /// Enable crawler automatically once on first install, without overriding later manual stops.
     pub async fn initialize_crawler_autostart(&self, now: i64) -> Result<()> {
         let inserted = sqlx::query("INSERT INTO system_meta(key,value) VALUES('crawler_autostart_initialized','1') ON CONFLICT(key) DO NOTHING")
             .execute(&self.pool).await?.rows_affected() == 1;
-        if inserted { self.set_desired_running(true, now).await?; }
+        if inserted {
+            self.set_desired_running(true, now).await?;
+        }
         Ok(())
     }
 
@@ -874,12 +911,19 @@ mod integration_tests {
         assert!(storage.desired_running().await?);
         storage.set_desired_running(false, 101).await?;
         storage.initialize_crawler_autostart(102).await?;
-        assert!(!storage.desired_running().await?, "a later manual stop must survive restart initialization");
-        storage.record_search_event("آزمایش جست‌وجو", "web", 0, 17, crate::engine::unix_now()).await?;
+        assert!(
+            !storage.desired_running().await?,
+            "a later manual stop must survive restart initialization"
+        );
+        storage
+            .record_search_event("آزمایش جست‌وجو", "web", 0, 17, crate::engine::unix_now())
+            .await?;
         let analytics = storage.admin_analytics(30).await?;
         assert_eq!(analytics["searches"], 1);
         assert_eq!(analytics["zero_results"], 1);
-        storage.record_admin_audit("crawler.stop", serde_json::json!({}), 104).await?;
+        storage
+            .record_admin_audit("crawler.stop", serde_json::json!({}), 104)
+            .await?;
         assert_eq!(storage.admin_audit(10).await?.len(), 1);
 
         let first_lock = storage

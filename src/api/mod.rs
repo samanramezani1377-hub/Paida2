@@ -148,7 +148,17 @@ async fn search(
         .search_with_answer(&query, offset, limit)
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
-    let _ = state.engine.storage.record_search_event(&query, "web", results.len(), started.elapsed().as_millis(), unix_now()).await;
+    let _ = state
+        .engine
+        .storage
+        .record_search_event(
+            &query,
+            "web",
+            results.len(),
+            started.elapsed().as_millis(),
+            unix_now(),
+        )
+        .await;
     Ok(Json(SearchResponse {
         query,
         page,
@@ -184,7 +194,17 @@ async fn news_search(
         .search_news_with_answer(&query, offset, limit, crate::engine::unix_now())
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
-    let _ = state.engine.storage.record_search_event(&query, "news", results.len(), started.elapsed().as_millis(), unix_now()).await;
+    let _ = state
+        .engine
+        .storage
+        .record_search_event(
+            &query,
+            "news",
+            results.len(),
+            started.elapsed().as_millis(),
+            unix_now(),
+        )
+        .await;
     Ok(Json(SearchResponse {
         query,
         page,
@@ -236,8 +256,22 @@ async fn media_search(
         .search_media(&query, media_type, offset, limit)
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
-    let category = if media_type == "image" { "image" } else { "video" };
-    let _ = state.engine.storage.record_search_event(&query, category, results.len(), started.elapsed().as_millis(), unix_now()).await;
+    let category = if media_type == "image" {
+        "image"
+    } else {
+        "video"
+    };
+    let _ = state
+        .engine
+        .storage
+        .record_search_event(
+            &query,
+            category,
+            results.len(),
+            started.elapsed().as_millis(),
+            unix_now(),
+        )
+        .await;
     Ok(Json(MediaSearchResponse {
         query,
         page,
@@ -285,10 +319,18 @@ async fn admin_status(State(state): State<ApiState>, headers: HeaderMap) -> Resp
     }
 }
 
-
-async fn admin_analytics(State(state): State<ApiState>, headers: HeaderMap, Query(params): Query<std::collections::HashMap<String, String>>) -> Response {
-    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
-    let days = params.get("days").and_then(|v| v.parse::<i64>().ok()).unwrap_or(30);
+async fn admin_analytics(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    if !authorized(&state, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let days = params
+        .get("days")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(30);
     match state.engine.storage.admin_analytics(days).await {
         Ok(data) => Json(data).into_response(),
         Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
@@ -296,7 +338,9 @@ async fn admin_analytics(State(state): State<ApiState>, headers: HeaderMap, Quer
 }
 
 async fn admin_audit(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    if !authorized(&state, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     match state.engine.storage.admin_audit(100).await {
         Ok(data) => Json(serde_json::json!({"events":data})).into_response(),
         Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
@@ -309,9 +353,13 @@ async fn admin_start(State(state): State<ApiState>, headers: HeaderMap) -> Respo
     }
     match state.engine.start_crawling().await {
         Ok(()) => {
-            let _ = state.engine.storage.record_admin_audit("crawler.start", serde_json::json!({}), unix_now()).await;
+            let _ = state
+                .engine
+                .storage
+                .record_admin_audit("crawler.start", serde_json::json!({}), unix_now())
+                .await;
             Json(serde_json::json!({"ok": true, "engine_running": true})).into_response()
-        },
+        }
         Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
     }
 }
@@ -322,9 +370,13 @@ async fn admin_stop(State(state): State<ApiState>, headers: HeaderMap) -> Respon
     }
     match state.engine.stop_crawling().await {
         Ok(()) => {
-            let _ = state.engine.storage.record_admin_audit("crawler.stop", serde_json::json!({}), unix_now()).await;
+            let _ = state
+                .engine
+                .storage
+                .record_admin_audit("crawler.stop", serde_json::json!({}), unix_now())
+                .await;
             Json(serde_json::json!({"ok": true, "engine_running": false})).into_response()
-        },
+        }
         Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
     }
 }
