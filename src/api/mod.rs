@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::Arc;\n\nuse axum::body::Body;
 
 use axum::{
     Json, Router,
@@ -75,7 +75,7 @@ pub fn router(engine: Arc<Engine>) -> Router {
         .route("/admin/queue", get(admin_queue))
         .route("/admin/resources", get(admin_resources))
         .route("/admin/backups", get(admin_backups))
-        .route("/admin/backups/create", post(admin_backup_create))
+        .route("/admin/backups/create", post(admin_backup_create))\n        .route("/admin/backups/:name", get(admin_backup_download))\n        .route("/admin/backups/:name/delete", post(admin_backup_delete))
         .with_state(ApiState {
             engine,
             search_slots: Arc::new(Semaphore::new(32)),
@@ -377,6 +377,44 @@ async fn admin_resources(State(state): State<ApiState>, headers: HeaderMap) -> R
 async fn admin_backups(State(state): State<ApiState>, headers: HeaderMap) -> Response {
     if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
     Json(serde_json::json!({"backups": state.engine.list_backups()})).into_response()
+}
+
+
+async fn admin_backup_download(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    AxumPath(name): AxumPath<String>,
+) -> Response {
+    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    match state.engine.read_backup(&name).await {
+        Ok(bytes) => {
+            let mut response = Response::new(Body::from(bytes));
+            *response.status_mut() = StatusCode::OK;
+            response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+            if let Ok(value) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {
+                response.headers_mut().insert(CONTENT_DISPOSITION, value);
+            }
+            response
+        }
+        Err(error) => (StatusCode::NOT_FOUND, error.to_string()).into_response(),
+    }
+}
+
+async fn admin_backup_delete(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    AxumPath(name): AxumPath<String>,
+) -> Response {
+    if !authorized(&state, &headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+    match state.engine.delete_backup(&name) {
+        Ok(()) => {
+            let _ = state.engine.storage.record_admin_audit(
+                "backup.delete", serde_json::json!({"name": name}), unix_now()
+            ).await;
+            Json(serde_json::json!({"ok": true})).into_response()
+        }
+        Err(error) => (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+    }
 }
 
 async fn admin_backup_create(State(state): State<ApiState>, headers: HeaderMap) -> Response {
