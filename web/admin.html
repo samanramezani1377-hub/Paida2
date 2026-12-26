@@ -148,7 +148,9 @@
       </div>
       <h1>ورود به پنل مدیریت</h1>
       <p class="login-copy">توکن مدیر را که هنگام اجرای <code>paida admin-init</code> ساخته شده وارد کنید. توکن فقط در حافظه نشست همین مرورگر نگهداری می‌شود.</p>
-      <label class="field-label" for="token">توکن دسترسی مدیر</label>
+      <label class="field-label" for="username">نام کاربری (برای حساب‌های پنل)</label>
+      <input id="username" class="token-input" type="text" autocomplete="username" spellcheck="false" placeholder="خالی بگذارید برای توکن مالک اصلی">
+      <label class="field-label" for="token">کلید ورود / توکن نشست</label>
       <input id="token" class="token-input" type="password" autocomplete="current-password" spellcheck="false" placeholder="Admin bearer token" required>
       <button id="loginButton" class="primary-button login-submit" type="submit">اتصال امن به پنل</button>
       <p id="loginError" class="login-error" role="alert" hidden></p>
@@ -171,6 +173,7 @@
         <button class="nav-link" type="button" data-target="audit">تاریخچه مدیریتی</button>
         <button class="nav-link" type="button" data-target="events">گزارش سرویس</button>
         <button class="nav-link" type="button" data-target="resources">منابع سیستم</button>
+        <button id="accountsNav" class="nav-link" type="button" data-target="accounts" hidden>مدیران و نشست‌ها</button>
         <button class="nav-link" type="button" data-target="backup"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4v6h6M20 20v-6h-6"/><path d="M5.5 15a7 7 0 0 0 12 2L20 14M4 10l2.5-3a7 7 0 0 1 12 2"/></svg>پشتیبان‌گیری</button>
       </nav>
       <div class="sidebar-bottom">Paida2 · کنترل عملیاتی مستقل<br>اطلاعات از PostgreSQL و سرویس‌های زنده دریافت می‌شود.</div>
@@ -326,8 +329,24 @@
             <p class="progress-note" style="margin-top:13px">Restore مستقیم روی دیتابیس فعال عمداً غیرفعال است تا اطلاعات موجود بازنویسی نشود. برای بازیابی، از فرمان CLI و یک دیتابیس خالی استفاده کنید. حذف فایل نیز فقط پس از تأیید انجام می‌شود.</p>
           </article>
         </section>
+        <section id="accounts" hidden>
+          <div class="section-title"><div><h2>مدیران و نشست‌ها</h2><p>ایجاد حساب با کلید ورود یک‌بارنمایش و مدیریت نشست‌های ۱۲ ساعته</p></div></div>
+          <div class="panel">
+            <h3>افزودن مدیر</h3>
+            <form id="accountForm" class="control-actions">
+              <input id="accountUsername" class="token-input" style="max-width:220px" type="text" minlength="3" maxlength="64" pattern="[A-Za-z0-9_.-]+" placeholder="username" required>
+              <select id="accountRole" aria-label="نقش حساب"><option value="admin">مدیر</option><option value="readonly">فقط مشاهده</option></select>
+              <button class="primary-button" type="submit">ساخت حساب</button>
+            </form>
+            <p id="accountSecret" class="notice" hidden></p>
+            <h3 style="margin-top:24px">حساب‌های مدیر</h3>
+            <div class="table-wrap"><table><thead><tr><th>نام کاربری</th><th>نقش</th><th>وضعیت</th><th>آخرین استفاده</th><th>عملیات</th></tr></thead><tbody id="accountRows"><tr><td colspan="5">در حال دریافت…</td></tr></tbody></table></div>
+            <h3 style="margin-top:24px">نشست‌های فعال و منقضی</h3>
+            <div class="table-wrap"><table><thead><tr><th>مدیر</th><th>نقش</th><th>آخرین فعالیت</th><th>انقضا</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody id="sessionRows"><tr><td colspan="6">در حال دریافت…</td></tr></tbody></table></div>
+          </div>
+        </section>
 
-        <footer class="footer-note">Paida2 · پایش فقط‌خواندنی وضعیت و کنترل محدود crawler · بروزرسانی خودکار هر ۲۰ ثانیه</footer>
+        <footer class="footer-note">Paida2 · پایش زنده · نشست‌های مدیران ۱۲ ساعت اعتبار دارند · خزش در حالت فعال پیوسته اجرا می‌شود.</footer>
       </main>
     </div>
   </div>
@@ -441,7 +460,7 @@
         const stats = data.stats || {};
         const health = data.health || {};
         const backup = data.backup || {};
-        state.engineRunning = !!data.engine_running;
+        state.engineRunning = !!data.engine_running;\n        state.role = data.admin_role || "readonly";\n        $("accountsNav").hidden = state.role !== "owner";\n        $("accounts").hidden = state.role !== "owner";
 
         renderHealth("postgres", health.postgres);
         renderHealth("vespa", health.vespa);
@@ -651,6 +670,48 @@
         } finally { button.disabled = false; button.textContent = "ساخت پشتیبان همین حالا"; }
       }
 
+
+      async function refreshAccountsSessions() {
+        const [accountData, sessionData] = await Promise.all([request("/admin/accounts"), request("/admin/sessions")]);
+        $("accountRows").replaceChildren();
+        (accountData.accounts || []).forEach(item => {
+          const tr = document.createElement("tr");
+          for (const value of [item.username, item.role, item.active ? "فعال" : "غیرفعال", formatDate(item.last_used_at)]) {
+            const td = document.createElement("td"); td.textContent = value || "—"; tr.appendChild(td);
+          }
+          const action = document.createElement("td");
+          if (item.active) {
+            const button = document.createElement("button"); button.type = "button"; button.className = "danger-button"; button.textContent = "غیرفعال‌سازی";
+            button.addEventListener("click", async () => {
+              if (!window.confirm("حساب " + item.username + " و تمام نشست‌های آن غیرفعال شود؟")) return;
+              try { await request("/admin/accounts/" + item.id, { method: "POST" }); await refreshAccountsSessions(); }
+              catch (error) { setNotice(error.message, true); }
+            });
+            action.appendChild(button);
+          } else action.textContent = "—";
+          tr.appendChild(action); $("accountRows").appendChild(tr);
+        });
+        if (!(accountData.accounts || []).length) $("accountRows").innerHTML = '<tr><td colspan="5">حساب جداگانه‌ای ساخته نشده است؛ توکن مالک اصلی همچنان فعال است.</td></tr>';
+        $("sessionRows").replaceChildren();
+        (sessionData.sessions || []).forEach(item => {
+          const tr = document.createElement("tr");
+          for (const value of [item.username, item.role, formatDate(item.last_seen_at), formatDate(item.expires_at), item.active ? "فعال" : (item.revoked_at ? "لغوشده" : "منقضی")]) {
+            const td = document.createElement("td"); td.textContent = value; tr.appendChild(td);
+          }
+          const action = document.createElement("td");
+          if (item.active) {
+            const button = document.createElement("button"); button.type = "button"; button.className = "danger-button"; button.textContent = "لغو نشست";
+            button.addEventListener("click", async () => {
+              try { await request("/admin/sessions/" + item.id + "/revoke", { method: "POST" }); await refreshAccountsSessions(); }
+              catch (error) { setNotice(error.message, true); }
+            });
+            action.appendChild(button);
+          } else action.textContent = "—";
+          tr.appendChild(action); $("sessionRows").appendChild(tr);
+        });
+        if (!(sessionData.sessions || []).length) $("sessionRows").innerHTML = '<tr><td colspan="6">نشستی ثبت نشده است.</td></tr>';
+      }
+
       async function refreshOperational() {
         await Promise.all([refreshQueue(), refreshEvents(), refreshBackups()]);
       }
@@ -667,20 +728,28 @@
         state.timer = null;
       }
 
-      async function connect(token) {
-        state.token = token.trim();
-        if (!state.token) {
-          showLogin("توکن مدیریت را وارد کنید.");
-          return;
-        }
+      async function connect(credential, username) {
+        const supplied = credential.trim();
+        if (!supplied) { showLogin("کلید ورود را وارد کنید."); return; }
         $("loginButton").disabled = true;
         $("loginError").hidden = true;
         try {
+          if (username && username.trim()) {
+            const response = await fetch("/admin/session", {
+              method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/json" },
+              body: JSON.stringify({ username: username.trim(), token: supplied }), credentials: "same-origin", cache: "no-store"
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(payload.message || "نام کاربری یا کلید ورود معتبر نیست.");
+            state.token = payload.session_token;
+          } else {
+            state.token = supplied;
+          }
           const data = await request("/admin/status");
           try { sessionStorage.setItem("paida-admin-token", state.token); } catch (_) {}
           showApp();
           render(data);
-          await Promise.all([refreshAnalytics(), refreshAudit(), refreshOperational()]);
+          await Promise.all([refreshAnalytics(), refreshAudit(), refreshOperational()]);\n          if (state.role === "owner") await refreshAccountsSessions();
           setNotice("", false);
           startPolling();
         } catch (error) {
@@ -708,7 +777,7 @@
 
       $("loginForm").addEventListener("submit", event => {
         event.preventDefault();
-        connect($("token").value);
+        connect($("token").value, $("username").value);
       });
       $("refreshButton").addEventListener("click", refresh);
       $("analyticsRefresh").addEventListener("click", () => refreshAnalytics().catch(e => setNotice(e.message, true)));
@@ -717,6 +786,15 @@
       $("eventsRefresh").addEventListener("click", () => refreshEvents().catch(e => setNotice(e.message, true)));
       $("backupRefresh").addEventListener("click", () => refreshBackups().catch(e => setNotice(e.message, true)));
       $("backupCreate").addEventListener("click", createBackup);
+      $("accountForm").addEventListener("submit", async event => {
+        event.preventDefault();
+        try {
+          const result = await request("/admin/accounts", { method: "POST", body: { username: $("accountUsername").value.trim(), role: $("accountRole").value } });
+          $("accountSecret").textContent = "کلید ورود یک‌بارنمایش برای " + result.username + ": " + result.login_token + " — همین حالا آن را امن کپی کنید؛ دوباره نمایش داده نمی‌شود.";
+          $("accountSecret").hidden = false; $("accountUsername").value = "";
+          await refreshAccountsSessions();
+        } catch (error) { setNotice("ساخت حساب ناموفق بود: " + error.message, true); }
+      });
       $("startButton").addEventListener("click", () => controlEngine("start"));
       $("stopButton").addEventListener("click", () => controlEngine("stop"));
       $("logoutButton").addEventListener("click", () => {
@@ -748,7 +826,7 @@
       let savedToken = "";
       try { savedToken = sessionStorage.getItem("paida-admin-token") || ""; } catch (_) {}
       $("token").value = savedToken;
-      if (savedToken) connect(savedToken);
+      if (savedToken) connect(savedToken, "");
     })();
   </script>
 </body>
