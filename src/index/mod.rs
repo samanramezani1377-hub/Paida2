@@ -64,35 +64,50 @@ impl SearchIndex {
     }
 
     pub async fn health_check(&self) -> Result<()> {
-        let vespa = self.client
+        let vespa = self
+            .client
             .get(format!("{}/state/v1/health", self.vespa_url))
-            .send().await.context("could not reach Vespa health endpoint")?;
+            .send()
+            .await
+            .context("could not reach Vespa health endpoint")?;
         if !vespa.status().is_success() {
             bail!("Vespa is not healthy: HTTP {}", vespa.status());
         }
-        let embedder = self.client
+        let embedder = self
+            .client
             .get(format!("{}/health", self.embedding_url))
-            .send().await.context("could not reach embedding service health endpoint")?;
+            .send()
+            .await
+            .context("could not reach embedding service health endpoint")?;
         if !embedder.status().is_success() {
-            bail!("embedding service is not healthy: HTTP {}", embedder.status());
+            bail!(
+                "embedding service is not healthy: HTTP {}",
+                embedder.status()
+            );
         }
         Ok(())
     }
 
     /// If Vespa has no page documents, PostgreSQL's indexed_at markers must be replayed.
     pub async fn needs_rebuild(&self) -> Result<bool> {
-        let response = self.client
+        let response = self
+            .client
             .post(format!("{}/search/", self.vespa_url))
             .json(&json!({
                 "yql": "select url from paida where doc_type contains \"page\"",
                 "hits": 1,
                 "ranking": "default"
             }))
-            .send().await?.error_for_status()
+            .send()
+            .await?
+            .error_for_status()
             .context("Vespa rebuild-state query failed")?;
         let value: Value = response.json().await?;
-        Ok(value.pointer("/root/fields/totalCount")
-            .and_then(Value::as_u64).unwrap_or(0) == 0)
+        Ok(value
+            .pointer("/root/fields/totalCount")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            == 0)
     }
 
     pub async fn index_pending(&self, storage: &Storage, limit: usize, now: i64) -> Result<usize> {
@@ -103,11 +118,16 @@ impl SearchIndex {
         }
 
         // E5 requires "passage: " on indexed documents and "query: " on query text.
-        let inputs = pages.iter().map(page_embedding_text)
+        let inputs = pages
+            .iter()
+            .map(page_embedding_text)
             .chain(media.iter().map(media_embedding_text))
             .collect::<Vec<_>>();
         let embeddings = self.embed_batch(&inputs, "passage: ").await?;
-        anyhow::ensure!(embeddings.len() == inputs.len(), "embedding service returned a mismatched batch length");
+        anyhow::ensure!(
+            embeddings.len() == inputs.len(),
+            "embedding service returned a mismatched batch length"
+        );
 
         let mut operations = Vec::with_capacity(pages.len() + media.len());
         let mut cursor = 0usize;
@@ -119,7 +139,10 @@ impl SearchIndex {
             cursor += 1;
         }
         for item in &media {
-            let id = document_id("media", &format!("{}\n{}\n{}", item.media_type, item.page_url, item.media_url));
+            let id = document_id(
+                "media",
+                &format!("{}\n{}\n{}", item.media_type, item.page_url, item.media_url),
+            );
             if item.active {
                 operations.push(FeedOperation::Put {
                     id,
@@ -135,32 +158,52 @@ impl SearchIndex {
 
         // Mark only after every feed/delete has been accepted by Vespa. If the process
         // stops before this transaction, stable document IDs make the replay harmless.
-        let page_urls = pages.iter().map(|page| page.url.clone()).collect::<Vec<_>>();
+        let page_urls = pages
+            .iter()
+            .map(|page| page.url.clone())
+            .collect::<Vec<_>>();
         let media_ids = media.iter().map(|item| item.id).collect::<Vec<_>>();
         storage.mark_indexed(&page_urls, now).await?;
         storage.mark_media_indexed(&media_ids, now).await?;
         Ok(pages.len() + media.len())
     }
 
-    pub async fn search(&self, raw_query: &str, offset: usize, limit: usize) -> Result<Vec<SearchHit>> {
+    pub async fn search(
+        &self,
+        raw_query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
         self.search_pages(raw_query, offset, limit, false, 0).await
     }
 
     pub async fn search_news(
-        &self, raw_query: &str, offset: usize, limit: usize, now: i64
+        &self,
+        raw_query: &str,
+        offset: usize,
+        limit: usize,
+        now: i64,
     ) -> Result<Vec<SearchHit>> {
         self.search_pages(raw_query, offset, limit, true, now).await
     }
 
     async fn search_pages(
-        &self, raw_query: &str, offset: usize, limit: usize, news_only: bool, now: i64
+        &self,
+        raw_query: &str,
+        offset: usize,
+        limit: usize,
+        news_only: bool,
+        now: i64,
     ) -> Result<Vec<SearchHit>> {
         if raw_query.trim().is_empty() {
             return Ok(Vec::new());
         }
-        let vector = self.embed_batch(
-            &[format!("query: {}", raw_query.trim())], ""
-        ).await?.into_iter().next().context("embedding service returned no query vector")?;
+        let vector = self
+            .embed_batch(&[format!("query: {}", raw_query.trim())], "")
+            .await?
+            .into_iter()
+            .next()
+            .context("embedding service returned no query vector")?;
         let filter = if news_only {
             "doc_type contains \"page\" AND published_at > 0"
         } else {
@@ -182,47 +225,86 @@ impl SearchIndex {
         let mut ranked = Vec::<(f32, SearchHit)>::new();
         for child in response_children(&value) {
             let fields = child.get("fields").unwrap_or(&Value::Null);
-            let Some(url) = fields.get("url").and_then(Value::as_str).filter(|v| !v.is_empty()) else {
+            let Some(url) = fields
+                .get("url")
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty())
+            else {
                 continue;
             };
             let fingerprint = fields.get("duplicate_fingerprint").and_then(as_u64);
             if let Some(fingerprint) = fingerprint {
-                if seen.iter().any(|value| hamming_distance(*value, fingerprint) <= 3) {
+                if seen
+                    .iter()
+                    .any(|value| hamming_distance(*value, fingerprint) <= 3)
+                {
                     continue;
                 }
                 seen.push(fingerprint);
             }
-            let published_at = fields.get("published_at").and_then(as_i64).filter(|v| *v > 0);
+            let published_at = fields
+                .get("published_at")
+                .and_then(as_i64)
+                .filter(|v| *v > 0);
             if news_only && published_at.is_none() {
                 continue;
             }
-            let relevance = child.get("relevance").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+            let relevance = child
+                .get("relevance")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0) as f32;
             let quality = fields.get("quality").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-            let spam = fields.get("spam_risk").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+            let spam = fields
+                .get("spam_risk")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0) as f32;
             let score = Signals {
                 relevance: normalize_relevance(relevance),
                 page_quality: quality,
-                site_authority: fields.get("authority").and_then(Value::as_f64).unwrap_or(0.0) as f32,
-                freshness: if news_only { freshness_score(now, published_at, 14.0) } else { 0.0 },
+                site_authority: fields
+                    .get("authority")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0) as f32,
+                freshness: if news_only {
+                    freshness_score(now, published_at, 14.0)
+                } else {
+                    0.0
+                },
                 spam_risk: spam,
                 availability: 1.0,
-            }.score();
-            ranked.push((score, SearchHit {
-                url: url.to_owned(),
-                host: field_string(fields, "host"),
-                title: field_string(fields, "title_display"),
-                description: field_string(fields, "description_display"),
-                published_at,
+            }
+            .score();
+            ranked.push((
                 score,
-            }));
+                SearchHit {
+                    url: url.to_owned(),
+                    host: field_string(fields, "host"),
+                    title: field_string(fields, "title_display"),
+                    description: field_string(fields, "description_display"),
+                    published_at,
+                    score,
+                },
+            ));
         }
-        ranked.sort_by(|left, right| right.0.total_cmp(&left.0)
-            .then_with(|| left.1.url.cmp(&right.1.url)));
-        Ok(ranked.into_iter().take(limit.clamp(1, 100)).map(|(_, hit)| hit).collect())
+        ranked.sort_by(|left, right| {
+            right
+                .0
+                .total_cmp(&left.0)
+                .then_with(|| left.1.url.cmp(&right.1.url))
+        });
+        Ok(ranked
+            .into_iter()
+            .take(limit.clamp(1, 100))
+            .map(|(_, hit)| hit)
+            .collect())
     }
 
     pub async fn search_media(
-        &self, raw_query: &str, media_type: &str, offset: usize, limit: usize
+        &self,
+        raw_query: &str,
+        media_type: &str,
+        offset: usize,
+        limit: usize,
     ) -> Result<Vec<MediaHit>> {
         if media_type != "image" && media_type != "video" {
             bail!("unsupported media type");
@@ -230,9 +312,12 @@ impl SearchIndex {
         if raw_query.trim().is_empty() {
             return Ok(Vec::new());
         }
-        let vector = self.embed_batch(
-            &[format!("query: {}", raw_query.trim())], ""
-        ).await?.into_iter().next().context("embedding service returned no query vector")?;
+        let vector = self
+            .embed_batch(&[format!("query: {}", raw_query.trim())], "")
+            .await?
+            .into_iter()
+            .next()
+            .context("embedding service returned no query vector")?;
         let request = json!({
             "yql": format!(
                 "select * from paida where doc_type contains \"media\" AND media_type contains \"{media_type}\" AND active = true AND (userInput(@query) OR ({{targetHits: 200}}nearestNeighbor(embedding,q_embedding)))"
@@ -260,42 +345,82 @@ impl SearchIndex {
                 description: field_string(fields, "description_display"),
                 width: fields.get("width").and_then(Value::as_u64),
                 height: fields.get("height").and_then(Value::as_u64),
-                score: child.get("relevance").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+                score: child
+                    .get("relevance")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0) as f32,
             });
         }
         Ok(hits)
     }
 
     async fn query(&self, body: Value) -> Result<Value> {
-        let response = self.client.post(format!("{}/search/", self.vespa_url))
-            .json(&body).send().await.context("Vespa search request failed")?
-            .error_for_status().context("Vespa rejected the search request")?;
-        response.json().await.context("Vespa returned invalid search JSON")
+        let response = self
+            .client
+            .post(format!("{}/search/", self.vespa_url))
+            .json(&body)
+            .send()
+            .await
+            .context("Vespa search request failed")?
+            .error_for_status()
+            .context("Vespa rejected the search request")?;
+        response
+            .json()
+            .await
+            .context("Vespa returned invalid search JSON")
     }
 
     async fn embed_batch(&self, inputs: &[String], prefix: &str) -> Result<Vec<Vec<f32>>> {
-        if inputs.is_empty() { return Ok(Vec::new()); }
-        let normalized = inputs.iter().map(|input| {
-            if prefix.is_empty() { input.clone() } else { format!("{prefix}{input}") }
-        }).collect::<Vec<_>>();
+        if inputs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let normalized = inputs
+            .iter()
+            .map(|input| {
+                if prefix.is_empty() {
+                    input.clone()
+                } else {
+                    format!("{prefix}{input}")
+                }
+            })
+            .collect::<Vec<_>>();
         let mut vectors = Vec::with_capacity(normalized.len());
         for batch in normalized.chunks(MAX_EMBED_BATCH) {
-            let response = self.client.post(format!("{}/embed", self.embedding_url))
-                .json(&json!({"inputs": batch})).send().await
+            let response = self
+                .client
+                .post(format!("{}/embed", self.embedding_url))
+                .json(&json!({"inputs": batch}))
+                .send()
+                .await
                 .context("embedding request failed")?
-                .error_for_status().context("embedding service rejected the request")?;
+                .error_for_status()
+                .context("embedding service rejected the request")?;
             let value: Value = response.json().await?;
-            let batch_vectors = value.as_array().context("embedding response must be an array")?;
-            anyhow::ensure!(batch_vectors.len() == batch.len(), "embedding response batch size mismatch");
+            let batch_vectors = value
+                .as_array()
+                .context("embedding response must be an array")?;
+            anyhow::ensure!(
+                batch_vectors.len() == batch.len(),
+                "embedding response batch size mismatch"
+            );
             for vector in batch_vectors {
-                let values = vector.as_array().context("embedding vector must be an array")?;
-                anyhow::ensure!(values.len() == EMBEDDING_DIMENSION,
-                    "expected {EMBEDDING_DIMENSION}-dimension embeddings");
-                let vector = values.iter().map(|value| {
-                    value.as_f64().map(|number| number as f32)
-                        .filter(|number| number.is_finite())
-                        .context("embedding contains a non-finite or non-numeric value")
-                }).collect::<Result<Vec<_>>>()?;
+                let values = vector
+                    .as_array()
+                    .context("embedding vector must be an array")?;
+                anyhow::ensure!(
+                    values.len() == EMBEDDING_DIMENSION,
+                    "expected {EMBEDDING_DIMENSION}-dimension embeddings"
+                );
+                let vector = values
+                    .iter()
+                    .map(|value| {
+                        value
+                            .as_f64()
+                            .map(|number| number as f32)
+                            .filter(|number| number.is_finite())
+                            .context("embedding contains a non-finite or non-numeric value")
+                    })
+                    .collect::<Result<Vec<_>>>()?;
                 vectors.push(vector);
             }
         }
@@ -316,17 +441,22 @@ impl SearchIndex {
                     };
                     let url = format!("{vespa_url}/document/v1/paida/paida/docid/{id}");
                     let mut request = client.request(method.clone(), url);
-                    if let Some(document) = document { request = request.json(&document); }
+                    if let Some(document) = document {
+                        request = request.json(&document);
+                    }
                     let response = request.send().await.context("Vespa document feed failed")?;
                     if method == Method::DELETE && response.status() == StatusCode::NOT_FOUND {
                         return Ok(());
                     }
-                    response.error_for_status().context("Vespa rejected a document feed")?;
+                    response
+                        .error_for_status()
+                        .context("Vespa rejected a document feed")?;
                     Ok::<(), anyhow::Error>(())
                 }
             })
             .buffer_unordered(16)
-            .try_collect::<Vec<_>>().await?;
+            .try_collect::<Vec<_>>()
+            .await?;
         Ok(())
     }
 }
@@ -337,8 +467,12 @@ enum FeedOperation {
 }
 
 fn page_embedding_text(page: &PendingPage) -> String {
-    format!("{}\n{}\n{}", page.title, page.description,
-        page.body.chars().take(12_000).collect::<String>())
+    format!(
+        "{}\n{}\n{}",
+        page.title,
+        page.description,
+        page.body.chars().take(12_000).collect::<String>()
+    )
 }
 
 fn media_embedding_text(item: &PendingMedia) -> String {
@@ -392,8 +526,12 @@ fn media_document(item: &PendingMedia, embedding: &[f32]) -> Value {
         "authority": 0.0,
         "embedding": {"values": embedding}
     });
-    if let Some(width) = item.width { fields["fields"]["width"] = json!(width); }
-    if let Some(height) = item.height { fields["fields"]["height"] = json!(height); }
+    if let Some(width) = item.width {
+        fields["fields"]["width"] = json!(width);
+    }
+    if let Some(height) = item.height {
+        fields["fields"]["height"] = json!(height);
+    }
     fields
 }
 
@@ -403,24 +541,39 @@ fn document_id(kind: &str, value: &str) -> String {
 }
 
 fn response_children(value: &Value) -> &[Value] {
-    value.pointer("/root/children").and_then(Value::as_array)
-        .map(Vec::as_slice).unwrap_or(&[])
+    value
+        .pointer("/root/children")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
 }
 
 fn field_string(fields: &Value, name: &str) -> String {
-    fields.get(name).and_then(Value::as_str).unwrap_or_default().to_owned()
+    fields
+        .get(name)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 fn as_u64(value: &Value) -> Option<u64> {
-    value.as_u64().or_else(|| value.as_i64().map(|number| number as u64))
+    value
+        .as_u64()
+        .or_else(|| value.as_i64().map(|number| number as u64))
 }
 
 fn as_i64(value: &Value) -> Option<i64> {
-    value.as_i64().or_else(|| value.as_u64().map(|number| number as i64))
+    value
+        .as_i64()
+        .or_else(|| value.as_u64().map(|number| number as i64))
 }
 
 fn normalize_relevance(value: f32) -> f32 {
-    if !value.is_finite() || value <= 0.0 { 0.0 } else { 1.0 - (-value).exp() }
+    if !value.is_finite() || value <= 0.0 {
+        0.0
+    } else {
+        1.0 - (-value).exp()
+    }
 }
 
 #[cfg(test)]
@@ -429,8 +582,14 @@ mod tests {
 
     #[test]
     fn document_ids_are_stable_and_namespaced() {
-        assert_eq!(document_id("page", "https://example.test/"), document_id("page", "https://example.test/"));
-        assert_ne!(document_id("page", "https://example.test/"), document_id("media", "https://example.test/"));
+        assert_eq!(
+            document_id("page", "https://example.test/"),
+            document_id("page", "https://example.test/")
+        );
+        assert_ne!(
+            document_id("page", "https://example.test/"),
+            document_id("media", "https://example.test/")
+        );
     }
 
     #[test]
