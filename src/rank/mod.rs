@@ -7,12 +7,23 @@ use crate::process::tokens;
 
 /// Search-time signals. The primary snapshot carries the legacy Paida spam
 /// factor and independent-site link-authority multiplier as indexed attributes.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct Signals {
     pub relevance: f32,
     pub spam_rank_factor: f32,
     pub authority_multiplier: f32,
     pub freshness_multiplier: f32,
+}
+
+impl Default for Signals {
+    fn default() -> Self {
+        Self {
+            relevance: 0.0,
+            spam_rank_factor: 1.0,
+            authority_multiplier: 1.0,
+            freshness_multiplier: 1.0,
+        }
+    }
 }
 
 impl Signals {
