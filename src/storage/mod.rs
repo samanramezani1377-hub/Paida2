@@ -42,6 +42,7 @@ pub struct PendingPage {
     pub language: String,
     pub published_at: Option<i64>,
     pub fetched_at: i64,
+    pub outgoing_links: usize,
 }
 #[derive(Clone, Debug)]
 pub struct PendingMedia {
@@ -219,8 +220,10 @@ impl Storage {
 
     pub async fn pending_pages(&self, limit: usize) -> Result<Vec<PendingPage>> {
         let rows = sqlx::query(
-            "SELECT url,revision,host,title,description,body,language,published_at,fetched_at
-             FROM pages WHERE indexed_at IS NULL ORDER BY id LIMIT $1",
+            "SELECT pages.url,pages.revision,pages.host,pages.title,pages.description,
+                    pages.body,pages.language,pages.published_at,pages.fetched_at,
+                    (SELECT COUNT(*) FROM links WHERE links.source_url=pages.url) AS outgoing_links
+             FROM pages WHERE pages.indexed_at IS NULL ORDER BY pages.id LIMIT $1",
         )
         .bind(limit.clamp(1, 10_000) as i64)
         .fetch_all(&self.pool)
@@ -237,6 +240,8 @@ impl Storage {
                     language: row.try_get("language")?,
                     published_at: row.try_get("published_at")?,
                     fetched_at: row.try_get("fetched_at")?,
+                    outgoing_links: usize::try_from(row.try_get::<i64, _>("outgoing_links")?)
+                        .unwrap_or(usize::MAX),
                 })
             })
             .collect()
