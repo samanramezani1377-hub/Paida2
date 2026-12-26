@@ -26,7 +26,7 @@ pub struct ResourceGovernor {
     active_searches: Arc<AtomicUsize>,
     cpu_cores: usize,
     data_dir: PathBuf,
-    disk_cache: StdMutex<(Instant, Option<u64>)>,
+    disk_cache: StdMutex<(Instant, bool, Option<u64>)>,
 }
 
 pub struct SearchLoadGuard {
@@ -42,7 +42,7 @@ impl ResourceGovernor {
                 .unwrap_or(2)
                 .max(1),
             data_dir: data_dir.to_path_buf(),
-            disk_cache: StdMutex::new((Instant::now(), None)),
+            disk_cache: StdMutex::new((Instant::now(), false, None)),
         }
     }
 
@@ -69,11 +69,12 @@ impl ResourceGovernor {
 
     fn disk_available(&self) -> Option<u64> {
         let mut cache = self.disk_cache.lock().ok()?;
-        if cache.0.elapsed() >= Duration::from_secs(10) || cache.1.is_none() {
-            cache.1 = read_disk_available(&self.data_dir);
+        if !cache.1 || cache.0.elapsed() >= Duration::from_secs(10) {
+            cache.2 = read_disk_available(&self.data_dir);
             cache.0 = Instant::now();
+            cache.1 = true;
         }
-        cache.1
+        cache.2
     }
 }
 
