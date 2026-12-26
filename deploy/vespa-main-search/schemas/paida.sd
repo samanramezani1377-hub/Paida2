@@ -82,6 +82,9 @@ schema paida {
         field page_spam type float {
             indexing: attribute | summary
         }
+        field page_spam_scored type bool {
+            indexing: attribute | summary
+        }
         field site_spam type float {
             indexing: attribute | summary
         }
