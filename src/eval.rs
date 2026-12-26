@@ -1,5 +1,5 @@
-use serde::Serialize;
 use crate::process::persian::{index_text, query_terms};
+use serde::Serialize;
 
 #[derive(Debug, Serialize)]
 pub struct EvaluationReport {
@@ -17,12 +17,15 @@ pub fn run_synthetic_eval() -> EvaluationReport {
         ("محصولات", "محصولات", "محصول"),
         ("کتابها", "کتاب‌ها", "کتاب"),
     ];
-    let passed = cases.iter().filter(|(raw, normalized, expected)| {
-        let terms = query_terms(raw);
-        let indexed = index_text(normalized);
-        terms.iter().any(|term| term == expected)
-            && indexed.split_whitespace().any(|term| term == *expected)
-    }).count();
+    let passed = cases
+        .iter()
+        .filter(|(raw, normalized, expected)| {
+            let terms = query_terms(raw);
+            let indexed = index_text(normalized);
+            terms.iter().any(|term| term == expected)
+                && indexed.split_whitespace().any(|term| term == *expected)
+        })
+        .count();
     EvaluationReport {
         scope: "synthetic Persian normalization/analyzer smoke; not retrieval relevance or live Vespa quality",
         cases: cases.len(),

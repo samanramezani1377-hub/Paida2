@@ -1,6 +1,6 @@
-use std::time::Instant;
-use serde::Serialize;
 use crate::process::persian::index_text;
+use serde::Serialize;
+use std::time::Instant;
 
 #[derive(Debug, Serialize)]
 pub struct BenchmarkReport {
