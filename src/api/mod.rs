@@ -368,7 +368,10 @@ async fn admin_account_create(State(state): State<ApiState>, headers: HeaderMap,
 async fn admin_account_revoke(State(state): State<ApiState>, headers: HeaderMap, AxumPath(id): AxumPath<i64>) -> Response {
     if authorized(&state,&headers).await.as_deref()!=Some("owner"){return StatusCode::FORBIDDEN.into_response();}
     match state.engine.storage.revoke_admin_account(id,unix_now()).await {
-        Ok(true)=>Json(serde_json::json!({"ok":true})).into_response(),
+        Ok(true)=>{
+            let _=state.engine.storage.record_admin_audit_as(&admin_actor(&state,&headers).await,"admin.account.revoke",serde_json::json!({"account_id":id}),unix_now()).await;
+            Json(serde_json::json!({"ok":true})).into_response()
+        },
         Ok(false)=>StatusCode::NOT_FOUND.into_response(),
         Err(error)=>(StatusCode::SERVICE_UNAVAILABLE,error.to_string()).into_response()
     }
@@ -385,7 +388,10 @@ async fn admin_sessions(State(state): State<ApiState>, headers: HeaderMap) -> Re
 async fn admin_session_revoke(State(state): State<ApiState>, headers: HeaderMap, AxumPath(id): AxumPath<i64>) -> Response {
     if authorized(&state,&headers).await.as_deref()!=Some("owner"){return StatusCode::FORBIDDEN.into_response();}
     match state.engine.storage.revoke_admin_session(id,unix_now()).await {
-        Ok(true)=>Json(serde_json::json!({"ok":true})).into_response(),
+        Ok(true)=>{
+            let _=state.engine.storage.record_admin_audit_as(&admin_actor(&state,&headers).await,"admin.session.revoke",serde_json::json!({"session_id":id}),unix_now()).await;
+            Json(serde_json::json!({"ok":true})).into_response()
+        },
         Ok(false)=>StatusCode::NOT_FOUND.into_response(),
         Err(error)=>(StatusCode::SERVICE_UNAVAILABLE,error.to_string()).into_response()
     }
@@ -548,8 +554,8 @@ async fn admin_backup_delete(
     if !authorized_admin(&state, &headers).await { return StatusCode::UNAUTHORIZED.into_response(); }
     match state.engine.delete_backup(&name) {
         Ok(()) => {
-            let _ = state.engine.storage.record_admin_audit(
-                "backup.delete", serde_json::json!({"name": name}), unix_now()
+            let _ = state.engine.storage.record_admin_audit_as(
+                &admin_actor(&state, &headers).await, "backup.delete", serde_json::json!({"name": name}), unix_now()
             ).await;
             Json(serde_json::json!({"ok": true})).into_response()
         }
@@ -561,8 +567,8 @@ async fn admin_backup_create(State(state): State<ApiState>, headers: HeaderMap) 
     if !authorized_admin(&state, &headers).await { return StatusCode::UNAUTHORIZED.into_response(); }
     match state.engine.create_backup().await {
         Ok(backup) => {
-            let _ = state.engine.storage.record_admin_audit(
-                "backup.create", serde_json::json!({"name": backup["name"]}), unix_now()
+            let _ = state.engine.storage.record_admin_audit_as(
+                &admin_actor(&state, &headers).await, "backup.create", serde_json::json!({"name": backup["name"]}), unix_now()
             ).await;
             Json(serde_json::json!({"ok": true, "backup": backup})).into_response()
         }
