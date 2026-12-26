@@ -71,6 +71,17 @@ pub fn initialize_token(data_dir: &Path) -> Result<String> {
     Ok(token)
 }
 
+/// Generate a high-entropy one-time bearer secret and its stored digest.
+pub fn generate_admin_token() -> Result<(String, String)> {
+    let mut random = [0u8; 32];
+    File::open("/dev/urandom")
+        .context("secure token generation requires /dev/urandom on this platform")?
+        .read_exact(&mut random)?;
+    let token = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let digest = token_digest(&token);
+    Ok((token, digest))
+}
+
 pub fn verify_token(data_dir: &Path, candidate: &str) -> bool {
     if candidate.len() < 32 || candidate.len() > 256 {
         return false;
@@ -82,7 +93,7 @@ pub fn verify_token(data_dir: &Path, candidate: &str) -> bool {
     constant_time_eq(expected.as_bytes(), token_digest(candidate).as_bytes())
 }
 
-fn token_digest(token: &str) -> String {
+pub fn token_digest(token: &str) -> String {
     Sha256::digest(token.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
