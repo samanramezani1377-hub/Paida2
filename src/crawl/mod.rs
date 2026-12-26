@@ -470,6 +470,9 @@ pub async fn crawl_batch(
         let request_start = {
             let mut gates = throttle.lock().await;
             let now = Instant::now();
+            if gates.len() > 8_192 {
+                gates.retain(|_, next| *next > now);
+            }
             let start = gates.get(&host).copied().unwrap_or(now).max(now);
             gates.insert(host.clone(), start + policy.delay);
             start
