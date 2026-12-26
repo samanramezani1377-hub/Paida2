@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use anyhow::{Context, Result, bail};
 use futures_util::{StreamExt, TryStreamExt};
 use reqwest::{Client, Method, StatusCode};
@@ -284,6 +286,7 @@ impl SearchIndex {
         let today = now / 86_400;
         let about_subject = asks_about_spam_subject(raw_query);
         let mut seen = Vec::<u64>::new();
+        let mut seen_titles = HashSet::new();
         let mut ranked = Vec::<(f32, SearchHit)>::new();
         for child in response_children(&value) {
             let fields = child.get("fields").unwrap_or(&Value::Null);
@@ -347,12 +350,19 @@ impl SearchIndex {
                 freshness_multiplier,
             }.score();
             let body = field_string(fields, "body");
+            let host = field_string(fields, "host");
+            let title = field_string(fields, "title_display");
+            let site = host.strip_prefix("www.").unwrap_or(&host).to_owned();
+            let title_key = title.trim().to_owned();
+            if !title_key.is_empty() && !seen_titles.insert((site, title_key)) {
+                continue;
+            }
             ranked.push((
                 score,
                 SearchHit {
                     url: url.to_owned(),
-                    host: field_string(fields, "host"),
-                    title: field_string(fields, "title_display"),
+                    host,
+                    title,
                     description: field_string(fields, "description_display"),
                     snippet: make_snippet(&body, raw_query),
                     published_at,
@@ -366,11 +376,25 @@ impl SearchIndex {
                 .total_cmp(&left.0)
                 .then_with(|| left.1.url.cmp(&right.1.url))
         });
-        Ok(ranked
-            .into_iter()
-            .take(limit.clamp(1, 100))
-            .map(|(_, hit)| hit)
-            .collect())
+        // Mirror Paida 1's two-results-per-site diversity preference. If
+        // other sites cannot fill the requested page, deferred results fill gaps.
+        let mut per_site = HashMap::<String, usize>::new();
+        let mut preferred = Vec::new();
+        let mut deferred = Vec::new();
+        for (score, hit) in ranked {
+            let site = hit.host.strip_prefix("www.").unwrap_or(&hit.host).to_owned();
+            let count = per_site.entry(site).or_default();
+            if *count < 2 {
+                *count += 1;
+                preferred.push((score, hit));
+            } else {
+                deferred.push((score, hit));
+            }
+        }
+        preferred.extend(deferred.into_iter().take(
+            limit.clamp(1, 100).saturating_sub(preferred.len())
+        ));
+        Ok(preferred.into_iter().take(limit.clamp(1, 100)).map(|(_, hit)| hit).collect())
     }
 
     pub async fn search_media(
