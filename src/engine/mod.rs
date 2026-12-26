@@ -62,7 +62,7 @@ impl Engine {
             index,
             control,
             fetcher: Fetcher::new(fetch_limits),
-            governor: Arc::new(ResourceGovernor::new()),
+            governor: Arc::new(ResourceGovernor::new(data_dir)),
         })
     }
 
