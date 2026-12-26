@@ -314,6 +314,8 @@
             <article class="metric-card"><div class="metric-label">کل حافظه میزبان</div><div id="resource-total" class="metric-value">—</div></article>
             <article class="metric-card"><div class="metric-label">حافظه در دسترس</div><div id="resource-available" class="metric-value">—</div></article>
             <article class="metric-card"><div class="metric-label">RAM مصرفی فرایند Paida</div><div id="resource-rss" class="metric-value">—</div></article>
+            <article class="metric-card"><div class="metric-label">فضای کل دیسک داده</div><div id="resource-disk-total" class="metric-value">—</div></article>
+            <article class="metric-card"><div class="metric-label">فضای آزاد دیسک داده</div><div id="resource-disk-free" class="metric-value">—</div></article>
             <article class="metric-card"><div class="metric-label">Load Average (۱ / ۵ / ۱۵ دقیقه)</div><div id="resource-load" class="metric-value" style="font-size:19px">—</div></article>
           </div>
         </section>
@@ -533,6 +535,8 @@
         $("resource-total").textContent = resources.memory_total_bytes == null ? "—" : formatBytes(resources.memory_total_bytes);
         $("resource-available").textContent = resources.memory_available_bytes == null ? "—" : formatBytes(resources.memory_available_bytes);
         $("resource-rss").textContent = resources.process_rss_bytes == null ? "—" : formatBytes(resources.process_rss_bytes);
+        $("resource-disk-total").textContent = resources.disk_total_bytes == null ? "—" : formatBytes(resources.disk_total_bytes);
+        $("resource-disk-free").textContent = resources.disk_available_bytes == null ? "—" : formatBytes(resources.disk_available_bytes);
         $("resource-load").textContent = Array.isArray(resources.load_average_1_5_15)
           ? resources.load_average_1_5_15.map(v => Number(v).toFixed(2)).join(" / ") : "—";
 
