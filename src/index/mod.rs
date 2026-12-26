@@ -443,7 +443,9 @@ impl SearchIndex {
             let full_match = !parsed_terms.is_empty()
                 && parsed_terms.iter().all(|term| {
                     searchable_fields.iter().any(|field| {
-                        field.split_whitespace().any(|indexed_term| indexed_term == term)
+                        field
+                            .split_whitespace()
+                            .any(|indexed_term| indexed_term == term)
                     })
                 });
             let match_tier = if full_match { 0 } else { 1 };
