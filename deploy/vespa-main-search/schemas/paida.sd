@@ -118,6 +118,12 @@ schema paida {
         field spam_signals type array<int> {
             indexing: attribute | summary
         }
+        field spam_score_version type int {
+            indexing: attribute | summary
+        }
+        field spam_signals_version type int {
+            indexing: attribute | summary
+        }
         field anchor type string {
             indexing: summary | index
             index: enable-bm25
