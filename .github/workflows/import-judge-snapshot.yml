@@ -5,6 +5,8 @@ on:
     paths:
       - ".github/workflows/import-judge-snapshot.yml"
       - "tools/fetch_paida_artifacts.py"
+      - "tools/import_paida_snapshot.py"
+      - "migrations/0003_judge_snapshot.sql"
   workflow_dispatch:
 permissions:
   actions: read
