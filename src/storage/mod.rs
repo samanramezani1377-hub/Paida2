@@ -111,6 +111,25 @@ impl Storage {
         &self.pool
     }
 
+    /// Acquire a database-wide transactional lock for the Vespa indexer.
+    /// Keeping this transaction open across a feed batch serializes all app replicas,
+    /// so a delayed older feed cannot overwrite a newer completed feed.
+    pub async fn try_indexer_lock(
+        &self,
+    ) -> Result<Option<sqlx::Transaction<'_, sqlx::Postgres>>> {
+        let mut transaction = self.pool.begin().await?;
+        let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
+            .bind(0x5041_4944_4149_4E44_i64)
+            .fetch_one(&mut *transaction)
+            .await?;
+        if acquired {
+            Ok(Some(transaction))
+        } else {
+            transaction.rollback().await?;
+            Ok(None)
+        }
+    }
+
     pub async fn save_page(&self, page: &PageRecord) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         sqlx::query(
@@ -733,6 +752,21 @@ mod integration_tests {
 
         storage.ping().await?;
         storage.integrity_check().await?;
+
+        let first_lock = storage
+            .try_indexer_lock()
+            .await?
+            .expect("the first indexer should acquire the lock");
+        assert!(
+            storage.try_indexer_lock().await?.is_none(),
+            "a second indexer must not enter while a feed batch is running"
+        );
+        first_lock.rollback().await?;
+        let released_lock = storage
+            .try_indexer_lock()
+            .await?
+            .expect("a new indexer should enter after rollback");
+        released_lock.rollback().await?;
 
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
         let host_a = format!("test-{}.example", std::process::id());

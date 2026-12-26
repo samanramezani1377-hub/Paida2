@@ -111,6 +111,28 @@ impl SearchIndex {
     }
 
     pub async fn index_pending(&self, storage: &Storage, limit: usize, now: i64) -> Result<usize> {
+        let Some(lock) = storage.try_indexer_lock().await? else {
+            return Ok(0);
+        };
+        let result = self.index_pending_locked(storage, limit, now).await;
+        match result {
+            Ok(count) => {
+                lock.commit().await?;
+                Ok(count)
+            }
+            Err(error) => {
+                lock.rollback().await?;
+                Err(error)
+            }
+        }
+    }
+
+    async fn index_pending_locked(
+        &self,
+        storage: &Storage,
+        limit: usize,
+        now: i64,
+    ) -> Result<usize> {
         let pages = storage.pending_pages(limit).await?;
         let media = storage.pending_media(limit).await?;
         if pages.is_empty() && media.is_empty() {
