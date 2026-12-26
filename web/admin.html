@@ -518,7 +518,8 @@
           $("auditRows").appendChild(tr);
         });
       }
-\n      function startPolling() {
+
+      function startPolling() {
         stopPolling();
         state.timer = window.setInterval(() => {
           if (document.visibilityState === "visible") refresh();
@@ -573,7 +574,9 @@
         event.preventDefault();
         connect($("token").value);
       });
-      $("refreshButton").addEventListener("click", refresh);\n      $("analyticsRefresh").addEventListener("click", () => refreshAnalytics().catch(e => setNotice(e.message, true)));\n      $("analyticsDays").addEventListener("change", () => refreshAnalytics().catch(e => setNotice(e.message, true)));
+      $("refreshButton").addEventListener("click", refresh);
+      $("analyticsRefresh").addEventListener("click", () => refreshAnalytics().catch(e => setNotice(e.message, true)));
+      $("analyticsDays").addEventListener("change", () => refreshAnalytics().catch(e => setNotice(e.message, true)));
       $("startButton").addEventListener("click", () => controlEngine("start"));
       $("stopButton").addEventListener("click", () => controlEngine("stop"));
       $("logoutButton").addEventListener("click", () => {
