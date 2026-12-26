@@ -31,6 +31,10 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("paida2-main-search-index-", workflow)
         self.assertIn("INDEX_STORE", workflow)
         self.assertNotIn("runs-on: ubuntu-latest", workflow)
+        self.assertFalse((ROOT / ".github/workflows/build-judge-index.yml").exists())
+        builder = (ROOT / "tools/build_main_search_index.py").read_text(encoding="utf-8")
+        self.assertIn("PAIDA_DATABASE_URL", builder)
+        self.assertIn('"index_kind": "paida2-main-search"', builder)
 
     def test_judge_is_a_manual_consumer_of_the_primary_index(self):
         path = ROOT / ".github/workflows/judge.yml"
