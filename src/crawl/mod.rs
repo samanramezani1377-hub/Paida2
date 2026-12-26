@@ -365,7 +365,9 @@ async fn load_robots(
             ),
             status => bail!("unexpected HTTP {status} while fetching robots.txt"),
         };
-        storage.save_robots(&origin, &body, now, now + ROBOTS_TTL_SECS).await?;
+        storage
+            .save_robots(&origin, &body, now, now + ROBOTS_TTL_SECS)
+            .await?;
         body
     };
     Ok(RobotsPolicy::parse(&String::from_utf8_lossy(&body)))
@@ -456,11 +458,13 @@ pub async fn crawl_batch(
         let policy = match load_robots(storage, fetcher, &url, unix_now()).await {
             Ok(policy) => policy,
             Err(error) => {
-                storage.retry_queue_item(
-                    &item.url,
-                    unix_now() + retry_delay(item.attempts, None),
-                    &error.to_string(),
-                ).await?;
+                storage
+                    .retry_queue_item(
+                        &item.url,
+                        unix_now() + retry_delay(item.attempts, None),
+                        &error.to_string(),
+                    )
+                    .await?;
                 continue;
             }
         };
@@ -486,11 +490,13 @@ pub async fn crawl_batch(
             let Some(sitemap_host) = sitemap_url.host_str() else {
                 continue;
             };
-            storage.enqueue_sitemap(
-                sitemap_url.as_str(),
-                &sitemap_host.to_ascii_lowercase(),
-                unix_now(),
-            ).await?;
+            storage
+                .enqueue_sitemap(
+                    sitemap_url.as_str(),
+                    &sitemap_host.to_ascii_lowercase(),
+                    unix_now(),
+                )
+                .await?;
         }
 
         if !policy.allows(&url) {
@@ -522,30 +528,36 @@ pub async fn crawl_batch(
                                     || target.path().to_ascii_lowercase().ends_with(".xml")
                                     || target.path().to_ascii_lowercase().ends_with(".xml.gz")
                                 {
-                                    storage.enqueue_sitemap(
-                                        target.as_str(),
-                                        &target_host.to_ascii_lowercase(),
-                                        unix_now(),
-                                    ).await?;
+                                    storage
+                                        .enqueue_sitemap(
+                                            target.as_str(),
+                                            &target_host.to_ascii_lowercase(),
+                                            unix_now(),
+                                        )
+                                        .await?;
                                 } else {
-                                    storage.enqueue(
-                                        target.as_str(),
-                                        &target_host.to_ascii_lowercase(),
-                                        0,
-                                        0.25,
-                                        unix_now(),
-                                    ).await?;
+                                    storage
+                                        .enqueue(
+                                            target.as_str(),
+                                            &target_host.to_ascii_lowercase(),
+                                            0,
+                                            0.25,
+                                            unix_now(),
+                                        )
+                                        .await?;
                                 }
                             }
                             storage.finish_queue_item(&item.url).await?;
                             completed += 1;
                         }
                         Err(error) => {
-                            storage.retry_queue_item(
-                                &item.url,
-                                unix_now() + retry_delay(item.attempts, None),
-                                &error.to_string(),
-                            ).await?;
+                            storage
+                                .retry_queue_item(
+                                    &item.url,
+                                    unix_now() + retry_delay(item.attempts, None),
+                                    &error.to_string(),
+                                )
+                                .await?;
                         }
                     }
                 }
@@ -553,22 +565,26 @@ pub async fn crawl_batch(
                     if response.metadata.status == 429
                         || (500..600).contains(&response.metadata.status) =>
                 {
-                    storage.retry_queue_item(
-                        &item.url,
-                        unix_now() + retry_delay(item.attempts, Some(response.metadata.status)),
-                        &format!("Sitemap HTTP {}", response.metadata.status),
-                    ).await?;
+                    storage
+                        .retry_queue_item(
+                            &item.url,
+                            unix_now() + retry_delay(item.attempts, Some(response.metadata.status)),
+                            &format!("Sitemap HTTP {}", response.metadata.status),
+                        )
+                        .await?;
                 }
                 Ok(_) => {
                     storage.finish_queue_item(&item.url).await?;
                     completed += 1;
                 }
                 Err(error) => {
-                    storage.retry_queue_item(
-                        &item.url,
-                        unix_now() + retry_delay(item.attempts, None),
-                        &error.to_string(),
-                    ).await?;
+                    storage
+                        .retry_queue_item(
+                            &item.url,
+                            unix_now() + retry_delay(item.attempts, None),
+                            &error.to_string(),
+                        )
+                        .await?;
                 }
             }
             continue;
@@ -599,23 +615,25 @@ pub async fn crawl_batch(
                     let text = page.text.chars().take(100_000).collect::<String>();
                     let digest = content_hash(&page.title, &page.description, &text);
                     let persian = text.chars().any(|c| matches!(c as u32, 0x0600..=0x06ff));
-                    storage.save_page(&PageRecord {
-                        url: response.metadata.final_url.clone(),
-                        host: final_host,
-                        canonical_url: page.canonical_url.clone(),
-                        title: page.title,
-                        description: page.description,
-                        body: text,
-                        language: if persian {
-                            "fa".into()
-                        } else {
-                            page.language.clone()
-                        },
-                        content_hash: digest,
-                        published_at: page.published_at,
-                        fetched_at: unix_now(),
-                        http_status: status,
-                    }).await?;
+                    storage
+                        .save_page(&PageRecord {
+                            url: response.metadata.final_url.clone(),
+                            host: final_host,
+                            canonical_url: page.canonical_url.clone(),
+                            title: page.title,
+                            description: page.description,
+                            body: text,
+                            language: if persian {
+                                "fa".into()
+                            } else {
+                                page.language.clone()
+                            },
+                            content_hash: digest,
+                            published_at: page.published_at,
+                            fetched_at: unix_now(),
+                            http_status: status,
+                        })
+                        .await?;
                     let mut links = Vec::new();
                     if !robots_directive(
                         &html,
@@ -638,26 +656,32 @@ pub async fn crawl_batch(
                         }
                     }
                     let media = page.media.iter().map(media_record).collect::<Vec<_>>();
-                    storage.save_edges(&response.metadata.final_url, &links, &media, unix_now()).await?;
+                    storage
+                        .save_edges(&response.metadata.final_url, &links, &media, unix_now())
+                        .await?;
                     storage.finish_queue_item(&item.url).await?;
                     completed += 1;
                 } else if status == 429 || (500..600).contains(&status) {
-                    storage.retry_queue_item(
-                        &item.url,
-                        unix_now() + retry_delay(item.attempts, Some(status)),
-                        &format!("HTTP {status}"),
-                    ).await?;
+                    storage
+                        .retry_queue_item(
+                            &item.url,
+                            unix_now() + retry_delay(item.attempts, Some(status)),
+                            &format!("HTTP {status}"),
+                        )
+                        .await?;
                 } else {
                     storage.finish_queue_item(&item.url).await?;
                     completed += 1;
                 }
             }
             Err(error) => {
-                storage.retry_queue_item(
-                    &item.url,
-                    unix_now() + retry_delay(item.attempts, None),
-                    &error.to_string(),
-                ).await?;
+                storage
+                    .retry_queue_item(
+                        &item.url,
+                        unix_now() + retry_delay(item.attempts, None),
+                        &error.to_string(),
+                    )
+                    .await?;
             }
         }
     }

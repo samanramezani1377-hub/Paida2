@@ -61,7 +61,9 @@ impl Engine {
     }
 
     pub async fn sync_index(&self, limit: usize) -> Result<usize> {
-        self.index.index_pending(&self.storage, limit, unix_now()).await
+        self.index
+            .index_pending(&self.storage, limit, unix_now())
+            .await
     }
 
     pub async fn start_crawling(&self) -> Result<()> {
@@ -105,7 +107,8 @@ impl Engine {
                 continue;
             }
 
-            match crawl::crawl_batch(&self.storage, &self.fetcher, batch_size, &mut throttle).await {
+            match crawl::crawl_batch(&self.storage, &self.fetcher, batch_size, &mut throttle).await
+            {
                 Ok(0) => time::sleep(Duration::from_millis(500)).await,
                 Ok(count) => info!(completed = count, "crawl batch completed"),
                 Err(err) => {

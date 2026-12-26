@@ -97,7 +97,8 @@ async fn ready(State(state): State<ApiState>) -> Response {
                 "embeddings": "ok",
                 "version": VERSION
             })),
-        ).into_response(),
+        )
+            .into_response(),
         (postgres, search) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(serde_json::json!({
@@ -106,7 +107,8 @@ async fn ready(State(state): State<ApiState>) -> Response {
                 "search_stack": search.err().map(|error| error.to_string()),
                 "version": VERSION
             })),
-        ).into_response(),
+        )
+            .into_response(),
     }
 }
 
@@ -114,19 +116,37 @@ async fn search(
     State(state): State<ApiState>,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchResponse>, (StatusCode, String)> {
-    let _permit = state.search_slots.clone().try_acquire_owned().map_err(|_| {
-        (StatusCode::SERVICE_UNAVAILABLE, "search capacity is temporarily full".into())
-    })?;
+    let _permit = state
+        .search_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "search capacity is temporarily full".into(),
+            )
+        })?;
     let query = params.q.trim().to_owned();
     if query.is_empty() || query.chars().count() > 256 {
-        return Err((StatusCode::BAD_REQUEST, "q must contain between 1 and 256 characters".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "q must contain between 1 and 256 characters".into(),
+        ));
     }
     let page = params.page.unwrap_or(1).clamp(1, 100);
     let limit = params.limit.unwrap_or(10).clamp(1, 50);
     let offset = (page - 1).saturating_mul(limit);
-    let results = state.engine.search(&query, offset, limit).await
+    let results = state
+        .engine
+        .search(&query, offset, limit)
+        .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
-    Ok(Json(SearchResponse { query, page, limit, results }))
+    Ok(Json(SearchResponse {
+        query,
+        page,
+        limit,
+        results,
+    }))
 }
 
 async fn news_search(
@@ -134,19 +154,33 @@ async fn news_search(
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchResponse>, (StatusCode, String)> {
     let _permit = state.news_slots.clone().try_acquire_owned().map_err(|_| {
-        (StatusCode::SERVICE_UNAVAILABLE, "news search capacity is temporarily full".into())
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "news search capacity is temporarily full".into(),
+        )
     })?;
     let query = params.q.trim().to_owned();
     if query.is_empty() || query.chars().count() > 256 {
-        return Err((StatusCode::BAD_REQUEST, "q must contain between 1 and 256 characters".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "q must contain between 1 and 256 characters".into(),
+        ));
     }
     let page = params.page.unwrap_or(1).clamp(1, 100);
     let limit = params.limit.unwrap_or(10).clamp(1, 50);
     let offset = (page - 1).saturating_mul(limit);
-    let results = state.engine.index
-        .search_news(&query, offset, limit, crate::engine::unix_now()).await
+    let results = state
+        .engine
+        .index
+        .search_news(&query, offset, limit, crate::engine::unix_now())
+        .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
-    Ok(Json(SearchResponse { query, page, limit, results }))
+    Ok(Json(SearchResponse {
+        query,
+        page,
+        limit,
+        results,
+    }))
 }
 
 async fn image_search(
@@ -169,24 +203,39 @@ async fn media_search(
     media_type: &str,
 ) -> Result<Json<MediaSearchResponse>, (StatusCode, String)> {
     let _permit = state.media_slots.clone().try_acquire_owned().map_err(|_| {
-        (StatusCode::SERVICE_UNAVAILABLE, "media search capacity is temporarily full".into())
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "media search capacity is temporarily full".into(),
+        )
     })?;
     let query = params.q.trim().to_owned();
     if query.is_empty() || query.chars().count() > 256 {
-        return Err((StatusCode::BAD_REQUEST, "q must contain between 1 and 256 characters".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "q must contain between 1 and 256 characters".into(),
+        ));
     }
     let page = params.page.unwrap_or(1).clamp(1, 100);
     let limit = params.limit.unwrap_or(10).clamp(1, 50);
     let offset = (page - 1).saturating_mul(limit);
-    let results = state.engine.index.search_media(&query, media_type, offset, limit).await
+    let results = state
+        .engine
+        .index
+        .search_media(&query, media_type, offset, limit)
+        .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
     Ok(Json(MediaSearchResponse {
-        query, page, limit, media_type: media_type.to_owned(), results,
+        query,
+        page,
+        limit,
+        media_type: media_type.to_owned(),
+        results,
     }))
 }
 
 fn authorized(state: &ApiState, headers: &HeaderMap) -> bool {
-    let Some(token) = headers.get(AUTHORIZATION)
+    let Some(token) = headers
+        .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
     else {
@@ -204,7 +253,8 @@ async fn admin_status(State(state): State<ApiState>, headers: HeaderMap) -> Resp
             "engine_running": state.engine.control.is_running(),
             "stats": stats,
             "version": VERSION
-        })).into_response(),
+        }))
+        .into_response(),
         Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
     }
 }
