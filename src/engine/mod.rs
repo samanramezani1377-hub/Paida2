@@ -482,9 +482,10 @@ impl Engine {
     /// workers while the resource governor scales the pool up/down around search load.
     pub async fn run_crawler(self: Arc<Self>, _configured_batch_size: usize) {
         let throttle = Arc::new(tokio::sync::Mutex::new(HashMap::<String, Instant>::new()));
-        let host_locks = Arc::new(tokio::sync::Mutex::new(
-            HashMap::<String, Arc<tokio::sync::Mutex<()>>>::new(),
-        ));
+        let host_locks = Arc::new(tokio::sync::Mutex::new(HashMap::<
+            String,
+            Arc<tokio::sync::Mutex<()>>,
+        >::new()));
         let mut workers = tokio::task::JoinSet::new();
 
         loop {

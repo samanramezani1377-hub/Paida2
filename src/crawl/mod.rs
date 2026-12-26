@@ -11,7 +11,11 @@ use anyhow::{Context, Result, bail};
 use reqwest::{Client, StatusCode, redirect::Policy};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tokio::{net::lookup_host, sync::{Mutex, OwnedMutexGuard}, time::sleep_until};
+use tokio::{
+    net::lookup_host,
+    sync::{Mutex, OwnedMutexGuard},
+    time::sleep_until,
+};
 use url::Url;
 
 use crate::{
