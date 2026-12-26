@@ -170,6 +170,78 @@ impl Engine {
         }
     }
 
+
+    /// Linux host/process resource snapshot for the operational dashboard.
+    /// Unsupported fields are null on non-Linux hosts rather than fabricated.
+    pub fn resource_metrics(&self) -> serde_json::Value {
+        let mut total_kib = None;
+        let mut available_kib = None;
+        if let Ok(contents) = std::fs::read_to_string("/proc/meminfo") {
+            for line in contents.lines() {
+                if let Some(value) = line.strip_prefix("MemTotal:") {
+                    total_kib = value.split_whitespace().next().and_then(|v| v.parse::<u64>().ok());
+                } else if let Some(value) = line.strip_prefix("MemAvailable:") {
+                    available_kib = value.split_whitespace().next().and_then(|v| v.parse::<u64>().ok());
+                }
+            }
+        }
+        let process_rss_kib = std::fs::read_to_string("/proc/self/status").ok()
+            .and_then(|contents| contents.lines().find(|line| line.starts_with("VmRSS:")).map(str::to_owned))
+            .and_then(|line| line.split_whitespace().nth(1).and_then(|v| v.parse::<u64>().ok()));
+        let load_average = std::fs::read_to_string("/proc/loadavg").ok().and_then(|contents| {
+            let values = contents.split_whitespace().take(3)
+                .map(str::parse::<f64>).collect::<std::result::Result<Vec<_>,_>>().ok()?;
+            (values.len() == 3).then_some(values)
+        });
+        serde_json::json!({
+            "memory_total_bytes": total_kib.map(|v| v.saturating_mul(1024)),
+            "memory_available_bytes": available_kib.map(|v| v.saturating_mul(1024)),
+            "process_rss_bytes": process_rss_kib.map(|v| v.saturating_mul(1024)),
+            "load_average_1_5_15": load_average,
+            "platform": if cfg!(target_os = "linux") { "linux" } else { std::env::consts::OS }
+        })
+    }
+
+    pub fn list_backups(&self) -> Vec<serde_json::Value> {
+        let directory = self.data_dir.join("backup");
+        let Ok(entries) = std::fs::read_dir(directory) else { return Vec::new(); };
+        let mut files = entries.filter_map(std::result::Result::ok).filter_map(|entry| {
+            let metadata = entry.metadata().ok()?;
+            if !metadata.is_file() { return None; }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("paida-") || !name.ends_with(".dump") || name.contains('/') || name.contains("..") {
+                return None;
+            }
+            let modified_at = metadata.modified().ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|duration| duration.as_secs()).unwrap_or_default();
+            Some((modified_at, serde_json::json!({
+                "name": name, "bytes": metadata.len(), "modified_at": modified_at
+            })))
+        }).collect::<Vec<_>>();
+        files.sort_by(|a,b| b.0.cmp(&a.0));
+        files.into_iter().map(|(_, item)| item).collect()
+    }
+
+    pub async fn create_backup(&self) -> Result<serde_json::Value> {
+        let directory = self.data_dir.join("backup");
+        std::fs::create_dir_all(&directory)?;
+        let now = unix_now();
+        let destination = directory.join(format!("paida-{now}.dump"));
+        let storage = Arc::clone(&self.storage);
+        let path = destination.clone();
+        tokio::task::spawn_blocking(move || storage.backup_to(&path))
+            .await??;
+        let metadata = std::fs::metadata(&destination)?;
+        let modified_at = metadata.modified().ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_secs()).unwrap_or_default();
+        Ok(serde_json::json!({
+            "name": destination.file_name().and_then(|v| v.to_str()).unwrap_or_default(),
+            "bytes": metadata.len(), "modified_at": modified_at
+        }))
+    }
+
     pub async fn sync_index(&self, limit: usize) -> Result<usize> {
         self.index
             .index_pending(&self.storage, limit, unix_now())
