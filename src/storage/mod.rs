@@ -525,6 +525,65 @@ impl Storage {
         Ok(())
     }
 
+    /// Record aggregate-friendly search telemetry. No IP, user-agent, or session identifier is stored.
+    pub async fn record_search_event(&self, query: &str, category: &str, results: usize, elapsed_ms: u128, now: i64) -> Result<()> {
+        let query = query.trim();
+        if query.is_empty() || query.chars().count() > 256 || !matches!(category, "web" | "news" | "image" | "video") {
+            return Ok(());
+        }
+        sqlx::query("INSERT INTO search_events(query,category,results_count,elapsed_ms,created_at) VALUES($1,$2,$3,$4,$5)")
+            .bind(query).bind(category)
+            .bind(i32::try_from(results).unwrap_or(i32::MAX))
+            .bind(i32::try_from(elapsed_ms).unwrap_or(i32::MAX))
+            .bind(now).execute(&self.pool).await?;
+        // Raw query telemetry is retained for 30 days; aggregate reports are computed on demand.
+        sqlx::query("DELETE FROM search_events WHERE created_at < $1")
+            .bind(now.saturating_sub(30 * 86_400)).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    pub async fn record_admin_audit(&self, action: &str, details: serde_json::Value, now: i64) -> Result<()> {
+        sqlx::query("INSERT INTO admin_audit(actor,action,details,created_at) VALUES('admin',$1,$2,$3)")
+            .bind(action).bind(details).bind(now).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    pub async fn admin_analytics(&self, days: i64) -> Result<serde_json::Value> {
+        use sqlx::Row;
+        let days = days.clamp(1, 90);
+        let cutoff = crate::engine::unix_now().saturating_sub(days * 86_400);
+        let totals = sqlx::query("SELECT COUNT(*) AS searches, COUNT(*) FILTER(WHERE results_count=0) AS zero_results, COALESCE(AVG(elapsed_ms),0)::BIGINT AS avg_ms FROM search_events WHERE created_at >= $1")
+            .bind(cutoff).fetch_one(&self.pool).await?;
+        let daily = sqlx::query("SELECT to_char(to_timestamp(created_at)::date,'YYYY-MM-DD') AS day, COUNT(*) AS searches, COUNT(*) FILTER(WHERE results_count=0) AS zero_results FROM search_events WHERE created_at >= $1 GROUP BY to_timestamp(created_at)::date ORDER BY to_timestamp(created_at)::date")
+            .bind(cutoff).fetch_all(&self.pool).await?;
+        let top = sqlx::query("SELECT query, COUNT(*) AS count, COUNT(*) FILTER(WHERE results_count=0) AS zero_results FROM search_events WHERE created_at >= $1 GROUP BY query ORDER BY count DESC, query LIMIT 20")
+            .bind(cutoff).fetch_all(&self.pool).await?;
+        let daily = daily.into_iter().map(|r| Ok(serde_json::json!({"day":r.try_get::<String,_>("day")?,"searches":r.try_get::<i64,_>("searches")?,"zero_results":r.try_get::<i64,_>("zero_results")?}))).collect::<Result<Vec<_>>>()?;
+        let top = top.into_iter().map(|r| Ok(serde_json::json!({"query":r.try_get::<String,_>("query")?,"count":r.try_get::<i64,_>("count")?,"zero_results":r.try_get::<i64,_>("zero_results")?}))).collect::<Result<Vec<_>>>()?;
+        Ok(serde_json::json!({"days":days,"searches":totals.try_get::<i64,_>("searches")?,"zero_results":totals.try_get::<i64,_>("zero_results")?,"avg_ms":totals.try_get::<i64,_>("avg_ms")?,"daily":daily,"top_queries":top}))
+    }
+
+    pub async fn admin_audit(&self, limit: i64) -> Result<Vec<serde_json::Value>> {
+        use sqlx::Row;
+        let rows = sqlx::query("SELECT id,actor,action,details,created_at FROM admin_audit ORDER BY id DESC LIMIT $1")
+            .bind(limit.clamp(1, 200)).fetch_all(&self.pool).await?;
+        rows.into_iter().map(|r| Ok(serde_json::json!({
+            "id":r.try_get::<i64,_>("id")?,
+            "actor":r.try_get::<String,_>("actor")?,
+            "action":r.try_get::<String,_>("action")?,
+            "details":r.try_get::<serde_json::Value,_>("details")?,
+            "created_at":r.try_get::<i64,_>("created_at")?
+        }))).collect()
+    }
+
+    /// Enable crawler automatically once on first install, without overriding later manual stops.
+    pub async fn initialize_crawler_autostart(&self, now: i64) -> Result<()> {
+        let inserted = sqlx::query("INSERT INTO system_meta(key,value) VALUES('crawler_autostart_initialized','1') ON CONFLICT(key) DO NOTHING")
+            .execute(&self.pool).await?.rows_affected() == 1;
+        if inserted { self.set_desired_running(true, now).await?; }
+        Ok(())
+    }
+
     pub async fn stats(&self) -> Result<StorageStats> {
         let row = sqlx::query(
             r#"SELECT (SELECT COUNT(*) FROM pages) AS pages,
@@ -603,7 +662,7 @@ impl Storage {
         .fetch_one(&self.pool)
         .await
         .context("Paida2 PostgreSQL schema version is missing")?;
-        anyhow::ensure!(version == 2, "unsupported Paida2 schema version {version}");
+        anyhow::ensure!(version == 3, "unsupported Paida2 schema version {version}");
         Ok(())
     }
 
