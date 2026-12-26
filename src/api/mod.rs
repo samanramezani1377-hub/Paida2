@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{net::IpAddr, sync::Arc};
 
 use axum::body::Body;
 use tokio_util::io::ReaderStream;
@@ -15,6 +15,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
+use url::Url;
 
 use crate::{
     VERSION,
@@ -36,6 +37,53 @@ struct SearchParams {
     q: String,
     page: Option<usize>,
     limit: Option<usize>,
+    site: Option<String>,
+}
+
+fn normalize_site_filter(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    if raw.len() > 253 || raw.chars().any(char::is_whitespace) {
+        return Err("site must be a hostname without spaces".into());
+    }
+    let candidate = if raw.starts_with("https://") || raw.starts_with("http://") {
+        raw.to_owned()
+    } else {
+        format!("https://{raw}")
+    };
+    let parsed = Url::parse(&candidate).map_err(|_| "site must be a valid hostname".to_owned())?;
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+        || parsed.path() != "/"
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err("site accepts a hostname only, without port, path or credentials".into());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "site must contain a hostname".to_owned())?
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if host.is_empty()
+        || host.parse::<IpAddr>().is_ok()
+        || !host
+            .split('.')
+            .all(|label| !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+    {
+        return Err("site must be a DNS hostname, not an IP address".into());
+    }
+    Ok(Some(host))
 }
 
 #[derive(Debug, Deserialize)]
@@ -167,8 +215,15 @@ async fn search(
     let page = params.page.unwrap_or(1).clamp(1, 100);
     let limit = params.limit.unwrap_or(10).clamp(1, 50);
     let offset = (page - 1).saturating_mul(limit);
+    let site = normalize_site_filter(params.site.as_deref())
+        .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
+    let search_result = if let Some(site) = site.as_deref() {
+        state.engine.search_with_answer_on_site(&query, site, offset, limit).await
+    } else {
+        state.engine.search_with_answer(&query, offset, limit).await
+    };
     let (results, direct_answer) =
-        match state.engine.search_with_answer(&query, offset, limit).await {
+        match search_result {
             Ok(value) => value,
             Err(error) => {
                 let _ = state
@@ -221,11 +276,16 @@ async fn news_search(
     let page = params.page.unwrap_or(1).clamp(1, 100);
     let limit = params.limit.unwrap_or(10).clamp(1, 50);
     let offset = (page - 1).saturating_mul(limit);
-    let (results, direct_answer) = match state
-        .engine
-        .search_news_with_answer(&query, offset, limit, crate::engine::unix_now())
-        .await
-    {
+    let site = normalize_site_filter(params.site.as_deref())
+        .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
+    let search_result = if let Some(site) = site.as_deref() {
+        state.engine.search_news_with_answer_on_site(
+            &query, site, offset, limit, crate::engine::unix_now()
+        ).await
+    } else {
+        state.engine.search_news_with_answer(&query, offset, limit, crate::engine::unix_now()).await
+    };
+    let (results, direct_answer) = match search_result {
         Ok(value) => value,
         Err(error) => {
             let _ = state
