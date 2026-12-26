@@ -41,6 +41,15 @@ def main():
     args = parser.parse_args()
     plan = json.loads(args.source_manifest.read_text(encoding="utf-8"))
     artifacts = plan["artifacts"]
+    # Artifact manifests are produced on a different ephemeral runner. Rebind
+    # their archive paths to the downloaded handoff directory when needed.
+    for artifact in [artifacts["paida_data"], artifacts["spam_audit_report"], *artifacts["media"]]:
+        saved = Path(artifact.get("download_path", ""))
+        if not saved.is_file():
+            candidate = args.source_manifest.parent / "archives" / f"{artifact['name']}-{artifact['id']}.zip"
+            if not candidate.is_file():
+                raise FileNotFoundError(f"source archive handoff is missing: {candidate}")
+            artifact["download_path"] = str(candidate)
     output = args.output_dir
     output.mkdir(parents=True, exist_ok=True)
 
