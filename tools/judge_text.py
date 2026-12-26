@@ -43,11 +43,13 @@ def _map_char(ch: str) -> str:
         return str(ord(ch) - ord("۰"))
     if "٠" <= ch <= "٩":
         return str(ord(ch) - ord("٠"))
+    # ZWNJ is a meaningful Persian compound boundary. Preserve it before
+    # stripping other Unicode format controls (which also have category Cf).
+    if ch == ZWNJ:
+        return ZWNJ
     category = unicodedata.category(ch)
     if category in {"Mn", "Cf", "Cc"} or ch == "ـ":
         return ""
-    if ch == ZWNJ:
-        return ZWNJ
     if ch.isalnum():
         return ch.lower()
     return " "
