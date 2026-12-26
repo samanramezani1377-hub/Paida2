@@ -69,16 +69,16 @@ jobs:
           candidates.sort(key=lambda a:a.get("created_at",""), reverse=True)
           with open(sys.argv[1],"a") as out:
               if not candidates:
-                  out.write("found=false\\n")
+                  out.write("found=false\n")
               else:
                   item=candidates[0]
                   run_id=(item.get("workflow_run") or {}).get("id")
                   if not run_id:
-                      out.write("found=false\\n")
+                      out.write("found=false\n")
                   else:
-                      out.write("found=true\\n")
-                      out.write(f"name={item['name']}\\n")
-                      out.write(f"run_id={run_id}\\n")
+                      out.write("found=true\n")
+                      out.write(f"name={item['name']}\n")
+                      out.write(f"run_id={run_id}\n")
           PY
 
       - name: Download cached source handoff
@@ -99,13 +99,13 @@ jobs:
           plan_path, cache_root, output_root, output_file, found = sys.argv[1:]
           if found != "true":
               print("No reusable source handoff.")
-              with open(output_file,"a") as f:f.write("reused=false\\n")
+              with open(output_file,"a") as f:f.write("reused=false\n")
               raise SystemExit(0)
           plan=json.loads(pathlib.Path(plan_path).read_text())
           root=pathlib.Path(cache_root)
           cached_manifest=root/"source-artifacts.json"
           if not cached_manifest.is_file():
-              with open(output_file,"a") as f:f.write("reused=false\\n")
+              with open(output_file,"a") as f:f.write("reused=false\n")
               raise SystemExit(0)
           cached=json.loads(cached_manifest.read_text())
           def ids(doc):
@@ -114,7 +114,7 @@ jobs:
                       tuple(sorted(str(x["id"]) for x in a["media"])))
           if ids(plan) != ids(cached):
               print("Source artifact IDs changed; a fresh source download is required.")
-              with open(output_file,"a") as f:f.write("reused=false\\n")
+              with open(output_file,"a") as f:f.write("reused=false\n")
               raise SystemExit(0)
           out=pathlib.Path(output_root)
           archives=out/"archives"
@@ -136,7 +136,7 @@ jobs:
           (out/"source-artifacts.json").write_text(json.dumps(cached,ensure_ascii=False,indent=2))
           inventory=root/"archive-inventory.json"
           if inventory.is_file():shutil.copy2(inventory,out/"archive-inventory.json")
-          with open(output_file,"a") as f:f.write("reused=true\\n")
+          with open(output_file,"a") as f:f.write("reused=true\n")
           print("Reused the existing source artifact handoff; no multi-GB Paida downloads.")
           PY
 
