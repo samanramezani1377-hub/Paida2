@@ -168,6 +168,7 @@ def page_document(row, body, embedding):
         quality, spam, simhash, site_trust, site_spam, site_quality,
         site_distrust, site_copied, site_pages, trusted, availability,
         availability_checked_at, spam_signals, inbound_sites, anchor_text,
+        spam_score_version, spam_signals_version,
     ) = row
     title, description = title or "", description or ""
     host = host or (urlparse(url).hostname or "")
@@ -182,6 +183,8 @@ def page_document(row, body, embedding):
         "fetched_at": int(fetched_at or 0),
         "quality": max(0.0, min(1.0, float(quality or 0) / 100.0)),
         "spam_risk": max(0.0, min(1.0, float(spam or 0) / 100.0)),
+        "spam_score_version": int(spam_score_version or 0),
+        "spam_signals_version": int(spam_signals_version or 0),
         "active": True, "embedding": {"values": embedding},
     }
     fields.update(ranking_fields(
@@ -232,7 +235,8 @@ def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decomp
                                                 WHERE sr.host=CASE WHEN ao.source LIKE 'www.%'
                                                      THEN substring(ao.source from 5) ELSE ao.source END
                                                   AND sr.spam < 25))
-                               ORDER BY ao.anchor_text LIMIT 20) a),'')
+                               ORDER BY ao.anchor_text LIMIT 20) a),''),
+               p.score_version,p.signals_version
         FROM judge_snapshot.pages p
         LEFT JOIN judge_snapshot.site_ratings r
           ON r.host=CASE WHEN p.host LIKE 'www.%' THEN substring(p.host from 5) ELSE p.host END
