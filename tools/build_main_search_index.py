@@ -214,19 +214,15 @@ def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decomp
                         CASE WHEN p.host LIKE 'www.%' THEN substring(p.host from 5)
                              ELSE 'www.' || p.host END)),
                COALESCE(h.availability,'unchecked'),h.checked_at,encode(p.signals,'hex'),
-               (SELECT COUNT(DISTINCT CASE WHEN hl.source LIKE 'www.%'
-                    THEN substring(hl.source from 5) ELSE hl.source END)
-                FROM judge_snapshot.host_links hl
+               (SELECT COUNT(DISTINCT hl.source) FROM judge_snapshot.host_links hl
                 WHERE hl.target IN (p.host,
                     CASE WHEN p.host LIKE 'www.%' THEN substring(p.host from 5)
                          ELSE 'www.' || p.host END)
                   AND hl.last_seen >= EXTRACT(EPOCH FROM NOW())::bigint - 15552000
                   AND (EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th WHERE th.host=hl.source)
                        OR EXISTS(SELECT 1 FROM judge_snapshot.site_ratings sr
-                                 WHERE sr.host=CASE WHEN hl.source LIKE 'www.%'
-                                      THEN substring(hl.source from 5) ELSE hl.source END
-                                   AND sr.spam < 25))
-                  AND lower(hl.source) !~ '(backlink|1xbet|xborobet|shartbandi|onlinecasino|viagra|cialis|levitra|baclofen|cymbalta|tramadol|canadianpharm|withoutdoctor|withoutprescription)'),
+                                 WHERE sr.host=hl.source AND sr.spam < 25))
+                  AND regexp_replace(lower(hl.source), '(specialis|socialis|commercialis|officialis|financialis|artificialis|racialis|provincialis)', ' ', 'g') !~ '(backlink|1xbet|xborobet|shartbandi|onlinecasino|viagra|cialis|levitra|baclofen|cymbalta|tramadol|canadianpharm|withoutdoctor|withoutprescription)'),
                COALESCE((SELECT string_agg(a.anchor_text,' ')
                          FROM (SELECT DISTINCT ao.anchor_text
                                FROM judge_snapshot.anchor_observations ao
@@ -234,10 +230,8 @@ def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decomp
                                  AND ao.last_seen >= EXTRACT(EPOCH FROM NOW())::bigint - 15552000
                                  AND (EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th WHERE th.host=ao.source)
                                       OR EXISTS(SELECT 1 FROM judge_snapshot.site_ratings sr
-                                                WHERE sr.host=CASE WHEN ao.source LIKE 'www.%'
-                                                     THEN substring(ao.source from 5) ELSE ao.source END
-                                                  AND sr.spam < 25))
-                                 AND lower(ao.source) !~ '(backlink|1xbet|xborobet|shartbandi|onlinecasino|viagra|cialis|levitra|baclofen|cymbalta|tramadol|canadianpharm|withoutdoctor|withoutprescription)'
+                                                WHERE sr.host=ao.source AND sr.spam < 25))
+                                 AND regexp_replace(lower(ao.source), '(specialis|socialis|commercialis|officialis|financialis|artificialis|racialis|provincialis)', ' ', 'g') !~ '(backlink|1xbet|xborobet|shartbandi|onlinecasino|viagra|cialis|levitra|baclofen|cymbalta|tramadol|canadianpharm|withoutdoctor|withoutprescription)'
                                ORDER BY ao.anchor_text LIMIT 20) a),''),
                p.score_version,p.signals_version
         FROM judge_snapshot.pages p
@@ -383,9 +377,7 @@ def run_media(conn, session, vespa_url, embedding_url, state_path, state):
                     CASE WHEN mc.host LIKE 'www.%' THEN substring(mc.host from 5)
                          ELSE 'www.' || COALESCE(mc.host,'') END)),
         COALESCE(h.availability,'unchecked'),h.checked_at,encode(pg.signals,'hex'),
-        (SELECT COUNT(DISTINCT CASE WHEN hl.source LIKE 'www.%'
-             THEN substring(hl.source from 5) ELSE hl.source END)
-         FROM judge_snapshot.host_links hl
+        (SELECT COUNT(DISTINCT hl.source) FROM judge_snapshot.host_links hl
          WHERE hl.target IN (COALESCE(mc.host,''),
              CASE WHEN mc.host LIKE 'www.%' THEN substring(mc.host from 5)
                   ELSE 'www.' || COALESCE(mc.host,'') END)
@@ -395,7 +387,7 @@ def run_media(conn, session, vespa_url, embedding_url, state_path, state):
                           WHERE sr2.host=CASE WHEN hl.source LIKE 'www.%'
                                THEN substring(hl.source from 5) ELSE hl.source END
                             AND sr2.spam < 25))
-           AND lower(hl.source) !~ '(backlink|1xbet|xborobet|shartbandi|onlinecasino|viagra|cialis|levitra|baclofen|cymbalta|tramadol|canadianpharm|withoutdoctor|withoutprescription)')
+           AND regexp_replace(lower(hl.source), '(specialis|socialis|commercialis|officialis|financialis|artificialis|racialis|provincialis)', ' ', 'g') !~ '(backlink|1xbet|xborobet|shartbandi|onlinecasino|viagra|cialis|levitra|baclofen|cymbalta|tramadol|canadianpharm|withoutdoctor|withoutprescription)')
     """
     joins = """
         LEFT JOIN judge_snapshot.media_crawl_pages mc ON mc.url={page_url}
