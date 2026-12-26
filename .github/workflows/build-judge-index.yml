@@ -47,7 +47,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
             run_id="${{ github.event.workflow_run.id }}"
             name="paida2-judge-database-$run_id"
-            found=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts" --jq ".artifacts[] | select(.name==\\"$name\\" and .expired==false) | .name" | head -n1 || true)
+            found=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts" | jq -r --arg name "$name" '.artifacts[] | select(.name==$name and .expired==false) | .name' | head -n1 || true)
             if [[ -z "$found" ]]; then
               echo "Successful database run $run_id has no reusable handoff artifact."
               exit 1
