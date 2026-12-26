@@ -1,0 +1,63 @@
+import unittest
+
+from build_main_search_index import (
+    legacy_authority_multiplier,
+    legacy_spam_rank_factor,
+    page_document,
+)
+from judge_text import index_text, query_terms
+
+
+class MainSearchIndexSignalTests(unittest.TestCase):
+    def test_spam_factor_matches_paida1_weighting_and_trusted_override(self):
+        ordinary = legacy_spam_rank_factor(
+            "example.ir", 90, 80, 40, 30, False
+        )
+        trusted = legacy_spam_rank_factor(
+            "example.ir", 90, 80, 40, 30, True
+        )
+        self.assertGreater(trusted, ordinary)
+        self.assertAlmostEqual(
+            legacy_spam_rank_factor("ordinary.ir", 0, 0, 50, 50, False),
+            1.0,
+        )
+
+    def test_unscored_known_spam_host_gets_legacy_penalty(self):
+        self.assertLess(
+            legacy_spam_rank_factor("1xbet-example.test", None, 0, 50, 50),
+            legacy_spam_rank_factor("ordinary.test", None, 0, 50, 50),
+        )
+        self.assertFalse(
+            legacy_spam_rank_factor("specialis.example", None, 0, 50, 50) < 1.0
+        )
+
+    def test_link_authority_uses_paida1_multiplier_and_cap(self):
+        self.assertEqual(legacy_authority_multiplier(0), 1.0)
+        self.assertGreater(legacy_authority_multiplier(5), 1.0)
+        self.assertEqual(legacy_authority_multiplier(10**9), 1.6)
+
+    def test_page_document_carries_spam_site_link_and_anchor_signals(self):
+        row = (
+            "https://example.ir/page", "example.ir", "کاربران", "توضیح",
+            b"compressed", None, 123, 80, 20, 42,
+            0.7, 10, 70, 2, 3, 100, False, "healthy", 120,
+            "0102030405060708", 4, "لینک ورودی معتبر",
+        )
+        doc = page_document(row, "متن فارسی برای تست", [0.0] * 384)["fields"]
+        self.assertEqual(doc["spam_signals"], list(bytes.fromhex("0102030405060708")))
+        self.assertEqual(doc["inbound_sites"], 4)
+        self.assertEqual(doc["authority_multiplier"], legacy_authority_multiplier(4))
+        self.assertIn("لینک", doc["anchor"])
+        self.assertEqual(doc["availability"], "healthy")
+        self.assertIn("example", doc["domain"])
+
+    def test_persian_analyzer_keeps_surface_stem_and_compound_parts(self):
+        indexed = index_text("کاربران دست‌دوم")
+        for term in ("کاربران", "کاربر", "دستدوم", "دست", "دوم"):
+            self.assertIn(term, indexed.split())
+        self.assertEqual(query_terms("می‌روم"), ["میرو"])
+        self.assertEqual(query_terms("می روم"), ["میرو"])
+
+
+if __name__ == "__main__":
+    unittest.main()
