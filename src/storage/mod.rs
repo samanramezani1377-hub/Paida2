@@ -669,7 +669,6 @@ pub struct StorageStats {
     pub pending_media: i64,
 }
 
-
 #[cfg(test)]
 mod integration_tests {
     use super::*;
@@ -687,9 +686,16 @@ mod integration_tests {
             std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
         );
-        let admin_pool = PgPoolOptions::new().max_connections(1).connect(&database_url).await?;
-        sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(&admin_pool).await?;
-        parsed.query_pairs_mut().append_pair("options", &format!("-csearch_path={schema}"));
+        let admin_pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&database_url)
+            .await?;
+        sqlx::query(&format!("CREATE SCHEMA {schema}"))
+            .execute(&admin_pool)
+            .await?;
+        parsed
+            .query_pairs_mut()
+            .append_pair("options", &format!("-csearch_path={schema}"));
         let test_url = parsed.to_string();
         let storage = Storage::open(&test_url).await?;
 
@@ -708,79 +714,106 @@ mod integration_tests {
         storage.enqueue(&url_c, &host_b, 0, 0.5, now).await?;
 
         let claimed = storage.claim_due(now, 10).await?;
-        assert_eq!(claimed.len(), 2, "only one URL per host is claimed in a batch");
+        assert_eq!(
+            claimed.len(),
+            2,
+            "only one URL per host is claimed in a batch"
+        );
         assert_ne!(claimed[0].host, claimed[1].host);
         let retry = claimed[0].url.clone();
-        storage.retry_queue_item(&retry, now + 120, "synthetic retry").await?;
-        assert!(storage.claim_due(now + 121, 10).await?.iter().any(|item| item.url == retry));
+        storage
+            .retry_queue_item(&retry, now + 120, "synthetic retry")
+            .await?;
+        assert!(
+            storage
+                .claim_due(now + 121, 10)
+                .await?
+                .iter()
+                .any(|item| item.url == retry)
+        );
         storage.finish_queue_item(&retry).await?;
         for item in claimed {
             storage.finish_queue_item(&item.url).await?;
         }
 
         let page_url = format!("{base}page");
-        storage.save_page(&PageRecord {
-            url: page_url.clone(),
-            host: host_a.clone(),
-            canonical_url: Some(page_url.clone()),
-            title: "Synthetic Paida2 page".into(),
-            description: "Synthetic integration fixture".into(),
-            body: "این یک متن آزمایشی مستقل برای تست پایگاه داده است.".into(),
-            language: "fa".into(),
-            content_hash: "synthetic-hash-v1".into(),
-            published_at: Some(now),
-            fetched_at: now,
-            http_status: 200,
-        }).await?;
+        storage
+            .save_page(&PageRecord {
+                url: page_url.clone(),
+                host: host_a.clone(),
+                canonical_url: Some(page_url.clone()),
+                title: "Synthetic Paida2 page".into(),
+                description: "Synthetic integration fixture".into(),
+                body: "این یک متن آزمایشی مستقل برای تست پایگاه داده است.".into(),
+                language: "fa".into(),
+                content_hash: "synthetic-hash-v1".into(),
+                published_at: Some(now),
+                fetched_at: now,
+                http_status: 200,
+            })
+            .await?;
         assert_eq!(storage.pending_pages(10).await?.len(), 1);
         storage.mark_indexed(&[page_url.clone()], now).await?;
         assert!(storage.pending_pages(10).await?.is_empty());
 
-        storage.save_page(&PageRecord {
-            url: page_url.clone(),
-            host: host_a.clone(),
-            canonical_url: Some(page_url.clone()),
-            title: "Synthetic Paida2 page updated".into(),
-            description: "Synthetic integration fixture".into(),
-            body: "این متن آزمایشی به‌روزرسانی شده و باید دوباره ایندکس شود.".into(),
-            language: "fa".into(),
-            content_hash: "synthetic-hash-v2".into(),
-            published_at: Some(now),
-            fetched_at: now + 1,
-            http_status: 200,
-        }).await?;
+        storage
+            .save_page(&PageRecord {
+                url: page_url.clone(),
+                host: host_a.clone(),
+                canonical_url: Some(page_url.clone()),
+                title: "Synthetic Paida2 page updated".into(),
+                description: "Synthetic integration fixture".into(),
+                body: "این متن آزمایشی به‌روزرسانی شده و باید دوباره ایندکس شود.".into(),
+                language: "fa".into(),
+                content_hash: "synthetic-hash-v2".into(),
+                published_at: Some(now),
+                fetched_at: now + 1,
+                http_status: 200,
+            })
+            .await?;
         assert_eq!(storage.pending_pages(10).await?.len(), 1);
 
-        storage.save_edges(
-            &page_url,
-            &[LinkRecord {
-                url: format!("{base}linked"),
-                anchor: "synthetic link".into(),
-                host: host_a.clone(),
-                depth: 1,
-            }],
-            &[MediaRecord {
-                url: format!("{base}image.png"),
-                media_type: "image".into(),
-                title: "synthetic image".into(),
-                description: "fixture only".into(),
-                width: Some(640),
-                height: Some(480),
-            }],
-            now + 1,
-        ).await?;
+        storage
+            .save_edges(
+                &page_url,
+                &[LinkRecord {
+                    url: format!("{base}linked"),
+                    anchor: "synthetic link".into(),
+                    host: host_a.clone(),
+                    depth: 1,
+                }],
+                &[MediaRecord {
+                    url: format!("{base}image.png"),
+                    media_type: "image".into(),
+                    title: "synthetic image".into(),
+                    description: "fixture only".into(),
+                    width: Some(640),
+                    height: Some(480),
+                }],
+                now + 1,
+            )
+            .await?;
         let media = storage.pending_media(10).await?;
         assert_eq!(media.len(), 1);
         storage.mark_media_indexed(&[media[0].id], now + 2).await?;
         assert!(storage.pending_media(10).await?.is_empty());
 
-        storage.save_robots("https://test.example", b"User-agent: *\\nDisallow: /private", now, now + 3600).await?;
+        storage
+            .save_robots(
+                "https://test.example",
+                b"User-agent: *\\nDisallow: /private",
+                now,
+                now + 3600,
+            )
+            .await?;
         assert!(storage.robots("https://test.example", now).await?.is_some());
         assert_eq!(storage.stats().await?.pages, 1);
 
         storage.pool().close().await;
         drop(storage);
-        sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&admin_pool).await?;
+        sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+            .execute(&admin_pool)
+            .await?;
         admin_pool.close().await;
         Ok(())
     }
