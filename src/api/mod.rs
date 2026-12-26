@@ -1,4 +1,4 @@
-use std::sync::Arc;\n\nuse axum::body::Body;
+use std::sync::Arc;\n\nuse axum::body::Body;\nuse tokio_util::io::ReaderStream;
 
 use axum::{
     Json, Router,
@@ -532,9 +532,9 @@ async fn admin_backup_download(
     AxumPath(name): AxumPath<String>,
 ) -> Response {
     if authorized(&state, &headers).await.is_none() { return StatusCode::UNAUTHORIZED.into_response(); }
-    match state.engine.read_backup(&name).await {
-        Ok(bytes) => {
-            let mut response = Response::new(Body::from(bytes));
+    match state.engine.open_backup(&name).await {
+        Ok(file) => {
+            let mut response = Response::new(Body::from_stream(ReaderStream::new(file)));
             *response.status_mut() = StatusCode::OK;
             response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
             if let Ok(value) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {
