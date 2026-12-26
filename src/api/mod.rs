@@ -358,7 +358,7 @@ async fn admin_account_create(State(state): State<ApiState>, headers: HeaderMap,
     let (login_token,digest)=match generate_admin_token(){Ok(v)=>v,Err(e)=>return (StatusCode::INTERNAL_SERVER_ERROR,e.to_string()).into_response()};
     match state.engine.storage.create_admin_account(username,&input.role,&digest,unix_now()).await {
         Ok(id)=>{
-            let _=state.engine.storage.record_admin_audit("admin.account.create",serde_json::json!({"username":username,"role":input.role}),unix_now()).await;
+            let _=state.engine.storage.record_admin_audit_as(&admin_actor(&state, &headers).await,"admin.account.create",serde_json::json!({"username":username,"role":input.role}),unix_now()).await;
             Json(serde_json::json!({"ok":true,"id":id,"username":username,"role":input.role,"login_token":login_token})).into_response()
         },
         Err(error)=>(StatusCode::CONFLICT,error.to_string()).into_response()
@@ -388,6 +388,15 @@ async fn admin_session_revoke(State(state): State<ApiState>, headers: HeaderMap,
         Ok(true)=>Json(serde_json::json!({"ok":true})).into_response(),
         Ok(false)=>StatusCode::NOT_FOUND.into_response(),
         Err(error)=>(StatusCode::SERVICE_UNAVAILABLE,error.to_string()).into_response()
+    }
+}
+
+async fn admin_actor(state: &ApiState, headers: &HeaderMap) -> String {
+    let token = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "));
+    match token {
+        Some(value) => state.engine.admin_actor(value).await.unwrap_or_else(|_| "unknown".to_owned()),
+        None => "unknown".to_owned(),
     }
 }
 
@@ -573,7 +582,7 @@ async fn admin_start(State(state): State<ApiState>, headers: HeaderMap) -> Respo
             let _ = state
                 .engine
                 .storage
-                .record_admin_audit("crawler.start", serde_json::json!({}), unix_now())
+                .record_admin_audit_as(&admin_actor(&state, &headers).await, "crawler.start", serde_json::json!({}), unix_now())
                 .await;
             Json(serde_json::json!({"ok": true, "engine_running": true})).into_response()
         }
@@ -590,7 +599,7 @@ async fn admin_stop(State(state): State<ApiState>, headers: HeaderMap) -> Respon
             let _ = state
                 .engine
                 .storage
-                .record_admin_audit("crawler.stop", serde_json::json!({}), unix_now())
+                .record_admin_audit_as(&admin_actor(&state, &headers).await, "crawler.stop", serde_json::json!({}), unix_now())
                 .await;
             Json(serde_json::json!({"ok": true, "engine_running": false})).into_response()
         }
