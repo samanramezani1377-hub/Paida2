@@ -10,7 +10,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
-use crate::{VERSION, engine::Engine};
+use crate::{VERSION, engine::{Engine, unix_now}};
 
 #[derive(Clone)]
 struct ApiState {
@@ -85,30 +85,29 @@ async fn health() -> Json<serde_json::Value> {
 }
 
 async fn ready(State(state): State<ApiState>) -> Response {
-    let postgres = state.engine.storage.ping().await;
-    let search = state.engine.index.health_check().await;
-    match (postgres, search) {
-        (Ok(()), Ok(())) => (
-            StatusCode::OK,
-            Json(serde_json::json!({
-                "ready": true,
-                "postgres": "ok",
-                "vespa": "ok",
-                "embeddings": "ok",
-                "version": VERSION
-            })),
-        )
-            .into_response(),
-        (postgres, search) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({
-                "ready": false,
-                "postgres": postgres.err().map(|error| error.to_string()),
-                "search_stack": search.err().map(|error| error.to_string()),
-                "version": VERSION
-            })),
-        )
-            .into_response(),
+    let (postgres, (vespa, embeddings)) = tokio::join!(
+        state.engine.storage.ping(),
+        state.engine.index.health_components()
+    );
+    let ready = postgres.is_ok() && vespa.is_ok() && embeddings.is_ok();
+    let payload = Json(serde_json::json!({
+        "ready": ready,
+        "postgres": component_health(postgres),
+        "vespa": component_health(vespa),
+        "embeddings": component_health(embeddings),
+        "version": VERSION
+    }));
+    if ready {
+        (StatusCode::OK, payload).into_response()
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, payload).into_response()
+    }
+}
+
+fn component_health(result: anyhow::Result<()>) -> serde_json::Value {
+    match result {
+        Ok(()) => serde_json::json!({ "ok": true, "message": "متصل" }),
+        Err(error) => serde_json::json!({ "ok": false, "message": error.to_string() }),
     }
 }
 
@@ -248,10 +247,22 @@ async fn admin_status(State(state): State<ApiState>, headers: HeaderMap) -> Resp
     if !authorized(&state, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    match state.engine.stats().await {
+    let (stats, postgres, (vespa, embeddings)) = tokio::join!(
+        state.engine.stats(),
+        state.engine.storage.ping(),
+        state.engine.index.health_components()
+    );
+    match stats {
         Ok(stats) => Json(serde_json::json!({
             "engine_running": state.engine.control.is_running(),
             "stats": stats,
+            "health": {
+                "postgres": component_health(postgres),
+                "vespa": component_health(vespa),
+                "embeddings": component_health(embeddings)
+            },
+            "backup": state.engine.backup_status(),
+            "observed_at": unix_now(),
             "version": VERSION
         }))
         .into_response(),

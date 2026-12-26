@@ -3,58 +3,567 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f7f5">
   <meta name="color-scheme" content="light dark">
-  <title>مدیریت پیدا</title>
+  <title>مدیریت Paida2</title>
   <style>
-    body{font-family:Tahoma,Arial,sans-serif;max-width:760px;margin:8vh auto;padding:24px;line-height:1.9}
-    input,button{font:inherit;padding:12px;border:1px solid #87958e;border-radius:10px}
-    input{width:min(100%,520px);box-sizing:border-box}
-    button{cursor:pointer;margin:8px 4px 8px 0}
-    pre{padding:16px;border:1px solid #8886;border-radius:12px;overflow:auto;direction:ltr;text-align:left}
-    .row{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
-    #status{min-height:2em}
+    :root {
+      color-scheme: light;
+      --bg:#f4f7f5;--surface:#fff;--surface-soft:#f8fbf9;--surface-hover:#eef5f1;
+      --fg:#172d28;--muted:#64766f;--subtle:#8b9b94;--line:#e1eae5;--line-strong:#cbd9d1;
+      --accent:#087f68;--accent-strong:#066b58;--accent-soft:#e5f4ee;
+      --danger:#b5473f;--danger-soft:#fff0ee;--warning:#98651a;--warning-soft:#fff6e6;
+      --success:#187653;--success-soft:#e8f6ee;--shadow:0 18px 55px rgba(28,62,49,.08);
+      --radius:18px;
+    }
+    :root[data-theme="dark"] {
+      color-scheme:dark;
+      --bg:#101a18;--surface:#172421;--surface-soft:#1b2b26;--surface-hover:#22352e;
+      --fg:#edf5f0;--muted:#a4b7ad;--subtle:#80958a;--line:#2a3c35;--line-strong:#3a5147;
+      --accent:#58c5a5;--accent-strong:#75d8ba;--accent-soft:#1d3b32;
+      --danger:#ff8e83;--danger-soft:#3c2524;--warning:#e8bb6d;--warning-soft:#3a3020;
+      --success:#75d8a8;--success-soft:#1d382b;--shadow:0 18px 55px rgba(0,0,0,.22);
+    }
+    *{box-sizing:border-box}
+    [hidden]{display:none!important}
+    html{min-width:320px;scroll-behavior:smooth;background:var(--bg)}
+    body{min-width:320px;min-height:100vh;margin:0;background:var(--bg);color:var(--fg);font:14px/1.85 Tahoma,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+    button,input{font:inherit}button{color:inherit}
+    button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+    .icon{width:20px;height:20px;display:block;flex:0 0 auto}
+    .login-view{min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 50% 35%,rgba(35,155,119,.09),transparent 42%),var(--bg)}
+    .login-card{width:min(100%,440px);padding:34px;border:1px solid var(--line);border-radius:24px;background:var(--surface);box-shadow:var(--shadow)}
+    .brand{display:flex;align-items:center;gap:12px;margin-bottom:26px}
+    .brand-mark{width:48px;height:48px;display:grid;place-items:center;border-radius:15px;background:linear-gradient(145deg,#0d9277,#076954);color:#fff;font-size:23px;font-weight:800;box-shadow:0 7px 18px rgba(8,127,104,.2)}
+    .brand-name{font-size:23px;font-weight:800;line-height:1.2}
+    .brand-caption{display:block;color:var(--muted);font-size:11px;margin-top:3px}
+    h1,h2,h3,p{margin-top:0}
+    .login-card h1{font-size:20px;margin-bottom:8px}
+    .muted{color:var(--muted)}
+    .login-copy{color:var(--muted);font-size:13px;margin-bottom:22px}
+    .field-label{display:block;margin-bottom:7px;font-size:12px;font-weight:700}
+    .token-input{width:100%;height:48px;padding:0 13px;border:1px solid var(--line-strong);border-radius:12px;background:var(--surface-soft);color:var(--fg);direction:ltr;text-align:left}
+    .primary-button,.secondary-button,.danger-button{display:inline-flex;min-height:42px;align-items:center;justify-content:center;gap:8px;padding:0 16px;border:1px solid transparent;border-radius:11px;font-size:12px;font-weight:700;cursor:pointer;transition:background .15s,border-color .15s,transform .15s}
+    .primary-button{background:var(--accent);color:#fff}.primary-button:hover:not(:disabled){background:var(--accent-strong)}
+    .secondary-button{border-color:var(--line-strong);background:var(--surface);color:var(--fg)}.secondary-button:hover:not(:disabled){border-color:var(--accent);background:var(--accent-soft)}
+    .danger-button{background:var(--danger-soft);border-color:color-mix(in srgb,var(--danger) 25%,var(--line));color:var(--danger)}.danger-button:hover:not(:disabled){border-color:var(--danger)}
+    button:disabled{opacity:.55;cursor:not-allowed}
+    .login-submit{width:100%;margin-top:14px}
+    .login-error{margin:14px 0 0;padding:10px 12px;border:1px solid color-mix(in srgb,var(--danger) 25%,var(--line));border-radius:11px;background:var(--danger-soft);color:var(--danger);font-size:12px}
+    .login-foot{margin:18px 0 0;color:var(--subtle);font-size:11px}
+    .layout{min-height:100vh;display:grid;grid-template-columns:250px minmax(0,1fr)}
+    .sidebar{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;padding:24px 16px;border-left:1px solid var(--line);background:var(--surface)}
+    .sidebar .brand{padding:0 8px 24px;margin:0 0 20px;border-bottom:1px solid var(--line)}
+    .side-label{padding:0 10px;margin:0 0 8px;color:var(--subtle);font-size:10px;font-weight:700;letter-spacing:.3px}
+    .side-nav{display:grid;gap:5px}
+    .nav-link{width:100%;display:flex;align-items:center;gap:12px;padding:11px 12px;border:0;border-radius:11px;background:transparent;color:var(--muted);text-align:right;font-size:12px;cursor:pointer}
+    .nav-link:hover{background:var(--surface-hover);color:var(--fg)}
+    .nav-link.active{background:var(--accent-soft);color:var(--accent-strong);font-weight:700}
+    .nav-link .icon{width:18px;height:18px}
+    .sidebar-bottom{margin-top:auto;padding:15px 9px 0;border-top:1px solid var(--line);color:var(--subtle);font-size:10px}
+    .main-shell{min-width:0}
+    .topbar{height:74px;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 34px;border-bottom:1px solid var(--line);background:var(--surface)}
+    .topbar-title{font-size:14px;font-weight:700}
+    .topbar-actions{display:flex;align-items:center;gap:9px}
+    .icon-button{width:39px;height:39px;display:grid;place-items:center;padding:0;border:1px solid var(--line);border-radius:11px;background:var(--surface);color:var(--muted);cursor:pointer}
+    .icon-button:hover{border-color:var(--line-strong);background:var(--surface-hover);color:var(--fg)}
+    .icon-button .icon{width:18px;height:18px}
+    .mobile-menu{display:none}
+    .content{width:min(1440px,100%);margin:0 auto;padding:32px 34px 52px}
+    .page-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:24px}
+    .eyebrow{margin-bottom:5px;color:var(--accent);font-size:11px;font-weight:700}
+    .page-heading h1{margin:0;font-size:25px;letter-spacing:-.4px}
+    .page-heading p{margin:5px 0 0;color:var(--muted);font-size:12px}
+    .updated{color:var(--subtle);font-size:11px;white-space:nowrap}
+    .notice{margin:0 0 18px;padding:11px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--muted);font-size:12px}
+    .notice.error{border-color:color-mix(in srgb,var(--danger) 27%,var(--line));background:var(--danger-soft);color:var(--danger)}
+    .section-title{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:28px 0 13px}
+    .section-title h2{margin:0;font-size:15px}
+    .section-title p{margin:3px 0 0;color:var(--muted);font-size:11px}
+    .health-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}
+    .health-card{min-width:0;padding:17px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:0 5px 18px rgba(28,62,49,.025)}
+    .health-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+    .health-name{display:flex;align-items:center;gap:9px;font-size:12px;font-weight:700}
+    .health-icon{width:34px;height:34px;display:grid;place-items:center;border-radius:11px;background:var(--surface-soft);color:var(--muted)}
+    .health-icon .icon{width:17px;height:17px}
+    .state-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;background:var(--warning-soft);color:var(--warning);font-size:10px;font-weight:700;white-space:nowrap}
+    .state-chip:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+    .health-card.ok .state-chip{background:var(--success-soft);color:var(--success)}
+    .health-card.bad .state-chip{background:var(--danger-soft);color:var(--danger)}
+    .health-message{margin:0;color:var(--muted);font-size:11px;overflow-wrap:anywhere;direction:auto}
+    .metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px}
+    .metric-card{min-width:0;padding:17px 18px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+    .metric-label{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:11px}
+    .metric-label .icon{width:16px;height:16px;color:var(--subtle)}
+    .metric-value{margin:9px 0 2px;font-size:27px;font-weight:800;line-height:1.3;letter-spacing:-.7px;font-variant-numeric:tabular-nums}
+    .metric-note{margin:0;color:var(--subtle);font-size:10px}
+    .panel-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(290px,.85fr);gap:14px}
+    .panel{min-width:0;padding:20px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+    .panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:17px}
+    .panel-head h3{margin:0;font-size:14px}
+    .panel-head p{margin:3px 0 0;color:var(--muted);font-size:11px}
+    .engine-state{display:flex;align-items:center;gap:10px;padding:13px 14px;border-radius:13px;background:var(--surface-soft)}
+    .engine-indicator{width:10px;height:10px;flex:0 0 auto;border-radius:50%;background:var(--subtle);box-shadow:0 0 0 4px var(--line)}
+    .engine-state.running .engine-indicator{background:var(--success);box-shadow:0 0 0 4px var(--success-soft)}
+    .engine-state.stopped .engine-indicator{background:var(--warning);box-shadow:0 0 0 4px var(--warning-soft)}
+    .engine-copy{min-width:0;flex:1}
+    .engine-copy strong{display:block;font-size:12px}
+    .engine-copy span{display:block;color:var(--muted);font-size:10px}
+    .control-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:13px}
+    .detail-list{display:grid;gap:12px}
+    .detail-row{display:flex;justify-content:space-between;gap:16px;padding-bottom:10px;border-bottom:1px solid var(--line);font-size:11px}
+    .detail-row:last-child{padding-bottom:0;border-bottom:0}
+    .detail-row span:first-child{color:var(--muted)}
+    .detail-row strong{font-weight:700;text-align:left;overflow-wrap:anywhere}
+    .progress-block{margin-top:3px}
+    .progress-caption{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;font-size:11px}
+    .progress-caption span{color:var(--muted)}
+    .progress-caption strong{font-size:12px}
+    .progress-track{height:9px;overflow:hidden;border-radius:999px;background:var(--surface-hover);direction:ltr}
+    .progress-fill{width:0;height:100%;border-radius:inherit;background:linear-gradient(90deg,#0c8b70,#58c5a5);transition:width .25s ease}
+    .progress-note{margin:8px 0 0;color:var(--subtle);font-size:10px}
+    .backup-card{display:flex;align-items:center;gap:14px;padding:15px;border:1px solid var(--line);border-radius:14px;background:var(--surface-soft)}
+    .backup-icon{width:42px;height:42px;display:grid;place-items:center;border-radius:13px;background:var(--accent-soft);color:var(--accent)}
+    .backup-icon .icon{width:20px;height:20px}
+    .backup-copy{min-width:0;flex:1}
+    .backup-copy strong{display:block;font-size:12px;overflow-wrap:anywhere}
+    .backup-copy span{display:block;margin-top:3px;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
+    .footer-note{margin-top:30px;padding-top:16px;border-top:1px solid var(--line);color:var(--subtle);font-size:10px}
+    @media(max-width:1100px){.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.content{padding-inline:24px}.topbar{padding-inline:24px}}
+    @media(max-width:780px){
+      .layout{display:block}.sidebar{position:fixed;z-index:20;right:0;top:0;width:270px;transform:translateX(105%);transition:transform .2s ease;box-shadow:var(--shadow)}
+      .sidebar.open{transform:translateX(0)}.mobile-menu{display:grid}.topbar{height:64px;padding-inline:16px}.content{padding:24px 16px 40px}
+      .health-grid{grid-template-columns:1fr}.panel-grid{grid-template-columns:1fr}.page-heading{align-items:flex-start;flex-direction:column;gap:8px}
+    }
+    @media(max-width:460px){.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.metric-card{padding:13px}.metric-value{font-size:23px}.panel{padding:15px}.page-heading h1{font-size:22px}.topbar-title{font-size:12px}.topbar-actions{gap:6px}}
+    @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}
   </style>
 </head>
 <body>
-  <h1>مدیریت موتور پیدا</h1>
-  <p>توکن مدیریتی را که با دستور <code>paida admin-init</code> ساخته شده وارد کنید. توکن فقط در حافظه نشست مرورگر نگهداری می‌شود.</p>
-  <input id="token" type="password" autocomplete="off" placeholder="Admin bearer token">
-  <div class="row">
-    <button id="save">اتصال</button>
-    <button id="refresh">به‌روزرسانی وضعیت</button>
-    <button id="start">شروع موتور</button>
-    <button id="stop">توقف موتور</button>
+  <section id="loginView" class="login-view">
+    <form id="loginForm" class="login-card">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">پ</div>
+        <div><div class="brand-name">Paida2</div><span class="brand-caption">کنترل و پایش موتور جست‌وجو</span></div>
+      </div>
+      <h1>ورود به پنل مدیریت</h1>
+      <p class="login-copy">توکن مدیر را که هنگام اجرای <code>paida admin-init</code> ساخته شده وارد کنید. توکن فقط در حافظه نشست همین مرورگر نگهداری می‌شود.</p>
+      <label class="field-label" for="token">توکن دسترسی مدیر</label>
+      <input id="token" class="token-input" type="password" autocomplete="current-password" spellcheck="false" placeholder="Admin bearer token" required>
+      <button id="loginButton" class="primary-button login-submit" type="submit">اتصال امن به پنل</button>
+      <p id="loginError" class="login-error" role="alert" hidden></p>
+      <p class="login-foot">دسترسی این پنل با توکن Bearer محافظت می‌شود. از اشتراک‌گذاری توکن خودداری کنید.</p>
+    </form>
+  </section>
+
+  <div id="app" class="layout" hidden>
+    <aside id="sidebar" class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">پ</div>
+        <div><div class="brand-name">Paida2</div><span class="brand-caption">مدیریت موتور جست‌وجو</span></div>
+      </div>
+      <p class="side-label">مدیریت سامانه</p>
+      <nav class="side-nav" aria-label="بخش‌های پنل">
+        <button class="nav-link active" type="button" data-target="overview"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg>نمای کلی</button>
+        <button class="nav-link" type="button" data-target="crawl"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>خزش و صف کارها</button>
+        <button class="nav-link" type="button" data-target="index"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16M4 12h16M4 19h16"/><circle cx="8" cy="5" r="1.5" fill="currentColor"/><circle cx="16" cy="12" r="1.5" fill="currentColor"/></svg>ایندکس و رسانه</button>
+        <button class="nav-link" type="button" data-target="backup"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4v6h6M20 20v-6h-6"/><path d="M5.5 15a7 7 0 0 0 12 2L20 14M4 10l2.5-3a7 7 0 0 1 12 2"/></svg>پشتیبان‌گیری</button>
+      </nav>
+      <div class="sidebar-bottom">Paida2 · کنترل عملیاتی مستقل<br>اطلاعات از PostgreSQL و سرویس‌های زنده دریافت می‌شود.</div>
+    </aside>
+
+    <div class="main-shell">
+      <header class="topbar">
+        <div style="display:flex;align-items:center;gap:12px">
+          <button id="menuToggle" class="icon-button mobile-menu" type="button" aria-label="باز کردن منو"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+          <div class="topbar-title">مرکز کنترل Paida2</div>
+        </div>
+        <div class="topbar-actions">
+          <button id="refreshButton" class="icon-button" type="button" title="به‌روزرسانی وضعیت" aria-label="به‌روزرسانی وضعیت"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.8-2L20 12M4 12l2.6 5a7 7 0 0 0 11.8-2"/></svg></button>
+          <button id="themeButton" class="icon-button" type="button" title="تغییر پوسته" aria-label="تغییر پوسته"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M20.2 15.4A8.3 8.3 0 0 1 8.6 3.8 8.5 8.5 0 1 0 20.2 15.4Z"/></svg></button>
+          <button id="logoutButton" class="icon-button" type="button" title="خروج امن" aria-label="خروج امن"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17l5-5-5-5M15 12H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg></button>
+        </div>
+      </header>
+
+      <main class="content">
+        <section id="overview">
+          <div class="page-heading">
+            <div><div class="eyebrow">وضعیت زنده سامانه</div><h1>نمای کلی</h1><p>سلامت زیرساخت، وضعیت جمع‌آوری وب و تازگی ایندکس را از یک نگاه بررسی کنید.</p></div>
+            <div id="updatedAt" class="updated">هنوز به‌روزرسانی نشده است</div>
+          </div>
+          <p id="globalNotice" class="notice" role="status" aria-live="polite" hidden></p>
+
+          <div class="section-title"><div><h2>سلامت سرویس‌ها</h2><p>وضعیت اتصال واقعی به اجزای اصلی Paida2</p></div></div>
+          <div class="health-grid">
+            <article id="health-postgres" class="health-card">
+              <div class="health-head"><div class="health-name"><span class="health-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></svg></span>PostgreSQL</div><span id="health-postgres-state" class="state-chip">در حال بررسی</span></div>
+              <p id="health-postgres-message" class="health-message">اتصال به پایگاه داده بررسی می‌شود.</p>
+            </article>
+            <article id="health-vespa" class="health-card">
+              <div class="health-head"><div class="health-name"><span class="health-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></span>Vespa</div><span id="health-vespa-state" class="state-chip">در حال بررسی</span></div>
+              <p id="health-vespa-message" class="health-message">سلامت موتور جست‌وجو بررسی می‌شود.</p>
+            </article>
+            <article id="health-embeddings" class="health-card">
+              <div class="health-head"><div class="health-name"><span class="health-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8m0-12.8L5.6 18.4"/><circle cx="12" cy="12" r="8"/></svg></span>سرویس Embedding</div><span id="health-embeddings-state" class="state-chip">در حال بررسی</span></div>
+              <p id="health-embeddings-message" class="health-message">سرویس بردارسازی بررسی می‌شود.</p>
+            </article>
+          </div>
+
+          <div class="section-title"><div><h2>نمای داده‌ها</h2><p>آمار فعلی ذخیره‌شده در PostgreSQL</p></div></div>
+          <div class="metric-grid">
+            <article class="metric-card"><div class="metric-label">صفحه‌های ذخیره‌شده</div><div id="metric-pages" class="metric-value">—</div><p class="metric-note">کل صفحات وب ثبت‌شده</p></article>
+            <article class="metric-card"><div class="metric-label">میزبان‌ها</div><div id="metric-hosts" class="metric-value">—</div><p class="metric-note">دامنه‌های شناخته‌شده</p></article>
+            <article class="metric-card"><div class="metric-label">صف خزش</div><div id="metric-queue" class="metric-value">—</div><p class="metric-note">کارهای ثبت‌شده برای پردازش</p></article>
+            <article class="metric-card"><div class="metric-label">صفحه‌های در انتظار ایندکس</div><div id="metric-pending" class="metric-value">—</div><p class="metric-note">Outbox صفحات وب</p></article>
+            <article class="metric-card"><div class="metric-label">رکوردهای رسانه</div><div id="metric-media" class="metric-value">—</div><p class="metric-note">تصاویر و ویدئوهای فعال</p></article>
+            <article class="metric-card"><div class="metric-label">رسانه در انتظار ایندکس</div><div id="metric-pending-media" class="metric-value">—</div><p class="metric-note">رکوردهای رسانه‌ای نیازمند feed</p></article>
+            <article class="metric-card"><div class="metric-label">صفحه‌های دریافت‌شده در ۲۴ ساعت</div><div id="metric-pages-day" class="metric-value">—</div><p class="metric-note">بر اساس fetched_at</p></article>
+            <article class="metric-card"><div class="metric-label">میزبان‌های دارای خطا</div><div id="metric-failed-hosts" class="metric-value">—</div><p class="metric-note">میزبان با failure_count بزرگ‌تر از صفر</p></article>
+          </div>
+        </section>
+
+        <section id="crawl">
+          <div class="section-title"><div><h2>خزش و صف کارها</h2><p>کنترل وضعیت crawler و بررسی کارهای در صف</p></div></div>
+          <div class="panel-grid">
+            <article class="panel">
+              <div class="panel-head"><div><h3>کنترل موتور خزش</h3><p>این کنترل فقط crawler را متوقف یا فعال می‌کند؛ جست‌وجو و ایندکسر مستقل ادامه می‌دهند.</p></div></div>
+              <div id="engineState" class="engine-state">
+                <span class="engine-indicator"></span>
+                <div class="engine-copy"><strong id="engineStateTitle">در حال بررسی وضعیت</strong><span id="engineStateSubtitle">وضعیت پایدار ذخیره‌شده در PostgreSQL</span></div>
+              </div>
+              <div class="control-actions">
+                <button id="startButton" class="primary-button" type="button" disabled>شروع خزش</button>
+                <button id="stopButton" class="danger-button" type="button" disabled>توقف خزش</button>
+              </div>
+            </article>
+            <article class="panel">
+              <div class="panel-head"><div><h3>وضعیت صف</h3><p>نمای لحظه‌ای صف و retryها</p></div></div>
+              <div class="detail-list">
+                <div class="detail-row"><span>کارهای آماده اجرا</span><strong id="queue-due">—</strong></div>
+                <div class="detail-row"><span>کارهای در حال lease</span><strong id="queue-claimed">—</strong></div>
+                <div class="detail-row"><span>کارهای دارای retry</span><strong id="queue-retrying">—</strong></div>
+                <div class="detail-row"><span>آخرین دریافت صفحه</span><strong id="last-crawl">—</strong></div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section id="index">
+          <div class="section-title"><div><h2>ایندکس و رسانه</h2><p>پیشرفت همگام‌سازی PostgreSQL با Vespa</p></div></div>
+          <div class="panel-grid">
+            <article class="panel">
+              <div class="panel-head"><div><h3>وضعیت ایندکس صفحات</h3><p>صفحه‌های indexed‌شده در برابر backlog فعلی</p></div><strong id="indexPercent">—</strong></div>
+              <div class="progress-block">
+                <div class="progress-caption"><span>صفحه‌های ایندکس‌شده</span><strong id="indexCounts">—</strong></div>
+                <div class="progress-track"><div id="indexBar" class="progress-fill"></div></div>
+                <p class="progress-note">مبنای محاسبه، شمارش صفحات و pending_index در PostgreSQL است؛ این درصد جایگزین اعتبارسنجی query در Vespa نیست.</p>
+              </div>
+              <div class="detail-list" style="margin-top:20px">
+                <div class="detail-row"><span>آخرین زمان ثبت ایندکس</span><strong id="last-indexed">—</strong></div>
+                <div class="detail-row"><span>صفحه‌های در انتظار feed</span><strong id="index-pending-detail">—</strong></div>
+              </div>
+            </article>
+            <article class="panel">
+              <div class="panel-head"><div><h3>نمای کلی رسانه‌ها</h3><p>رکوردهای فعال و وضعیت ورود به ایندکس</p></div></div>
+              <div class="detail-list">
+                <div class="detail-row"><span>تصاویر و ویدئوهای فعال</span><strong id="media-total-detail">—</strong></div>
+                <div class="detail-row"><span>رسانه‌های در انتظار ایندکس</span><strong id="media-pending-detail">—</strong></div>
+                <div class="detail-row"><span>صفحه‌های دریافت‌شده در ۲۴ ساعت</span><strong id="pages-day-detail">—</strong></div>
+                <div class="detail-row"><span>نسخه برنامه</span><strong id="app-version">—</strong></div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section id="backup">
+          <div class="section-title"><div><h2>پشتیبان‌گیری</h2><p>فایل‌های چرخشی PostgreSQL که توسط خود Paida2 ساخته می‌شوند</p></div></div>
+          <article class="panel">
+            <div class="backup-card">
+              <div class="backup-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 17v3h16v-3"/></svg></div>
+              <div class="backup-copy"><strong id="backup-title">در انتظار دریافت وضعیت پشتیبان</strong><span id="backup-detail">—</span><span id="backup-meta">—</span></div>
+            </div>
+            <p class="progress-note" style="margin-top:13px">نمایش این قسمت فقط فرادادهٔ فایل‌های موجود در پوشهٔ backup است. ساخت و اعتبارسنجی فایل هنگام اجرای عملیات پشتیبان‌گیری انجام می‌شود؛ این صفحه عملیات restore یا حذف فایل را اجرا نمی‌کند.</p>
+          </article>
+        </section>
+
+        <footer class="footer-note">Paida2 · پایش فقط‌خواندنی وضعیت و کنترل محدود crawler · بروزرسانی خودکار هر ۲۰ ثانیه</footer>
+      </main>
+    </div>
   </div>
-  <p id="status" role="status"></p>
-  <pre id="details">هنوز به پنل متصل نشده‌اید.</pre>
+
   <script>
-    const token=document.querySelector("#token");
-    const status=document.querySelector("#status");
-    const details=document.querySelector("#details");
-    token.value=sessionStorage.getItem("paida-admin-token")||"";
-    async function call(path,method="GET"){
-      const response=await fetch(path,{method,headers:{Authorization:"Bearer "+token.value,Accept:"application/json"}});
-      if(!response.ok)throw new Error(response.status===401?"توکن نامعتبر است یا هنوز admin-init اجرا نشده.":"درخواست ناموفق بود: "+response.status);
-      return response.json();
-    }
-    async function refresh(){
-      try{
-        const data=await call("/admin/status");
-        status.textContent=data.engine_running?"موتور در حال اجراست":"موتور متوقف است";
-        details.textContent=JSON.stringify(data,null,2);
-      }catch(error){status.textContent=error.message}
-    }
-    document.querySelector("#save").addEventListener("click",()=>{
-      sessionStorage.setItem("paida-admin-token",token.value);refresh();
-    });
-    document.querySelector("#refresh").addEventListener("click",refresh);
-    document.querySelector("#start").addEventListener("click",async()=>{
-      try{await call("/admin/engine/start","POST");await refresh()}catch(e){status.textContent=e.message}
-    });
-    document.querySelector("#stop").addEventListener("click",async()=>{
-      try{await call("/admin/engine/stop","POST");await refresh()}catch(e){status.textContent=e.message}
-    });
-    if(token.value)refresh();
+    (() => {
+      "use strict";
+      const $ = id => document.getElementById(id);
+      const state = {
+        token: "",
+        refreshing: false,
+        engineRunning: false,
+        timer: null
+      };
+
+      function number(value) {
+        const numeric = Number(value);
+        return new Intl.NumberFormat("fa-IR").format(Number.isFinite(numeric) ? numeric : 0);
+      }
+
+      function formatBytes(value) {
+        const bytes = Number(value);
+        if (!Number.isFinite(bytes) || bytes < 0) return "—";
+        if (bytes < 1024) return number(bytes) + " بایت";
+        const units = ["KB", "MB", "GB", "TB"];
+        let size = bytes / 1024;
+        let unit = units[0];
+        for (let i = 0; i < units.length - 1 && size >= 1024; i += 1) {
+          size /= 1024;
+          unit = units[i + 1];
+        }
+        return size.toFixed(1) + " " + unit;
+      }
+
+      function formatDate(value) {
+        const seconds = Number(value);
+        if (!Number.isFinite(seconds) || seconds <= 0) return "—";
+        try {
+          return new Intl.DateTimeFormat("fa-IR", { dateStyle: "medium", timeStyle: "short" })
+            .format(new Date(seconds * 1000));
+        } catch (_) {
+          return "—";
+        }
+      }
+
+      function setTheme(theme, persist) {
+        const next = theme === "dark" ? "dark" : "light";
+        document.documentElement.dataset.theme = next;
+        if (persist) {
+          try { localStorage.setItem("paida-theme", next); } catch (_) {}
+        }
+      }
+
+      function showLogin(message) {
+        $("app").hidden = true;
+        $("loginView").hidden = false;
+        $("loginError").textContent = message || "";
+        $("loginError").hidden = !message;
+      }
+
+      function showApp() {
+        $("loginView").hidden = true;
+        $("app").hidden = false;
+      }
+
+      async function request(path, options) {
+        const config = options || {};
+        const headers = {
+          "Accept": "application/json",
+          "Authorization": "Bearer " + state.token
+        };
+        if (config.body !== undefined) headers["Content-Type"] = "application/json";
+        const response = await fetch(path, {
+          method: config.method || "GET",
+          headers,
+          body: config.body === undefined ? undefined : JSON.stringify(config.body),
+          credentials: "same-origin",
+          cache: "no-store"
+        });
+        const raw = await response.text();
+        let payload = null;
+        try { payload = raw ? JSON.parse(raw) : null; } catch (_) { payload = { message: raw }; }
+        if (!response.ok) {
+          const message = payload && (payload.message || payload.error);
+          const error = new Error(message || (response.status === 401 ? "توکن معتبر نیست." : "درخواست ناموفق بود: HTTP " + response.status));
+          error.status = response.status;
+          throw error;
+        }
+        return payload;
+      }
+
+      function setNotice(message, isError) {
+        const notice = $("globalNotice");
+        notice.textContent = message || "";
+        notice.hidden = !message;
+        notice.classList.toggle("error", !!isError);
+      }
+
+      function renderHealth(key, item) {
+        const card = $("health-" + key);
+        const stateNode = $("health-" + key + "-state");
+        const messageNode = $("health-" + key + "-message");
+        const ok = !!(item && item.ok);
+        card.classList.toggle("ok", ok);
+        card.classList.toggle("bad", !!item && !ok);
+        stateNode.textContent = ok ? "عملیاتی" : "اختلال";
+        messageNode.textContent = item && item.message ? item.message : "وضعیت دریافت نشد.";
+      }
+
+      function render(data) {
+        const stats = data.stats || {};
+        const health = data.health || {};
+        const backup = data.backup || {};
+        state.engineRunning = !!data.engine_running;
+
+        renderHealth("postgres", health.postgres);
+        renderHealth("vespa", health.vespa);
+        renderHealth("embeddings", health.embeddings);
+
+        $("metric-pages").textContent = number(stats.pages);
+        $("metric-hosts").textContent = number(stats.hosts);
+        $("metric-queue").textContent = number(stats.queued);
+        $("metric-pending").textContent = number(stats.pending_index);
+        $("metric-media").textContent = number(stats.media);
+        $("metric-pending-media").textContent = number(stats.pending_media);
+        $("metric-pages-day").textContent = number(stats.pages_last_24h);
+        $("metric-failed-hosts").textContent = number(stats.hosts_with_failures);
+
+        $("queue-due").textContent = number(stats.due_queue);
+        $("queue-claimed").textContent = number(stats.claimed_queue);
+        $("queue-retrying").textContent = number(stats.retrying_queue);
+        $("last-crawl").textContent = formatDate(stats.last_crawl_at);
+
+        const total = Math.max(0, Number(stats.pages) || 0);
+        const pending = Math.max(0, Number(stats.pending_index) || 0);
+        const indexed = Math.max(0, total - pending);
+        const percent = total ? Math.round((indexed / total) * 100) : 0;
+        $("indexPercent").textContent = number(percent) + "٪";
+        $("indexCounts").textContent = number(indexed) + " از " + number(total);
+        $("indexBar").style.width = percent + "%";
+        $("last-indexed").textContent = formatDate(stats.last_indexed_at);
+        $("index-pending-detail").textContent = number(pending);
+        $("media-total-detail").textContent = number(stats.media);
+        $("media-pending-detail").textContent = number(stats.pending_media);
+        $("pages-day-detail").textContent = number(stats.pages_last_24h);
+        $("app-version").textContent = data.version || "—";
+
+        const engine = $("engineState");
+        engine.classList.toggle("running", state.engineRunning);
+        engine.classList.toggle("stopped", !state.engineRunning);
+        $("engineStateTitle").textContent = state.engineRunning ? "Crawler فعال است" : "Crawler متوقف است";
+        $("engineStateSubtitle").textContent = state.engineRunning
+          ? "صف خزش توسط worker پردازش می‌شود."
+          : "جست‌وجو و همگام‌سازی ایندکس مستقل از crawler هستند.";
+        $("startButton").disabled = state.engineRunning;
+        $("stopButton").disabled = !state.engineRunning;
+
+        $("backup-title").textContent = backup.available ? "نسخهٔ پشتیبان موجود است" : "هنوز فایل پشتیبانی پیدا نشد";
+        $("backup-detail").textContent = backup.latest_file || "فایلی در پوشهٔ backup ثبت نشده است.";
+        $("backup-meta").textContent = backup.available
+          ? number(backup.count) + " فایل · " + formatBytes(backup.latest_bytes) + " · " + formatDate(backup.latest_modified_at)
+          : "پس از اولین backup روزانه، وضعیت این بخش به‌روز می‌شود.";
+
+        $("updatedAt").textContent = "آخرین بررسی: " + formatDate(data.observed_at);
+      }
+
+      async function refresh() {
+        if (!state.token || state.refreshing) return;
+        state.refreshing = true;
+        $("refreshButton").disabled = true;
+        try {
+          const data = await request("/admin/status");
+          render(data);
+          setNotice("", false);
+        } catch (error) {
+          if (error.status === 401) {
+            state.token = "";
+            try { sessionStorage.removeItem("paida-admin-token"); } catch (_) {}
+            stopPolling();
+            showLogin("نشست معتبر نیست یا توکن تغییر کرده است. دوباره وارد شوید.");
+          } else {
+            setNotice("دریافت وضعیت سامانه ناموفق بود: " + error.message, true);
+          }
+        } finally {
+          state.refreshing = false;
+          $("refreshButton").disabled = false;
+        }
+      }
+
+      function startPolling() {
+        stopPolling();
+        state.timer = window.setInterval(() => {
+          if (document.visibilityState === "visible") refresh();
+        }, 20000);
+      }
+
+      function stopPolling() {
+        if (state.timer !== null) window.clearInterval(state.timer);
+        state.timer = null;
+      }
+
+      async function connect(token) {
+        state.token = token.trim();
+        if (!state.token) {
+          showLogin("توکن مدیریت را وارد کنید.");
+          return;
+        }
+        $("loginButton").disabled = true;
+        $("loginError").hidden = true;
+        try {
+          const data = await request("/admin/status");
+          try { sessionStorage.setItem("paida-admin-token", state.token); } catch (_) {}
+          showApp();
+          render(data);
+          setNotice("", false);
+          startPolling();
+        } catch (error) {
+          state.token = "";
+          showLogin(error.message || "اتصال به پنل برقرار نشد.");
+        } finally {
+          $("loginButton").disabled = false;
+        }
+      }
+
+      async function controlEngine(action) {
+        if (action === "stop" && !window.confirm("خزش متوقف شود؟ درخواست‌های در حال اجرا ممکن است تا پایان چرخه فعلی باقی بمانند.")) return;
+        $("startButton").disabled = true;
+        $("stopButton").disabled = true;
+        setNotice(action === "start" ? "درخواست شروع خزش ارسال شد…" : "درخواست توقف خزش ارسال شد…", false);
+        try {
+          await request("/admin/engine/" + action, { method: "POST" });
+          await refresh();
+        } catch (error) {
+          setNotice("تغییر وضعیت crawler انجام نشد: " + error.message, true);
+          $("startButton").disabled = state.engineRunning;
+          $("stopButton").disabled = !state.engineRunning;
+        }
+      }
+
+      $("loginForm").addEventListener("submit", event => {
+        event.preventDefault();
+        connect($("token").value);
+      });
+      $("refreshButton").addEventListener("click", refresh);
+      $("startButton").addEventListener("click", () => controlEngine("start"));
+      $("stopButton").addEventListener("click", () => controlEngine("stop"));
+      $("logoutButton").addEventListener("click", () => {
+        stopPolling();
+        state.token = "";
+        try { sessionStorage.removeItem("paida-admin-token"); } catch (_) {}
+        $("token").value = "";
+        showLogin("");
+      });
+      $("themeButton").addEventListener("click", () => {
+        const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+        setTheme(next, true);
+      });
+      $("menuToggle").addEventListener("click", () => $("sidebar").classList.toggle("open"));
+      document.querySelectorAll("[data-target]").forEach(button => {
+        button.addEventListener("click", () => {
+          const target = $(button.dataset.target);
+          if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+          document.querySelectorAll("[data-target]").forEach(item => item.classList.toggle("active", item === button));
+          $("sidebar").classList.remove("open");
+        });
+      });
+
+      let savedTheme = null;
+      try { savedTheme = localStorage.getItem("paida-theme"); } catch (_) {}
+      const preferredTheme = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      setTheme(savedTheme === "light" || savedTheme === "dark" ? savedTheme : preferredTheme, false);
+
+      let savedToken = "";
+      try { savedToken = sessionStorage.getItem("paida-admin-token") || ""; } catch (_) {}
+      $("token").value = savedToken;
+      if (savedToken) connect(savedToken);
+    })();
   </script>
 </body>
 </html>

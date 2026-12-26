@@ -64,26 +64,28 @@ impl SearchIndex {
     }
 
     pub async fn health_check(&self) -> Result<()> {
-        let vespa = self
+        let (vespa, embeddings) = self.health_components().await;
+        vespa?;
+        embeddings?;
+        Ok(())
+    }
+
+    pub async fn health_components(&self) -> (Result<()>, Result<()>) {
+        tokio::join!(
+            self.check_endpoint(format!("{}/state/v1/health", self.vespa_url), "Vespa"),
+            self.check_endpoint(format!("{}/health", self.embedding_url), "embedding service")
+        )
+    }
+
+    async fn check_endpoint(&self, url: String, component: &str) -> Result<()> {
+        let response = self
             .client
-            .get(format!("{}/state/v1/health", self.vespa_url))
+            .get(url)
             .send()
             .await
-            .context("could not reach Vespa health endpoint")?;
-        if !vespa.status().is_success() {
-            bail!("Vespa is not healthy: HTTP {}", vespa.status());
-        }
-        let embedder = self
-            .client
-            .get(format!("{}/health", self.embedding_url))
-            .send()
-            .await
-            .context("could not reach embedding service health endpoint")?;
-        if !embedder.status().is_success() {
-            bail!(
-                "embedding service is not healthy: HTTP {}",
-                embedder.status()
-            );
+            .with_context(|| format!("could not reach {component} health endpoint"))?;
+        if !response.status().is_success() {
+            bail!("{component} is not healthy: HTTP {}", response.status());
         }
         Ok(())
     }

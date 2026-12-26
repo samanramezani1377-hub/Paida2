@@ -495,7 +495,14 @@ impl Storage {
                 (SELECT COUNT(*) FROM crawl_queue) AS queued,
                 (SELECT COUNT(*) FROM pages WHERE indexed_at IS NULL) AS pending_index,
                 (SELECT COUNT(*) FROM media WHERE active=TRUE) AS media,
-                (SELECT COUNT(*) FROM media WHERE indexed_at IS NULL) AS pending_media"#,
+                (SELECT COUNT(*) FROM media WHERE indexed_at IS NULL) AS pending_media,
+                (SELECT COUNT(*) FROM pages WHERE fetched_at >= extract(epoch FROM now())::BIGINT - 86400) AS pages_last_24h,
+                (SELECT COUNT(*) FROM crawl_queue WHERE scheduled_at <= extract(epoch FROM now())::BIGINT) AS due_queue,
+                (SELECT COUNT(*) FROM crawl_queue WHERE claimed_at > extract(epoch FROM now())::BIGINT - 60) AS claimed_queue,
+                (SELECT COUNT(*) FROM crawl_queue WHERE attempts > 0) AS retrying_queue,
+                (SELECT COUNT(*) FROM hosts WHERE failure_count > 0) AS hosts_with_failures,
+                (SELECT COALESCE(MAX(fetched_at), 0) FROM pages) AS last_crawl_at,
+                (SELECT COALESCE(MAX(indexed_at), 0) FROM pages WHERE indexed_at IS NOT NULL) AS last_indexed_at"#,
         )
         .fetch_one(&self.pool)
         .await?;
@@ -506,6 +513,13 @@ impl Storage {
             pending_index: row.try_get("pending_index")?,
             media: row.try_get("media")?,
             pending_media: row.try_get("pending_media")?,
+            pages_last_24h: row.try_get("pages_last_24h")?,
+            due_queue: row.try_get("due_queue")?,
+            claimed_queue: row.try_get("claimed_queue")?,
+            retrying_queue: row.try_get("retrying_queue")?,
+            hosts_with_failures: row.try_get("hosts_with_failures")?,
+            last_crawl_at: row.try_get("last_crawl_at")?,
+            last_indexed_at: row.try_get("last_indexed_at")?,
         })
     }
 
@@ -721,6 +735,13 @@ pub struct StorageStats {
     pub pending_index: i64,
     pub media: i64,
     pub pending_media: i64,
+    pub pages_last_24h: i64,
+    pub due_queue: i64,
+    pub claimed_queue: i64,
+    pub retrying_queue: i64,
+    pub hosts_with_failures: i64,
+    pub last_crawl_at: i64,
+    pub last_indexed_at: i64,
 }
 
 #[cfg(test)]

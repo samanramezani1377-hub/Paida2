@@ -16,6 +16,15 @@ use crate::{
     storage::{Storage, StorageStats},
 };
 
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct BackupStatus {
+    pub available: bool,
+    pub count: usize,
+    pub latest_file: Option<String>,
+    pub latest_bytes: Option<u64>,
+    pub latest_modified_at: Option<u64>,
+}
+
 pub struct Engine {
     data_dir: PathBuf,
     pub storage: Arc<Storage>,
@@ -58,6 +67,46 @@ impl Engine {
 
     pub async fn stats(&self) -> Result<StorageStats> {
         self.storage.stats().await
+    }
+
+    /// Report filesystem metadata for the rolling backups created and validated by Paida2.
+    /// This is deliberately read-only; it does not restore, delete, or rewrite backup files.
+    pub fn backup_status(&self) -> BackupStatus {
+        let directory = self.data_dir.join("backup");
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return BackupStatus::default();
+        };
+        let mut backups = entries
+            .filter_map(std::result::Result::ok)
+            .filter_map(|entry| {
+                let metadata = entry.metadata().ok()?;
+                if !metadata.is_file() {
+                    return None;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !name.starts_with("paida-") || !name.ends_with(".dump") {
+                    return None;
+                }
+                let modified = metadata
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_secs())
+                    .unwrap_or_default();
+                Some((modified, name, metadata.len()))
+            })
+            .collect::<Vec<_>>();
+        backups.sort_by_key(|item| item.0);
+        let Some((modified, name, bytes)) = backups.last().cloned() else {
+            return BackupStatus::default();
+        };
+        BackupStatus {
+            available: true,
+            count: backups.len(),
+            latest_file: Some(name),
+            latest_bytes: Some(bytes),
+            latest_modified_at: Some(modified),
+        }
     }
 
     pub async fn sync_index(&self, limit: usize) -> Result<usize> {
