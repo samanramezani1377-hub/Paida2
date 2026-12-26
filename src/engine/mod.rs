@@ -410,6 +410,10 @@ impl Engine {
     /// Continuously drain the PostgreSQL outbox. Batch size follows live resource pressure.
     pub async fn run_index_maintenance(self: Arc<Self>, _configured_batch_size: usize) {
         loop {
+            if !self.control.is_running() {
+                time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
             let budget = self.governor.budget();
             match self.sync_index(budget.index_batch_size).await {
                 Ok(count) if count > 0 => {
