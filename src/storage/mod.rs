@@ -557,14 +557,19 @@ impl Storage {
     }
 
     pub async fn record_admin_audit(
-        &self,
-        action: &str,
-        details: serde_json::Value,
-        now: i64,
+        &self, action: &str, details: serde_json::Value, now: i64,
     ) -> Result<()> {
+        self.record_admin_audit_as("admin", action, details, now).await
+    }
+
+    pub async fn record_admin_audit_as(
+        &self, actor: &str, action: &str, details: serde_json::Value, now: i64,
+    ) -> Result<()> {
+        let actor = actor.chars().take(64).collect::<String>();
         sqlx::query(
-            "INSERT INTO admin_audit(actor,action,details,created_at) VALUES('admin',$1,$2,$3)",
+            "INSERT INTO admin_audit(actor,action,details,created_at) VALUES($1,$2,$3,$4)",
         )
+        .bind(actor)
         .bind(action)
         .bind(details)
         .bind(now)
