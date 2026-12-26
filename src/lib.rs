@@ -1,8 +1,10 @@
 pub mod admin;
 pub mod api;
+pub mod bench;
 pub mod config;
 pub mod crawl;
 pub mod engine;
+pub mod eval;
 pub mod index;
 pub mod process;
 pub mod rank;
