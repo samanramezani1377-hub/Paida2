@@ -147,7 +147,7 @@
         <div><div class="brand-name">Paida2</div><span class="brand-caption">کنترل و پایش موتور جست‌وجو</span></div>
       </div>
       <h1>ورود به پنل مدیریت</h1>
-      <p class="login-copy">توکن مدیر را که هنگام اجرای <code>paida admin-init</code> ساخته شده وارد کنید. توکن فقط در حافظه نشست همین مرورگر نگهداری می‌شود.</p>
+      <p class="login-copy">برای مالک اصلی، فقط کلید <code>paida admin-init</code> را وارد کنید. برای حساب‌های جداگانه، نام کاربری و کلید ورود حساب را وارد کنید؛ نشست صادرشده ۱۲ ساعت اعتبار دارد.</p>
       <label class="field-label" for="username">نام کاربری (برای حساب‌های پنل)</label>
       <input id="username" class="token-input" type="text" autocomplete="username" spellcheck="false" placeholder="خالی بگذارید برای توکن مالک اصلی">
       <label class="field-label" for="token">کلید ورود / توکن نشست</label>
@@ -460,7 +460,7 @@
         const stats = data.stats || {};
         const health = data.health || {};
         const backup = data.backup || {};
-        state.engineRunning = !!data.engine_running;\n        state.role = data.admin_role || "readonly";\n        $("accountsNav").hidden = state.role !== "owner";\n        $("accounts").hidden = state.role !== "owner";
+        state.engineRunning = !!data.engine_running;\n        state.role = data.admin_role || "readonly";\n        const canOperate = state.role === "owner" || state.role === "admin";\n        $("startButton").hidden = !canOperate; $("stopButton").hidden = !canOperate;\n        $("backupCreate").hidden = !canOperate;\n        $("accountsNav").hidden = state.role !== "owner";\n        $("accounts").hidden = state.role !== "owner";
 
         renderHealth("postgres", health.postgres);
         renderHealth("vespa", health.vespa);
