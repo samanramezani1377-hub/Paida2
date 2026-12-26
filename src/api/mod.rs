@@ -463,6 +463,7 @@ async fn admin_status(State(state): State<ApiState>, headers: HeaderMap) -> Resp
             }
             Json(serde_json::json!({
                 "engine_running": running,
+                "admin_role": admin_role,
                 "stats": stats,
                 "health": health,
                 "alerts": alerts,
