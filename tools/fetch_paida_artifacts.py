@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Resolve and download the latest successful public Paida dataset artifacts.
+
+The source repository is read-only. This script uses the public GitHub Actions
+artifact API and never writes to the source repository.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+SOURCE_REPO = "samanramezani1377-hub/Paida"
+API = f"https://api.github.com/repos/{SOURCE_REPO}"
+MEDIA_RE = re.compile(r"^paida-images-v(\d+)$")
+
+
+def request(url: str, token: str | None = None):
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "Paida2-Judge-Snapshot-Importer",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers)
+    return urllib.request.urlopen(req, timeout=120)
+
+
+def api_json(path: str, token: str | None):
+    with request(f"{API}{path}", token) as response:
+        return json.load(response)
+
+
+def latest_artifacts(token: str | None):
+    artifacts = []
+    page = 1
+    while page <= 5:
+        data = api_json(f"/actions/artifacts?per_page=100&page={page}", token)
+        artifacts.extend(data.get("artifacts", []))
+        if len(data.get("artifacts", [])) < 100:
+            break
+        page += 1
+    valid = [item for item in artifacts if not item.get("expired", False)]
+    data_candidates = [a for a in valid if a.get("name") == "paida-data"]
+    media_candidates = [
+        a for a in valid if MEDIA_RE.match(a.get("name", ""))
+    ]
+    spam_candidates = [a for a in valid if a.get("name") == "spam-audit-report"]
+
+    def latest_success(items, allowed_names=None):
+        ordered = sorted(items, key=lambda a: a.get("created_at", ""), reverse=True)
+        for artifact in ordered:
+            run_id = (artifact.get("workflow_run") or {}).get("id")
+            if not run_id:
+                continue
+            run = api_json(f"/actions/runs/{run_id}", token)
+            if run.get("status") != "completed" or run.get("conclusion") != "success":
+                continue
+            if allowed_names and run.get("name") not in allowed_names:
+                continue
+            artifact = dict(artifact)
+            artifact["resolved_run"] = {
+                "id": run.get("id"),
+                "name": run.get("name"),
+                "conclusion": run.get("conclusion"),
+                "head_sha": run.get("head_sha"),
+                "head_branch": run.get("head_branch"),
+                "created_at": run.get("created_at"),
+                "updated_at": run.get("updated_at"),
+            }
+            return artifact
+        return None
+
+    main = latest_success(data_candidates, {"Crawl", "Measure", "Spam Scan"})
+    spam = latest_success(spam_candidates, {"Spam Scan"})
+    media = None
+    if media_candidates:
+        media_candidates.sort(
+            key=lambda a: (
+                int(MEDIA_RE.match(a["name"]).group(1)),
+                a.get("created_at", ""),
+            ),
+            reverse=True,
+        )
+        media = latest_success(media_candidates, {"Media Crawler"})
+    missing = [name for name, value in (
+        ("paida-data", main),
+        ("spam-audit-report", spam),
+        ("paida-images-v*", media),
+    ) if value is None]
+    if missing:
+        raise RuntimeError(f"No latest successful, non-expired source artifact for: {', '.join(missing)}")
+    return {"source_repository": SOURCE_REPO, "resolved_at": datetime.utcnow().isoformat() + "Z",
+            "artifacts": {"paida_data": main, "spam_audit_report": spam, "media": media}}
+
+
+def sha256_file(path: Path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(8 * 1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def download(artifact: dict, out_dir: Path, token: str | None):
+    artifact_id = artifact["id"]
+    name = artifact["name"]
+    target = out_dir / f"{name}-{artifact_id}.zip"
+    url = f"{API}/actions/artifacts/{artifact_id}/zip"
+    last_error = None
+    for attempt in range(4):
+        try:
+            with request(url, token) as response, target.open("wb") as output:
+                total = int(response.headers.get("Content-Length", "0") or 0)
+                done = 0
+                next_notice = 512 * 1024 * 1024
+                while chunk := response.read(8 * 1024 * 1024):
+                    output.write(chunk)
+                    done += len(chunk)
+                    if done >= next_notice:
+                        print(f"{name}: downloaded {done:,}/{total or '?'} bytes", flush=True)
+                        next_notice += 512 * 1024 * 1024
+            artifact = dict(artifact)
+            artifact["download_path"] = str(target)
+            artifact["download_size_bytes"] = target.stat().st_size
+            artifact["sha256"] = sha256_file(target)
+            print(f"{name}: complete ({target.stat().st_size:,} bytes, sha256={artifact['sha256']})", flush=True)
+            return artifact
+        except Exception as error:
+            last_error = error
+            target.unlink(missing_ok=True)
+            if attempt < 3:
+                time.sleep(2 ** attempt)
+    raise RuntimeError(f"failed downloading artifact {artifact_id} ({name}): {last_error}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output-dir", type=Path, default=Path("source-artifacts"))
+    parser.add_argument("--plan-only", action="store_true")
+    parser.add_argument("--manifest-out", type=Path, default=Path("source-artifacts/source-artifacts.json"))
+    args = parser.parse_args()
+    token = os.environ.get("PAIDA_SOURCE_READ_TOKEN") or os.environ.get("GH_TOKEN")
+    plan = latest_artifacts(token)
+    artifacts = plan["artifacts"]
+    print("Selected latest successful source artifacts:")
+    for key, artifact in artifacts.items():
+        run = artifact["resolved_run"]
+        print(f"  {key}: {artifact['name']} id={artifact['id']} "
+              f"size={artifact['size_in_bytes']:,} run={run['id']} ({run['name']}) "
+              f"commit={run['head_sha']}")
+    required = sum(int(a["size_in_bytes"]) for a in artifacts.values())
+    free = shutil.disk_usage(args.output_dir.parent if args.output_dir.parent.exists() else Path(".")).free
+    min_free = max(90 * 1024**3, int(5.5 * required))
+    meminfo = Path("/proc/meminfo").read_text()
+    available_kb = int(re.search(r"MemAvailable:\s+(\d+)", meminfo).group(1))
+    print(f"Capacity check: free_disk={free/1024**3:.1f} GiB, "
+          f"required_free>={min_free/1024**3:.1f} GiB, "
+          f"MemAvailable={available_kb/1024**2:.1f} GiB")
+    if free < min_free or available_kb < 24 * 1024 * 1024:
+        raise RuntimeError(
+            "The import requires a dedicated Linux x64 runner with at least 24 GiB available RAM "
+            "and sufficient free SSD (normally 150 GiB). Standard GitHub-hosted Ubuntu runners "
+            "have only 14 GiB SSD and cannot hold this source dataset plus PostgreSQL/Vespa."
+        )
+    if args.plan_only:
+        print(json.dumps(plan, ensure_ascii=False, indent=2))
+        return
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    for key, artifact in list(artifacts.items()):
+        artifacts[key] = download(artifact, args.output_dir, token)
+    args.manifest_out.parent.mkdir(parents=True, exist_ok=True)
+    args.manifest_out.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"source manifest: {args.manifest_out}")
+
+
+if __name__ == "__main__":
+    main()
