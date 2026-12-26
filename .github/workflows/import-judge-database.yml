@@ -3,15 +3,28 @@ on:
   workflow_run:
     workflows: ["Prepare Judge Snapshot"]
     types: [completed]
+  push:
+    branches: [main]
+    paths:
+      - "tools/import_paida_snapshot.py"
+      - "tools/extract_paida_artifacts.py"
+      - "migrations/0003_judge_snapshot.sql"
+      - ".github/workflows/import-judge-database.yml"
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "Optional Prepare Judge Snapshot run ID (blank uses latest cached source)"
+        required: false
+        type: string
 permissions:
-  actions: write
+  actions: read
   contents: read
 concurrency:
   group: paida2-judge-snapshot-pipeline
   cancel-in-progress: false
 jobs:
   import:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     services:
@@ -100,10 +113,3 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
-      - name: Delete consumed source handoff
-        if: success()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${{ github.event.workflow_run.id }}/artifacts" --jq '.artifacts[] | select(.name=="paida2-judge-source-${{ github.event.workflow_run.id }}") | .id' | head -n1)
-          if [[ -n "$id" ]]; then gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; fi

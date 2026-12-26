@@ -1,13 +1,7 @@
 name: Prepare Judge Snapshot
 on:
-  push:
-    branches: [main]
-    paths:
-      - "tools/fetch_paida_artifacts.py"
-      - "tools/import_paida_snapshot.py"
-      - "migrations/0003_judge_snapshot.sql"
-  schedule:
-    - cron: "17 */6 * * *"
+  # Source refresh is intentionally manual. Code/schema changes reuse the last
+  # prepared source handoff and must never start another multi-GB preparation.
   workflow_dispatch:
     inputs:
       refresh_source:
