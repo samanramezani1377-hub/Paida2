@@ -85,16 +85,56 @@ impl Drop for SearchLoadGuard {
 }
 
 fn read_memory_available() -> Option<u64> {
-    let contents = fs::read_to_string("/proc/meminfo").ok()?;
-    contents.lines().find_map(|line| {
-        let value = line.strip_prefix("MemAvailable:")?;
-        value
-            .split_whitespace()
-            .next()?
-            .parse::<u64>()
-            .ok()
-            .map(|kib| kib.saturating_mul(1024))
-    })
+    let host_available = fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|contents| {
+            contents.lines().find_map(|line| {
+                let value = line.strip_prefix("MemAvailable:")?;
+                value
+                    .split_whitespace()
+                    .next()?
+                    .parse::<u64>()
+                    .ok()
+                    .map(|kib| kib.saturating_mul(1024))
+            })
+        });
+    let container_available = read_cgroup_memory_available();
+
+    match (host_available, container_available) {
+        (Some(host), Some(container)) => Some(host.min(container)),
+        (Some(host), None) => Some(host),
+        (None, Some(container)) => Some(container),
+        (None, None) => None,
+    }
+}
+
+/// Read the memory budget visible to this process, not just the host's free RAM.
+/// Docker/Kubernetes commonly expose cgroup v2; retain the v1 fallback for older hosts.
+fn read_cgroup_memory_available() -> Option<u64> {
+    if let (Ok(limit), Ok(current)) = (
+        fs::read_to_string("/sys/fs/cgroup/memory.max"),
+        fs::read_to_string("/sys/fs/cgroup/memory.current"),
+    ) {
+        if let Some(available) = available_below_cgroup_limit(&limit, &current) {
+            return Some(available);
+        }
+    }
+
+    let limit = fs::read_to_string("/sys/fs/cgroup/memory/memory.limit_in_bytes").ok()?;
+    let current = fs::read_to_string("/sys/fs/cgroup/memory/memory.usage_in_bytes").ok()?;
+    let limit = limit.trim().parse::<u64>().ok()?;
+    // cgroup v1 uses a very large sentinel when no memory limit is configured.
+    if limit >= (1_u64 << 60) {
+        return None;
+    }
+    let current = current.trim().parse::<u64>().ok()?;
+    Some(limit.saturating_sub(current))
+}
+
+fn available_below_cgroup_limit(limit: &str, current: &str) -> Option<u64> {
+    let limit = limit.trim().parse::<u64>().ok()?;
+    let current = current.trim().parse::<u64>().ok()?;
+    Some(limit.saturating_sub(current))
 }
 
 fn read_load_average() -> Option<f64> {
@@ -199,6 +239,19 @@ fn derive_budget(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cgroup_memory_available_is_remaining_container_budget() {
+        assert_eq!(
+            available_below_cgroup_limit("1073741824", "805306368"),
+            Some(268435456)
+        );
+        assert_eq!(
+            available_below_cgroup_limit("1073741824", "2147483648"),
+            Some(0)
+        );
+        assert_eq!(available_below_cgroup_limit("max", "1024"), None);
+    }
 
     #[test]
     fn idle_resources_allow_parallel_background_work() {
