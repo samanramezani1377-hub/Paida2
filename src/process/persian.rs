@@ -340,7 +340,13 @@ mod tests {
         for term in ["کاربر", "دستدوم", "دست", "دوم"] {
             assert!(stems.split_whitespace().any(|item| item == term));
         }
-        assert_eq!(compound_parts("دست‌دوم"), [("دستدوم".to_owned(), vec!["دست".to_owned(), "دوم".to_owned()])]);
+        assert_eq!(
+            compound_parts("دست‌دوم"),
+            [(
+                "دستدوم".to_owned(),
+                vec!["دست".to_owned(), "دوم".to_owned()]
+            )]
+        );
     }
 
     #[test]
