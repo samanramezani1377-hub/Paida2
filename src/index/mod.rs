@@ -282,7 +282,8 @@ impl SearchIndex {
             request["site_regex"] = json!(format!(r".*\.{}$", site.replace('.', r"\.")));
         }
         let value = self.query(request).await?;
-        let time_sensitive = freshness::is_time_sensitive(&query_terms(raw_query));
+        let parsed_terms = query_terms(raw_query);
+        let time_sensitive = freshness::is_time_sensitive(&parsed_terms);
         let ranking_now = if now > 0 {
             now
         } else {
@@ -293,7 +294,11 @@ impl SearchIndex {
         };
         let today = ranking_now / 86_400;
         let about_subject = asks_about_spam_subject(raw_query);
-        let query_phrase = query_terms(raw_query).join(" ");
+        let query_phrase = if parsed_terms.len() > 1 {
+            parsed_terms.join(" ")
+        } else {
+            String::new()
+        };
         let mut seen = Vec::<u64>::new();
         let mut ranked = Vec::<(f32, SearchHit)>::new();
         for child in response_children(&value) {
