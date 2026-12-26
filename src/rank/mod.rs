@@ -6,6 +6,61 @@ use std::collections::HashMap;
 
 use crate::process::{persian::query_terms, tokens};
 
+/// Paida 1's spam-subject exception: a user searching for spam itself should
+/// still be able to find non-hijacked pages about that subject.
+pub fn asks_about_spam_subject(raw_query: &str) -> bool {
+    let normalized = format!(" {} ", query_terms(raw_query).join(" "));
+    [
+        "بک لینک", "بکلینک", "رپورتاژ", "سئو", "شرط بندی",
+        "کازینو", "قمار", "ویاگرا", "سیالیس", "viagra", "cialis",
+    ]
+    .iter()
+    .any(|phrase| normalized.contains(&format!(" {} ", phrase)))
+}
+
+/// Host-name deny markers retained from Paida 1's spam classifier.
+pub fn is_known_spam_host(host: &str) -> bool {
+    let mut value = host.to_ascii_lowercase();
+    for innocent in [
+        "specialis", "socialis", "commercialis", "officialis",
+        "financialis", "artificialis", "racialis", "provincialis",
+    ] {
+        value = value.replace(innocent, " ");
+    }
+    [
+        "backlink", "1xbet", "xborobet", "shartbandi", "onlinecasino",
+        "viagra", "cialis", "levitra", "baclofen", "cymbalta", "tramadol",
+        "canadianpharm", "withoutdoctor", "withoutprescription",
+    ]
+    .iter()
+    .any(|mark| value.contains(mark))
+}
+
+/// Paida 1 spam::rank_factor, using normalized [0,1] index attributes.
+pub fn legacy_spam_rank_factor(
+    host: &str,
+    page_spam: f32,
+    page_spam_scored: bool,
+    site_spam: f32,
+    page_quality: f32,
+    site_quality: f32,
+    trusted: bool,
+    about_subject: bool,
+) -> f32 {
+    let mut page_spam = page_spam.clamp(0.0, 1.0);
+    if !page_spam_scored && is_known_spam_host(host) {
+        page_spam = 0.95;
+    }
+    if about_subject && !is_known_spam_host(host) {
+        page_spam = 0.0;
+    }
+    let site_spam = if trusted { 0.0 } else { site_spam.clamp(0.0, 1.0) };
+    let spam = (1.0 - 0.9 * page_spam.powi(2)) * (1.0 - 0.5 * site_spam);
+    let quality = 1.0 + 0.2 * (page_quality.clamp(0.0, 1.0) - 0.5)
+        + 0.2 * (site_quality.clamp(0.0, 1.0) - 0.5);
+    (spam * quality).max(0.0)
+}
+
 /// Search-time signals. The primary snapshot carries the legacy Paida spam
 /// factor and independent-site link-authority multiplier as indexed attributes.
 #[derive(Clone, Copy, Debug)]
@@ -164,13 +219,6 @@ pub fn freshness_score(now: i64, published_at: Option<i64>, half_life_days: f64)
     (2.0_f64.powf(-age_days / half_life_days)).clamp(0.0, 1.0) as f32
 }
 
-fn finite_unit(value: f32) -> f32 {
-    if value.is_finite() {
-        value.clamp(0.0, 1.0)
-    } else {
-        0.0
-    }
-}
 
 #[cfg(test)]
 mod tests {
