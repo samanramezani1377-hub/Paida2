@@ -266,11 +266,12 @@ impl RobotsPolicy {
                 }
                 "sitemap" if !value.is_empty() => sitemaps.push(value.to_owned()),
                 "crawl-delay" if !agents.is_empty() => {
-                    if let Ok(value) = value.parse::<f64>() {
-                        if value.is_finite() && value >= 0.0 {
-                            delay = Some(Duration::from_secs_f64(value.min(3600.0)));
-                            has_rules = true;
-                        }
+                    if let Ok(value) = value.parse::<f64>()
+                        && value.is_finite()
+                        && value >= 0.0
+                    {
+                        delay = Some(Duration::from_secs_f64(value.min(3600.0)));
+                        has_rules = true;
                     }
                 }
                 _ => {}

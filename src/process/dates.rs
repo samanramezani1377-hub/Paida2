@@ -123,7 +123,7 @@ fn parse_numeric_prefix(value: &str) -> Option<(CalendarDate, usize)> {
     ))
 }
 fn parse_named_month(value: &str) -> Option<(CalendarDate, usize)> {
-    let normalized = value.replace(',', " ").replace('،', " ");
+    let normalized = value.replace([',', '،'], " ");
     let tokens = normalized.split_whitespace().collect::<Vec<_>>();
     if tokens.len() < 3 {
         return None;

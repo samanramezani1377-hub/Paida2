@@ -157,10 +157,10 @@ fn collect_publication_dates(value: &serde_json::Value, output: &mut Vec<String>
         serde_json::Value::Object(object) => {
             for (key, value) in object {
                 let key = key.to_ascii_lowercase();
-                if matches!(key.as_str(), "datepublished" | "datecreated" | "uploaddate") {
-                    if let Some(date) = value.as_str() {
-                        output.push(date.to_owned());
-                    }
+                if matches!(key.as_str(), "datepublished" | "datecreated" | "uploaddate")
+                    && let Some(date) = value.as_str()
+                {
+                    output.push(date.to_owned());
                 }
                 if value.is_object() || value.is_array() {
                     collect_publication_dates(value, output, depth + 1);
@@ -262,19 +262,18 @@ pub fn extract(base: &Url, html: &str) -> PageDocument {
     for node in document.select(&select(
         "meta[property='og:image'][content],meta[name='twitter:image'][content]",
     )) {
-        if let Some(raw) = node.value().attr("content") {
-            if let Some(url) = absolute_http(base, raw).and_then(|u| canonicalize_url(u.as_str())) {
-                if seen_media.insert(url.clone()) {
-                    media.push(ExtractedMedia {
-                        url,
-                        media_type: "image".into(),
-                        title: title.clone(),
-                        description: description.clone(),
-                        width: None,
-                        height: None,
-                    });
-                }
-            }
+        if let Some(raw) = node.value().attr("content")
+            && let Some(url) = absolute_http(base, raw).and_then(|u| canonicalize_url(u.as_str()))
+            && seen_media.insert(url.clone())
+        {
+            media.push(ExtractedMedia {
+                url,
+                media_type: "image".into(),
+                title: title.clone(),
+                description: description.clone(),
+                width: None,
+                height: None,
+            });
         }
     }
     for node in document.select(&select("img[src],img[data-src]")).take(200) {
@@ -322,19 +321,18 @@ pub fn extract(base: &Url, html: &str) -> PageDocument {
         }
     }
     for node in document.select(&select("video[poster]")).take(100) {
-        if let Some(raw) = node.value().attr("poster") {
-            if let Some(url) = absolute_http(base, raw).and_then(|u| canonicalize_url(u.as_str())) {
-                if seen_media.insert(url.clone()) {
-                    media.push(ExtractedMedia {
-                        url,
-                        media_type: "image".into(),
-                        title: title.clone(),
-                        description: description.clone(),
-                        width: None,
-                        height: None,
-                    });
-                }
-            }
+        if let Some(raw) = node.value().attr("poster")
+            && let Some(url) = absolute_http(base, raw).and_then(|u| canonicalize_url(u.as_str()))
+            && seen_media.insert(url.clone())
+        {
+            media.push(ExtractedMedia {
+                url,
+                media_type: "image".into(),
+                title: title.clone(),
+                description: description.clone(),
+                width: None,
+                height: None,
+            });
         }
     }
 

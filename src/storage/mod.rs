@@ -681,21 +681,20 @@ mod integration_tests {
             return Ok(());
         };
         let mut parsed = url::Url::parse(&database_url)?;
-        let schema = format!(
-            "paida_test_{}_{}",
-            std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
-        );
+        const TEST_SCHEMA: &str = "paida_test";
         let admin_pool = PgPoolOptions::new()
             .max_connections(1)
             .connect(&database_url)
             .await?;
-        sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        sqlx::query("DROP SCHEMA paida_test CASCADE")
+            .execute(&admin_pool)
+            .await?;
+        sqlx::query("CREATE SCHEMA paida_test")
             .execute(&admin_pool)
             .await?;
         parsed
             .query_pairs_mut()
-            .append_pair("options", &format!("-csearch_path={schema}"));
+            .append_pair("options", &format!("-csearch_path={TEST_SCHEMA}"));
         let test_url = parsed.to_string();
         let storage = Storage::open(&test_url).await?;
 
@@ -811,7 +810,7 @@ mod integration_tests {
 
         storage.pool().close().await;
         drop(storage);
-        sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+        sqlx::query("DROP SCHEMA paida_test CASCADE")
             .execute(&admin_pool)
             .await?;
         admin_pool.close().await;

@@ -178,22 +178,21 @@ fn stem_word(word: &str) -> String {
     // Only detach a plural/comparative when the remaining word is long enough
     // and the suffix cannot plausibly be part of a common lexical exception.
     for suffix in ["هایی", "های", "ها", "ترین"] {
-        if let Some(base) = joined.strip_suffix(suffix) {
-            if base.chars().count() >= 3 {
-                return base.to_owned();
-            }
-        }
-    }
-    if let Some(base) = joined.strip_suffix("تر") {
-        if COMPARATIVE_BASES.contains(&base) {
+        if let Some(base) = joined.strip_suffix(suffix)
+            && base.chars().count() >= 3
+        {
             return base.to_owned();
         }
+    }
+    if let Some(base) = joined.strip_suffix("تر") && COMPARATIVE_BASES.contains(&base) {
+        return base.to_owned();
     }
     // Linking yeh in compounds such as راهنمای or هوای; avoid گوشی/ایرانی.
-    if let Some(base) = joined.strip_suffix('ی') {
-        if base.ends_with('ا') && base.chars().count() >= 3 {
-            return base.to_owned();
-        }
+    if let Some(base) = joined.strip_suffix('ی')
+        && base.ends_with('ا')
+        && base.chars().count() >= 3
+    {
+        return base.to_owned();
     }
     joined
 }
