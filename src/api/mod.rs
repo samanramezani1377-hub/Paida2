@@ -154,11 +154,13 @@ async fn search(
     let page = params.page.unwrap_or(1).clamp(1, 100);
     let limit = params.limit.unwrap_or(10).clamp(1, 50);
     let offset = (page - 1).saturating_mul(limit);
-    let (results, direct_answer) = state
-        .engine
-        .search_with_answer(&query, offset, limit)
-        .await
-        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let (results, direct_answer) = match state.engine.search_with_answer(&query, offset, limit).await {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = state.engine.storage.record_service_event("error", "web-search", &error.to_string(), unix_now()).await;
+            return Err((StatusCode::BAD_GATEWAY, error.to_string()));
+        }
+    };
     let _ = state
         .engine
         .storage
@@ -200,11 +202,13 @@ async fn news_search(
     let page = params.page.unwrap_or(1).clamp(1, 100);
     let limit = params.limit.unwrap_or(10).clamp(1, 50);
     let offset = (page - 1).saturating_mul(limit);
-    let (results, direct_answer) = state
-        .engine
-        .search_news_with_answer(&query, offset, limit, crate::engine::unix_now())
-        .await
-        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let (results, direct_answer) = match state.engine.search_news_with_answer(&query, offset, limit, crate::engine::unix_now()).await {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = state.engine.storage.record_service_event("error", "news-search", &error.to_string(), unix_now()).await;
+            return Err((StatusCode::BAD_GATEWAY, error.to_string()));
+        }
+    };
     let _ = state
         .engine
         .storage
@@ -261,12 +265,14 @@ async fn media_search(
     let page = params.page.unwrap_or(1).clamp(1, 100);
     let limit = params.limit.unwrap_or(10).clamp(1, 50);
     let offset = (page - 1).saturating_mul(limit);
-    let results = state
-        .engine
-        .index
-        .search_media(&query, media_type, offset, limit)
-        .await
-        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let results = match state.engine.index.search_media(&query, media_type, offset, limit).await {
+        Ok(value) => value,
+        Err(error) => {
+            let source = if media_type == "image" { "image-search" } else { "video-search" };
+            let _ = state.engine.storage.record_service_event("error", source, &error.to_string(), unix_now()).await;
+            return Err((StatusCode::BAD_GATEWAY, error.to_string()));
+        }
+    };
     let category = if media_type == "image" {
         "image"
     } else {
