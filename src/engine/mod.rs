@@ -44,6 +44,7 @@ impl Engine {
     ) -> Result<Self> {
         std::fs::create_dir_all(data_dir)?;
         let storage = Arc::new(Storage::open(database_url).await?);
+        storage.initialize_crawler_autostart(unix_now()).await?;
         let index = Arc::new(SearchIndex::open(vespa_url, embedding_url).await?);
 
         // A fresh or externally rebuilt Vespa cluster is only a projection. Replaying
