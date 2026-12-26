@@ -20,7 +20,7 @@ import psycopg
 import requests
 import zstandard
 
-from judge_text import index_text
+from judge_text import index_stem_text, index_text, surface_text
 
 DIMENSION = 384
 BATCH_SIZE = 32
@@ -174,7 +174,8 @@ def page_document(row, body, embedding):
     host = host or (urlparse(url).hostname or "")
     fields = {
         "doc_type": "page", "url": url, "host": host,
-        "domain": index_text(host.replace(".", " ")),
+        "domain": index_stem_text(host.replace(".", " ")),
+        "domain_surface": surface_text(host.replace(".", " ")),
         "domain_exact": host.removeprefix("www.").lower(),
         "title": index_text(title), "title_display": title,
         "description": index_text(description), "description_display": description,
@@ -293,9 +294,10 @@ def media_document(kind, media_url, page_url, host, title, description,
         "doc_type": "media", "url": media_url, "host": host,
         "domain": index_text(host.replace(".", " ")),
         "domain_exact": host.removeprefix("www.").lower(),
-        "title": index_text(title), "title_display": title,
-        "description": index_text(description), "description_display": description,
-        "body": "", "anchor": "",
+        "title": index_stem_text(title), "title_surface": surface_text(title), "title_display": title,
+        "description": index_stem_text(description),
+        "description_surface": surface_text(description), "description_display": description,
+        "body": "", "body_surface": "", "anchor": "", "anchor_surface": "",
         "language": "fa" if any("\\u0600" <= ch <= "\\u06ff" for ch in title + description) else "und",
         "page_url": page_url, "media_type": kind, "active": True,
         "quality": max(0.0, min(1.0, float(page_quality or 0) / 100.0)),
