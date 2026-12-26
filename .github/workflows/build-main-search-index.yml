@@ -302,13 +302,6 @@ jobs:
           if-no-files-found: warn
           compression-level: 6
           retention-days: 14
-      - name: Delete consumed database handoff
-        if: success()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${{ steps.database.outputs.run_id }}/artifacts" --jq '.artifacts[] | select(.name=="${{ steps.database.outputs.name }}") | .id' | head -n1)
-          if [[ -n "$id" ]]; then gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; fi
       - name: Stop temporary inference services
         if: always()
         run: |
