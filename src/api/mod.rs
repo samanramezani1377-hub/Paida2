@@ -577,7 +577,9 @@ async fn admin_status(State(state): State<ApiState>, headers: HeaderMap) -> Resp
                 "vespa": component_health(vespa),
                 "embeddings": component_health(embeddings)
             });
-            let resources = state.engine.resource_metrics();
+            let mut resources = state.engine.resource_metrics();
+            resources["adaptive_budget"] = serde_json::to_value(state.engine.adaptive_budget())
+                .unwrap_or(serde_json::Value::Null);
             let mut alerts = Vec::<serde_json::Value>::new();
             for component in ["postgres", "vespa", "embeddings"] {
                 if health[component]["ok"] != true {
