@@ -1,10 +1,8 @@
 name: Build Judge Vespa Index
 on:
+  # Judge index generation is an expensive, user-controlled operation.
+  # Never trigger it from code pushes or workflow-file edits.
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/build-judge-index.yml"
 permissions:
   actions: write
   contents: read
