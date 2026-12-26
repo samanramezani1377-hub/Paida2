@@ -458,7 +458,9 @@ impl Engine {
                         Ok(Err(err)) => {
                             error!(error = %err, "crawler worker failed while draining");
                         }
-                        Err(err) => error!(error = %err, "crawler worker task failed while draining"),
+                        Err(err) => {
+                            error!(error = %err, "crawler worker task failed while draining")
+                        }
                         _ => {}
                     }
                 }
