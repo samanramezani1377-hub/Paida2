@@ -132,16 +132,16 @@ jobs:
             sleep 15
           done' > "$RUNNER_TEMP/resource-monitor.log" 2>&1 < /dev/null &
           echo $! > "$RUNNER_TEMP/resource-monitor.pid"
-          config=0; serving=0; embed=0
-          # Vespa startup and the first E5 model download can take several minutes
-          # on a fresh hosted runner. Allow up to 20 minutes and fail early on exit.
+          config=0; embed=0
+          # Vespa's serving endpoint does not become healthy until its application
+          # package is deployed. Wait only for configserver and E5 here; the next step
+          # deploys the application and then verifies serving health.
           for attempt in $(seq 1 120); do
-            config=0; serving=0; embed=0
+            config=0; embed=0
             curl -fsS --max-time 5 http://127.0.0.1:19071/state/v1/health >/dev/null && config=1 || true
-            curl -fsS --max-time 5 http://127.0.0.1:8080/state/v1/health >/dev/null && serving=1 || true
             curl -fsS --max-time 5 http://127.0.0.1:8081/health >/dev/null && embed=1 || true
-            if [[ "$config" == 1 && "$serving" == 1 && "$embed" == 1 ]]; then
-              echo "Vespa config, Vespa serving and E5 embedding endpoints are healthy."
+            if [[ "$config" == 1 && "$embed" == 1 ]]; then
+              echo "Vespa configserver and E5 embedding endpoints are healthy; serving will be checked after application deployment."
               docker stats --no-stream paida2-judge-vespa paida2-judge-embeddings || true
               trap - ERR
               exit 0
@@ -156,12 +156,12 @@ jobs:
               fi
             done
             if (( attempt % 6 == 0 )); then
-              echo "Waiting for services: attempt=$attempt/120 Vespa-config=$config Vespa-serving=$serving E5=$embed"
+              echo "Waiting for Vespa configserver and E5: attempt=$attempt/120 config=$config E5=$embed"
               free -h
             fi
             sleep 10
           done
-          echo "Timed out waiting for Vespa/E5 health endpoints after 20 minutes."
+          echo "Timed out waiting for Vespa configserver/E5 endpoints after 20 minutes."
           exit 1
       - name: Deploy Judge Vespa application
         run: |
