@@ -197,7 +197,28 @@ impl SearchIndex {
         offset: usize,
         limit: usize,
     ) -> Result<Vec<SearchHit>> {
-        self.search_pages(raw_query, offset, limit, false, 0).await
+        self.search_pages(raw_query, offset, limit, false, 0, None).await
+    }
+
+    pub async fn search_on_site(
+        &self,
+        raw_query: &str,
+        site: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
+        self.search_pages(raw_query, offset, limit, false, 0, Some(site)).await
+    }
+
+    pub async fn search_news_on_site(
+        &self,
+        raw_query: &str,
+        site: &str,
+        offset: usize,
+        limit: usize,
+        now: i64,
+    ) -> Result<Vec<SearchHit>> {
+        self.search_pages(raw_query, offset, limit, true, now, Some(site)).await
     }
 
     pub async fn search_news(
@@ -207,7 +228,7 @@ impl SearchIndex {
         limit: usize,
         now: i64,
     ) -> Result<Vec<SearchHit>> {
-        self.search_pages(raw_query, offset, limit, true, now).await
+        self.search_pages(raw_query, offset, limit, true, now, None).await
     }
 
     async fn search_pages(
@@ -217,6 +238,7 @@ impl SearchIndex {
         limit: usize,
         news_only: bool,
         now: i64,
+        site_filter: Option<&str>,
     ) -> Result<Vec<SearchHit>> {
         if raw_query.trim().is_empty() {
             return Ok(Vec::new());
@@ -232,9 +254,14 @@ impl SearchIndex {
         } else {
             "doc_type contains \"page\""
         };
-        let request = json!({
+        let host_filter = if site_filter.is_some() {
+            " AND (host == @site OR host matches @site_regex)"
+        } else {
+            ""
+        };
+        let mut request = json!({
             "yql": format!(
-                "select * from paida where ({filter}) AND (userInput(@query) OR ({{targetHits: 200}}nearestNeighbor(embedding,q_embedding)))"
+                "select * from paida where ({filter}){host_filter} AND (userInput(@query) OR ({{targetHits: 200}}nearestNeighbor(embedding,q_embedding)))"
             ),
             "query": index_text(raw_query),
             "input.query(q_embedding)": vector,
@@ -243,6 +270,10 @@ impl SearchIndex {
             "hits": limit.clamp(1, 100).saturating_mul(5).min(500),
             "offset": offset.min(5000)
         });
+        if let Some(site) = site_filter {
+            request["site"] = json!(site);
+            request["site_regex"] = json!(format!(r".*\\.{}$", site.replace('.', r"\\.")));
+        }
         let value = self.query(request).await?;
         let mut seen = Vec::<u64>::new();
         let mut ranked = Vec::<(f32, SearchHit)>::new();
