@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    process::persian::{index_stem_text, index_text, query_terms, surface_text},
+    process::persian::{compound_parts, index_stem_text, index_text, query_terms, surface_text},
     rank::{
         LegacySpamSignals, Signals, analyze_content, asks_about_spam_subject,
         duplicates::fingerprint as duplicate_fingerprint, freshness, hamming_distance,
@@ -299,6 +299,12 @@ impl SearchIndex {
         } else {
             String::new()
         };
+        let mut compound_phrases: Vec<String> = compound_parts(raw_query)
+            .into_iter()
+            .map(|(_, parts)| parts.join(" "))
+            .collect();
+        compound_phrases.sort();
+        compound_phrases.dedup();
         let mut seen = Vec::<u64>::new();
         let mut ranked = Vec::<(f32, SearchHit)>::new();
         for child in response_children(&value) {
@@ -333,18 +339,38 @@ impl SearchIndex {
                 .unwrap_or(0.0) as f32;
             // Restore Paida 1's exact-phrase bonuses on title, trusted anchors
             // and body. Text is already normalized identically at index time.
+            let title_index = index_text(&field_string(fields, "title_display"));
+            let description_index = field_string(fields, "description");
+            let anchor_index = field_string(fields, "anchor");
+            let body_index = field_string(fields, "body");
+            let domain_index = field_string(fields, "domain");
             if !query_phrase.is_empty() {
-                let title_phrase = index_text(&field_string(fields, "title_display"));
-                let anchor_phrase = field_string(fields, "anchor");
-                let body_phrase = field_string(fields, "body");
-                if title_phrase.contains(&query_phrase) {
+                if title_index.contains(&query_phrase) {
                     relevance += 4.0;
                 }
-                if anchor_phrase.contains(&query_phrase) {
+                if anchor_index.contains(&query_phrase) {
                     relevance += 3.0;
                 }
-                if body_phrase.contains(&query_phrase) {
+                if body_index.contains(&query_phrase) {
                     relevance += 2.0;
+                }
+            }
+            // Compound-part phrases receive the original field-specific boosts.
+            for phrase in &compound_phrases {
+                if title_index.contains(phrase) {
+                    relevance += 3.0;
+                }
+                if description_index.contains(phrase) {
+                    relevance += 1.5;
+                }
+                if body_index.contains(phrase) {
+                    relevance += 1.0;
+                }
+                if anchor_index.contains(phrase) {
+                    relevance += 2.0;
+                }
+                if domain_index.contains(phrase) {
+                    relevance += 1.5;
                 }
             }
             let quality = fields.get("quality").and_then(Value::as_f64).unwrap_or(0.5) as f32;
