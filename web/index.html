@@ -293,6 +293,27 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   text-align: start;
 }
 .search-input::placeholder { color: var(--subtle); opacity: 1; }
+.site-filter-input {
+  width: 122px;
+  min-width: 90px;
+  height: 42px;
+  flex: 0 0 122px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  outline: 0;
+  background: var(--surface-soft);
+  color: var(--fg);
+  font-size: 12px;
+  text-align: left;
+}
+.site-filter-input::placeholder { color: var(--subtle); }
+.site-filter-input:focus { border-color: var(--accent); }
+@media (max-width: 620px) {
+  .site-filter-input { width: 92px; min-width: 78px; flex-basis: 92px; }
+  .search-submit { min-width: 46px; padding-inline: 12px; }
+  .search-submit span { display: none; }
+}
 .search-input:focus { outline: 0; }
 .search-clear {
   display: grid;
@@ -732,6 +753,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
         </button>
       </div>
+      <label class="sr-only" for="homeSite">محدودکردن جست‌وجو به دامنه</label>
+      <input id="homeSite" class="site-filter-input" type="text" maxlength="253" placeholder="دامنه" autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr">
       <button class="search-submit" type="submit" aria-label="جست‌وجو">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>
         <span>جست‌وجو</span>
@@ -776,6 +799,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
           </button>
         </div>
+        <label class="sr-only" for="resultsSite">محدودکردن جست‌وجو به دامنه</label>
+        <input id="resultsSite" class="site-filter-input" type="text" maxlength="253" placeholder="دامنه" autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr">
         <button class="search-submit" type="submit" aria-label="جست‌وجو">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>
           <span>جست‌وجو</span>
@@ -853,6 +878,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   const resultsPage = $("resultsPage");
   const homeQuery = $("homeQuery");
   const resultsQuery = $("resultsQuery");
+  const homeSite = $("homeSite");
+  const resultsSite = $("resultsSite");
   const results = $("results");
   const directAnswer = $("directAnswer");
   const directAnswerText = $("directAnswerText");
@@ -868,6 +895,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   const retry = $("retry");
 
   let query = "";
+  let siteFilter = "";
   let resultKind = "web";
   let currentPage = -1;
   let hasMore = false;
@@ -942,15 +970,19 @@ button:focus-visible, a:focus-visible, input:focus-visible {
     document.title = showResults ? "نتایج جست‌وجو | پیدا" : "پیدا | جست‌وجوی وب فارسی";
   }
 
+  function syncSiteInputs(value) {
+    homeSite.value = value;
+    resultsSite.value = value;
+  }
+
   function updateAddress(value, replace) {
-    const nextUrl = value ? "/?q=" + encodeURIComponent(value) : "/";
-    if (replace) {
-      const fullUrl = resultKind !== "web" ? nextUrl + "&type=" + encodeURIComponent(resultKind) : nextUrl;
-      history.replaceState({ query: value }, "", fullUrl);
-    } else {
-      const fullUrl = resultKind !== "web" ? nextUrl + "&type=" + encodeURIComponent(resultKind) : nextUrl;
-      history.pushState({ query: value }, "", fullUrl);
-    }
+    const params = new URLSearchParams();
+    if (value) params.set("q", value);
+    if (siteFilter) params.set("site", siteFilter);
+    if (resultKind !== "web") params.set("type", resultKind);
+    const fullUrl = value ? "/?" + params.toString() : "/";
+    if (replace) history.replaceState({ query: value, site: siteFilter }, "", fullUrl);
+    else history.pushState({ query: value, site: siteFilter }, "", fullUrl);
   }
 
   function setMoreLoading(isLoading) {
@@ -1146,7 +1178,15 @@ button:focus-visible, a:focus-visible, input:focus-visible {
     }
 
     try {
-      const endpoint = ({images:"/images",videos:"/videos",news:"/news"}[resultKind]||"/search") + "?q=" + encodeURIComponent(requestedQuery) + "&page=" + (targetPage + 1) + "&limit=10;
+      const endpointParams = new URLSearchParams({
+        q: requestedQuery,
+        page: String(targetPage + 1),
+        limit: "10"
+      });
+      if (siteFilter && (resultKind === "web" || resultKind === "news")) {
+        endpointParams.set("site", siteFilter);
+      }
+      const endpoint = ({images:"/images",videos:"/videos",news:"/news"}[resultKind]||"/search") + "?" + endpointParams.toString();
       const response = await fetch(endpoint, {
         method: "GET",
         headers: { "Accept": "application/json" },
@@ -1220,6 +1260,11 @@ button:focus-visible, a:focus-visible, input:focus-visible {
     requestVersion += 1;
     loading = false;
     query = trimmed;
+    const siteInput = sourceInput === homeQuery ? homeSite : sourceInput === resultsQuery ? resultsSite : null;
+    siteFilter = siteInput
+      ? siteInput.value.trim()
+      : (new URLSearchParams(window.location.search).get("site") || siteFilter || "");
+    syncSiteInputs(siteFilter);
     currentPage = -1;
     hasMore = false;
     failedPage = null;
@@ -1292,6 +1337,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   window.addEventListener("popstate", () => {
     const params = new URLSearchParams(window.location.search);
     const value = params.get("q") || "";
+    siteFilter = params.get("site") || "";
+    syncSiteInputs(siteFilter);
     resultKind = ["images","videos","news"].includes(params.get("type")) ? params.get("type") : "web";
     document.querySelectorAll("[data-kind]").forEach(tab => tab.setAttribute("aria-pressed", String(tab.dataset.kind === resultKind)));
     if (!value.trim()) {
@@ -1320,6 +1367,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   const initialParams = new URLSearchParams(window.location.search);
   resultKind = ["images","videos","news"].includes(initialParams.get("type")) ? initialParams.get("type") : "web";
   document.querySelectorAll("[data-kind]").forEach(tab => tab.setAttribute("aria-pressed", String(tab.dataset.kind === resultKind)));
+  siteFilter = initialParams.get("site") || "";
+  syncSiteInputs(siteFilter);
   const initialQuery = initialParams.get("q");
   if (initialQuery && initialQuery.trim()) {
     syncInputs(initialQuery);
