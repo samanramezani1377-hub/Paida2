@@ -26,6 +26,74 @@ DIMENSION = 384
 BATCH_SIZE = 32
 FEED_WORKERS = 24
 
+# Mirrors Paida 1 src/spam.rs and src/store.rs ranking signals.
+SPAM_HOST_MARKS = ("backlink", "1xbet", "xborobet", "shartbandi", "onlinecasino",
+                   "viagra", "cialis", "levitra", "baclofen", "cymbalta", "tramadol",
+                   "canadianpharm", "withoutdoctor", "withoutprescription")
+SPAM_HOST_INNOCENT = ("specialis", "socialis", "commercialis", "officialis",
+                      "financialis", "artificialis", "racialis", "provincialis")
+
+
+def is_spam_host(host):
+    value = (host or "").lower()
+    for innocent in SPAM_HOST_INNOCENT:
+        value = value.replace(innocent, " ")
+    return any(mark in value for mark in SPAM_HOST_MARKS)
+
+
+def _unit_percent(value, default=50.0):
+    try:
+        number = float(default if value is None else value)
+    except (TypeError, ValueError):
+        number = float(default)
+    if not math.isfinite(number):
+        number = float(default)
+    return min(1.0, max(0.0, number / 100.0))
+
+
+def legacy_spam_rank_factor(host, page_spam, site_spam, page_quality,
+                            site_quality, trusted=False):
+    effective_page_spam = 95.0 if page_spam is None and is_spam_host(host) else (page_spam or 0.0)
+    effective_site_spam = 0.0 if trusted else (site_spam or 0.0)
+    spam = (1.0 - 0.9 * _unit_percent(effective_page_spam, 0.0) ** 2) * (
+        1.0 - 0.5 * _unit_percent(effective_site_spam, 0.0)
+    )
+    quality = 1.0 + 0.2 * (_unit_percent(page_quality) - 0.5) + 0.2 * (
+        _unit_percent(site_quality) - 0.5
+    )
+    return max(0.0, spam * quality)
+
+
+def legacy_authority_multiplier(inbound_sites):
+    return min(1.0 + 0.15 * math.log1p(max(0, int(inbound_sites or 0))), 1.6)
+
+
+def ranking_fields(host, page_spam, page_quality, site_spam, site_quality,
+                   site_trust, site_distrust, site_copied, site_pages,
+                   trusted, availability, checked_at, spam_signals, inbound_sites):
+    authority = legacy_authority_multiplier(inbound_sites)
+    return {
+        "page_spam": float(page_spam or 0.0) / 100.0,
+        "site_spam": float(site_spam or 0.0) / 100.0,
+        "site_quality": _unit_percent(site_quality),
+        "site_trust": float(site_trust or 0.0),
+        "site_distrust": float(site_distrust or 0.0),
+        "site_copied": float(site_copied or 0.0),
+        "site_pages": int(site_pages or 0),
+        "trusted": bool(trusted),
+        "availability": availability or "unchecked",
+        "availability_checked_at": int(checked_at or 0),
+        "inbound_sites": int(inbound_sites or 0),
+        "authority": min(1.0, max(0.0, (authority - 1.0) / 0.6)),
+        "authority_multiplier": authority,
+        "spam_rank_factor": legacy_spam_rank_factor(
+            host, page_spam, site_spam, page_quality, site_quality, trusted
+        ),
+        "spam_signals": list(bytes.fromhex(spam_signals)) if spam_signals else [],
+    }
+
+
+
 
 def stable_id(kind: str, value: str) -> str:
     return hashlib.sha256(f"{kind}\0{value}".encode("utf-8")).hexdigest()
@@ -96,64 +164,34 @@ def feed_one(vespa_url, doc_id, document):
 def page_document(row, body, embedding):
     (
         url, host, title, description, _body_z, published_at, fetched_at,
-        quality, spam, simhash, authority,
+        quality, spam, simhash, site_trust, site_spam, site_quality,
+        site_distrust, site_copied, site_pages, trusted, availability,
+        availability_checked_at, spam_signals, inbound_sites, anchor_text,
     ) = row
-    title = title or ""
-    description = description or ""
+    title, description = title or "", description or ""
+    host = host or (urlparse(url).hostname or "")
     fields = {
-        "doc_type": "page",
-        "url": url,
-        "host": host or (urlparse(url).hostname or ""),
-        "title": index_text(title),
-        "title_display": title,
-        "description": index_text(description),
-        "description_display": description,
-        "body": index_text(body[:100_000]),
-        "language": "fa" if any("\u0600" <= ch <= "\u06ff" for ch in body[:2000]) else "und",
+        "doc_type": "page", "url": url, "host": host,
+        "domain": index_text(host.replace(".", " ")),
+        "domain_exact": host.removeprefix("www.").lower(),
+        "title": index_text(title), "title_display": title,
+        "description": index_text(description), "description_display": description,
+        "body": index_text(body[:100_000]), "anchor": index_text(anchor_text or ""),
+        "language": "fa" if any("\\u0600" <= ch <= "\\u06ff" for ch in body[:2000]) else "und",
         "fetched_at": int(fetched_at or 0),
         "quality": max(0.0, min(1.0, float(quality or 0) / 100.0)),
         "spam_risk": max(0.0, min(1.0, float(spam or 0) / 100.0)),
-        "authority": max(0.0, min(1.0, float(authority or 0.0))),
-        "active": True,
-        "embedding": {"values": embedding},
+        "active": True, "embedding": {"values": embedding},
     }
+    fields.update(ranking_fields(
+        host, spam, quality, site_spam, site_quality, site_trust, site_distrust,
+        site_copied, site_pages, trusted, availability, availability_checked_at,
+        spam_signals, inbound_sites,
+    ))
     if published_at is not None and int(published_at) > 0:
         fields["published_at"] = int(published_at)
     if simhash is not None:
         fields["duplicate_fingerprint"] = int(simhash)
-    return {"fields": fields}
-
-
-def media_document(kind, media_url, page_url, host, title, description,
-                   thumbnail_url, width, height, duration, embedding):
-    title = title or ""
-    description = description or ""
-    fields = {
-        "doc_type": "media",
-        "url": media_url,
-        "host": host or (urlparse(page_url).hostname or ""),
-        "title": index_text(title),
-        "title_display": title,
-        "description": index_text(description),
-        "description_display": description,
-        "body": "",
-        "language": "fa" if any("\u0600" <= ch <= "\u06ff" for ch in title + description) else "und",
-        "page_url": page_url,
-        "media_type": kind,
-        "active": True,
-        "quality": 0.0,
-        "spam_risk": 0.0,
-        "authority": 0.0,
-        "embedding": {"values": embedding},
-    }
-    if width is not None:
-        fields["width"] = int(width)
-    if height is not None:
-        fields["height"] = int(height)
-    if thumbnail_url:
-        fields["thumbnail_url"] = thumbnail_url
-    if duration:
-        fields["duration"] = str(duration)
     return {"fields": fields}
 
 
@@ -164,9 +202,41 @@ def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decomp
     cur.itersize = BATCH_SIZE
     cur.execute("""
         SELECT p.url,p.host,p.title,p.description,p.body_z,p.published_at,p.fetched_at,
-               p.quality_score,p.spam_score,p.simhash,COALESCE(r.trust,0.0)
+               p.quality_score,p.spam_score,p.simhash,
+               COALESCE(r.trust,0.0),COALESCE(r.spam,0.0),COALESCE(r.quality,50.0),
+               COALESCE(r.distrust,0.0),COALESCE(r.copied,0.0),COALESCE(r.pages,0),
+               EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th
+                      WHERE th.host IN (p.host,
+                        CASE WHEN p.host LIKE 'www.%' THEN substring(p.host from 5)
+                             ELSE 'www.' || p.host END)),
+               COALESCE(h.availability,'unchecked'),h.checked_at,encode(p.signals,'hex'),
+               (SELECT COUNT(DISTINCT hl.source) FROM judge_snapshot.host_links hl
+                WHERE hl.target IN (p.host,
+                    CASE WHEN p.host LIKE 'www.%' THEN substring(p.host from 5)
+                         ELSE 'www.' || p.host END)
+                  AND hl.last_seen >= EXTRACT(EPOCH FROM NOW())::bigint - 15552000
+                  AND (EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th WHERE th.host=hl.source)
+                       OR EXISTS(SELECT 1 FROM judge_snapshot.site_ratings sr
+                                 WHERE sr.host=CASE WHEN hl.source LIKE 'www.%'
+                                      THEN substring(hl.source from 5) ELSE hl.source END
+                                   AND sr.spam < 25))
+                  AND lower(hl.source) !~ '(backlink|1xbet|xborobet|shartbandi|onlinecasino|viagra|cialis|levitra|baclofen|cymbalta|tramadol|canadianpharm|withoutdoctor|withoutprescription)'),
+               COALESCE((SELECT string_agg(a.anchor_text,' ')
+                         FROM (SELECT DISTINCT ao.anchor_text
+                               FROM judge_snapshot.anchor_observations ao
+                               WHERE ao.target=p.url
+                                 AND ao.last_seen >= EXTRACT(EPOCH FROM NOW())::bigint - 15552000
+                                 AND (EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th WHERE th.host=ao.source)
+                                      OR EXISTS(SELECT 1 FROM judge_snapshot.site_ratings sr
+                                                WHERE sr.host=CASE WHEN ao.source LIKE 'www.%'
+                                                     THEN substring(ao.source from 5) ELSE ao.source END
+                                                  AND sr.spam < 25))
+                               ORDER BY ao.anchor_text LIMIT 20) a),'')
         FROM judge_snapshot.pages p
-        LEFT JOIN judge_snapshot.site_ratings r ON r.host=p.host
+        LEFT JOIN judge_snapshot.site_ratings r
+          ON r.host=CASE WHEN p.host LIKE 'www.%' THEN substring(p.host from 5) ELSE p.host END
+        LEFT JOIN judge_snapshot.hosts h
+          ON h.host=CASE WHEN p.host LIKE 'www.%' THEN substring(p.host from 5) ELSE p.host END
         WHERE p.body_z IS NOT NULL AND octet_length(p.body_z)>0 AND p.url>%s
         ORDER BY p.url
     """, (last_url,))
