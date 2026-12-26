@@ -52,21 +52,23 @@ jobs:
           set -euo pipefail
           bin=target/release/paida
           data="$RUNNER_TEMP/data"
-          echo 'ci-only-password-123' | "$bin" --data "$data" admin-init ci --password-stdin
-          touch "$data/engine.on"
-          "$bin" --data "$data" serve --addr 127.0.0.1:8080 >"$RUNNER_TEMP/serve.log" 2>&1 &
-          pid=$!
+          : >"$RUNNER_TEMP/serve.log"
           report() {
             rc=$?
-            kill "$pid" 2>/dev/null || true
-            tail -n 100 "$RUNNER_TEMP/serve.log"
+            kill "${pid:-}" 2>/dev/null || true
+            tail -n 100 "$RUNNER_TEMP/serve.log" || true
             if [[ $rc -ne 0 ]]; then
               text=$( { echo "stage: $stage (exit $rc)"; grep -nE 'failed|panicked|[Ee]rror' "$RUNNER_TEMP/serve.log" | head -n 15; tail -n 20 "$RUNNER_TEMP/serve.log"; } | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}' )
               echo "::error title=live check::$text"
             fi
           }
-          stage=start
+          stage=admin-init
           trap report EXIT
+          echo 'ci-only-password-123' | "$bin" --data "$data" admin-init ci-admin --password-stdin 2>&1 | tee -a "$RUNNER_TEMP/serve.log"
+          stage=start
+          touch "$data/engine.on"
+          "$bin" --data "$data" serve --addr 127.0.0.1:8080 >>"$RUNNER_TEMP/serve.log" 2>&1 &
+          pid=$!
           stage=running
           sleep 240
           stage=health
