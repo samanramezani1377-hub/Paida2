@@ -3,16 +3,6 @@ on:
   # Building the primary search index is expensive and strictly manual.
   workflow_dispatch:
     inputs:
-      runner_label:
-        description: Self-hosted Linux x64 runner with ample RAM and persistent SSD
-        required: true
-        default: paida-large-disk
-        type: string
-      index_store:
-        description: Persistent directory for resumable main-index builds
-        required: true
-        default: /srv/paida2/main-search-indexes
-        type: string
       database_run_id:
         description: Optional Import Snapshot run ID; blank selects the latest available handoff
         required: false
@@ -26,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   index:
-    runs-on: ${{ inputs.runner_label }}
+    runs-on: ubuntu-latest
     timeout-minutes: 350
     services:
       postgres:
@@ -41,13 +31,12 @@ jobs:
           --health-interval 10s --health-timeout 5s --health-retries 60
     env:
       PAIDA_DATABASE_URL: postgresql://paida:paida_snapshot_temp_only@127.0.0.1:5432/paida2_search_index
-      INDEX_STORE: ${{ inputs.index_store }}
       PGPASSWORD: paida_snapshot_temp_only
       PAIDA_VESPA_URL: http://127.0.0.1:8080
       PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
     steps:
       - uses: actions/checkout@v4
-      - name: Resolve reusable imported source dataset
+      - name: Resolve reusable imported PostgreSQL database
         id: database
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,10 +52,10 @@ jobs:
           fi
           name=$(jq -r '.name // empty' <<< "$item")
           [[ -n "$run_id" && -n "$name" ]] || {
-            echo "No reusable imported source-dataset handoff exists. Supply a successful Import run ID or create the handoff first." >&2
+            echo "No imported PostgreSQL database artifact exists. Supply a successful Import run ID or create the database handoff first." >&2
             exit 1
           }
-          echo "Using source dataset handoff $name from run $run_id"
+          echo "Using imported PostgreSQL database artifact $name from run $run_id"
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
       - name: Download PostgreSQL handoff
@@ -85,18 +74,17 @@ jobs:
           sudo apt-get install --yes zstd zip
           python3 -m pip install --upgrade pip
           python3 -m pip install "psycopg[binary]==3.2.*" "zstandard>=0.23,<1" requests
-      - name: Restore source dataset and enforce read-only index-builder access
+      - name: Restore imported database and enforce read-only index-builder access
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/snapshot"
-          cp "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump" "$RUNNER_TEMP/snapshot/source-dataset.dump"
           docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
             psql -h 127.0.0.1 -U paida -d paida2_search_index -v ON_ERROR_STOP=1 \
             -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='paida_snapshot_reader') THEN CREATE ROLE paida_snapshot_reader NOLOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF; END \$\$;"
           docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" \
             -v "$RUNNER_TEMP/snapshot:/snapshot:ro" postgres:19 \
             pg_restore -h 127.0.0.1 -U paida -d paida2_search_index --exit-on-error --no-owner --no-acl \
-            /snapshot/source-dataset.dump
+            /snapshot/paida2-judge-snapshot.dump
           docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
             psql -h 127.0.0.1 -U paida -d paida2_search_index -v ON_ERROR_STOP=1 \
             -c "GRANT USAGE ON SCHEMA judge_snapshot TO paida_snapshot_reader; GRANT SELECT ON ALL TABLES IN SCHEMA judge_snapshot TO paida_snapshot_reader; ALTER ROLE paida_snapshot_reader SET default_transaction_read_only=on;"
@@ -111,7 +99,7 @@ jobs:
             rc=$?
             echo "::group::Container and runner diagnostics (exit $rc)"
             free -h || true
-            df -h "$RUNNER_TEMP" || true
+            df -h / "$RUNNER_TEMP" || true
             docker ps -a --no-trunc || true
             for name in paida2-main-vespa paida2-main-embeddings; do
               echo "===== $name inspect ====="
@@ -125,18 +113,16 @@ jobs:
           trap diagnostics ERR
           echo "Runner resources before service startup:"
           free -h
-          df -h "$RUNNER_TEMP"
-          snapshot_id=$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")
-          persistent_dir="$INDEX_STORE/$snapshot_id"
-          mkdir -p "$persistent_dir/vespa-var" "$INDEX_STORE/embedding-cache"
-          echo "Using persistent index state at $persistent_dir"
-          # Vespa runs as UID/GID 1000. Keep its data and the build checkpoint
-          # on the persistent self-hosted runner so an interrupted build resumes.
-          sudo chown -R 1000:1000 "$persistent_dir/vespa-var"
-          sudo chmod 0755 "$persistent_dir/vespa-var"
+          df -h / "$RUNNER_TEMP"
+          index_store="$RUNNER_TEMP/paida2-main-index"
+          mkdir -p "$index_store/vespa-var" "$RUNNER_TEMP/embedding-cache"
+          echo "Using ephemeral standard-runner index state at $index_store"
+          # GitHub-hosted runners are ephemeral; index state stays within this job.
+          sudo chown -R 1000:1000 "$index_store/vespa-var"
+          sudo chmod 0755 "$index_store/vespa-var"
           docker run -d --name paida2-main-vespa --hostname vespa --privileged \
             --ulimit nofile=65535:65535 -p 8080:8080 -p 19071:19071 \
-            -v "$INDEX_STORE/$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")/vespa-var:/opt/vespa/var" vespaengine/vespa:8.763.13
+            -v "$index_store/vespa-var:/opt/vespa/var" vespaengine/vespa:8.763.13
           docker run -d --name paida2-main-embeddings -p 8081:80 \
             -v "$RUNNER_TEMP/embedding-cache:/data" \
             ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
@@ -218,24 +204,22 @@ jobs:
         run: |
           python3 tools/build_main_search_index.py --database-url "$PAIDA_DATABASE_URL" \
             --vespa-url "$PAIDA_VESPA_URL" --embedding-url "$PAIDA_EMBEDDING_URL" \
-            --state-file "$INDEX_STORE/$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")/index-state.json" \
+            --state-file "$RUNNER_TEMP/index-state.json" \
             --output "$RUNNER_TEMP/snapshot/index-manifest.json"
       - name: Archive and checksum the immutable main search-index bundle
         id: final
         run: |
           set -euo pipefail
           docker stop --time 180 paida2-main-vespa
-          tar --zstd -cf "$RUNNER_TEMP/snapshot/vespa-index.tar.zst" -C "$INDEX_STORE/$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")/vespa-var" .
+          tar --zstd -cf "$RUNNER_TEMP/snapshot/vespa-index.tar.zst" -C "$RUNNER_TEMP/paida2-main-index/vespa-var" .
+          # Keep the existing Judge bundle filename, but the bytes come from the DB artifact.
+          mv "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump" "$RUNNER_TEMP/snapshot/source-dataset.dump"
+          rm -f "$RUNNER_TEMP/snapshot/source-artifacts.json" "$RUNNER_TEMP/snapshot/extracted-manifest.json"
           tar --zstd -tf "$RUNNER_TEMP/snapshot/vespa-index.tar.zst" >/dev/null
           cd "$RUNNER_TEMP/snapshot"
-          sha256sum source-dataset.dump vespa-index.tar.zst index-manifest.json source-artifacts.json extracted-manifest.json > SHA256SUMS
+          sha256sum source-dataset.dump vespa-index.tar.zst index-manifest.json > SHA256SUMS
           sha256sum --check SHA256SUMS
-          # Keep a complete local bundle beside the resumable Vespa state. Judge
-          # can use this copy after GitHub artifact retention expires.
-          persistent_dir="$INDEX_STORE/$(cat snapshot-id.txt)"
-          cp source-dataset.dump vespa-index.tar.zst index-manifest.json source-artifacts.json extracted-manifest.json SHA256SUMS "$persistent_dir/"
           snapshot_id=$(cat snapshot-id.txt)
-          ln -sfn "$snapshot_id" "$INDEX_STORE/current"
           echo "id=$snapshot_id" >> "$GITHUB_OUTPUT"
       - name: Publish the primary search-index bundle for Paida2 runtime and manual Judge evaluation
         uses: actions/upload-artifact@v4
@@ -290,7 +274,7 @@ jobs:
             for f in index-manifest.json snapshot-id.txt; do
               [[ ! -f "$RUNNER_TEMP/snapshot/$f" ]] || cp "$RUNNER_TEMP/snapshot/$f" "$out/"
             done
-            cp "$INDEX_STORE/$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")/index-state.json" "$out/" 2>/dev/null || true
+            cp "$RUNNER_TEMP/index-state.json" "$out/" 2>/dev/null || true
           fi
           echo "Failure diagnostics collected at $out"
       - name: Upload failure diagnostics
