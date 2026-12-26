@@ -57,14 +57,19 @@ fn normalize_site_filter(raw: Option<&str>) -> Result<Option<String>, String> {
         format!("https://{raw}")
     };
     let parsed = Url::parse(&candidate).map_err(|_| "site must be a valid hostname".to_owned())?;
+    let default_port = match parsed.scheme() {
+        "https" => Some(443),
+        "http" => Some(80),
+        _ => None,
+    };
     if !parsed.username().is_empty()
         || parsed.password().is_some()
-        || parsed.port().is_some()
-        || parsed.path() != "/"
+        || parsed.port().is_some_and(|port| Some(port) != default_port)
+        || !parsed.path().trim_matches('/').is_empty()
         || parsed.query().is_some()
         || parsed.fragment().is_some()
     {
-        return Err("site accepts a hostname only, without port, path or credentials".into());
+        return Err("site accepts a hostname only, without a non-default port, path or credentials".into());
     }
     let host = parsed
         .host_str()
