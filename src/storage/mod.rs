@@ -226,6 +226,7 @@ impl Storage {
                 let height: Option<i32> = row.try_get("height")?;
                 Ok(PendingMedia {
                     id: row.try_get("id")?,
+                    revision: row.try_get("revision")?,
                     page_url: row.try_get("page_url")?,
                     page_host: row.try_get("page_host")?,
                     media_url: row.try_get("media_url")?,
@@ -453,7 +454,8 @@ impl Storage {
                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,TRUE,NULL)
                    ON CONFLICT(page_url,media_url,media_type) DO UPDATE SET
                    title=EXCLUDED.title,description=EXCLUDED.description,width=EXCLUDED.width,
-                   height=EXCLUDED.height,last_seen=EXCLUDED.last_seen,active=TRUE,indexed_at=NULL"#
+                   height=EXCLUDED.height,last_seen=EXCLUDED.last_seen,active=TRUE,indexed_at=NULL,
+                   revision=media.revision+1"#
             ).bind(source_url).bind(&item.url).bind(&item.media_type).bind(&item.title)
                 .bind(&item.description)
                 .bind(item.width.and_then(|v| i32::try_from(v).ok()))

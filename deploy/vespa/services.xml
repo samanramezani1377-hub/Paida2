@@ -3,17 +3,17 @@
   <container id="default" version="1.0">
     <search />
     <document-api />
-    <nodes count="1">
-      <resources vcpu="1.0" memory="2Gb" disk="20Gb" />
+    <nodes>
+      <node hostalias="node1" />
     </nodes>
   </container>
   <content id="paida" version="1.0">
     <redundancy>1</redundancy>
-    <documents><document type="paida" mode="index" /></documents>
+    <documents>
+      <document type="paida" mode="index" />
+    </documents>
     <nodes>
-      <node distribution-key="0" hostalias="node1">
-        <resources vcpu="2.0" memory="4Gb" disk="40Gb" />
-      </node>
+      <node distribution-key="0" hostalias="node1" />
     </nodes>
   </content>
 </services>

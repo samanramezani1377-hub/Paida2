@@ -1,42 +1,73 @@
-# پروتکل ارزیابی و انتخاب فناوری
+# پروتکل benchmark و ارزیابی Paida2
 
-## اصل
+## معماری جاری و هدف اندازه‌گیری
+انتخاب نهایی Paida2:
+- PostgreSQL 19 برای دادهٔ مرجع و عملیات تراکنشی crawler.
+- Vespa برای BM25، vector ANN با HNSW و hybrid retrieval/ranking.
+- SQLx async برای connection pool و دسترسی Rust.
+- `intfloat/multilingual-e5-small` از طریق TEI برای embedding چندزبانه ۳۸۴بعدی.
 
-هیچ تصمیمی درباره برتری موتور index یا DB صرفاً از روی شهرت، مستندات بازاریابی یا اعداد سخت‌افزار متفاوت گرفته نمی‌شود. ابتدا workload هدف تعریف و سپس گزینه‌ها روی corpus و محیط ثابت آزمایش می‌شوند.
+این پروتکل **انتخاب فناوری را از اثبات عملکرد جدا می‌کند**. انتخاب PostgreSQL/Vespa به معنی اثبات سریع‌تر بودن روی هر workload نیست.
 
-## معیارها
+## مجموعه داده
+- فقط corpus مصنوعی یا مجموعهٔ مجاز و مستقل که برای Paida2 ساخته شده استفاده شود.
+- هیچ URL set، database dump، index، artifact، backup یا رکوردی از Paida قدیمی کپی یا import نشود.
+- corpus ثابت باید نسخه، تعداد سند، زبان، طول متن و روش تولید ثبت‌شده داشته باشد.
+- دادهٔ آموزش مدل و query set ارزیابی باید جدا باشند.
 
-### کیفیت retrieval
-- Hit@10
-- MRR@10
-- nDCG@10 در صورت وجود graded relevance
-- نرخ false positive برای near-duplicate و spam
-- ارزیابی جداگانهٔ queryهای فارسی دارای نیم‌فاصله، شکل‌های عربی/فارسی، جمع، صرف فعل و واژه‌های استثنا
+## لایهٔ PostgreSQL
+اندازه‌گیری:
+- page upsert/s و link+media transaction/s.
+- enqueue/dequeue و queue claim/s در یک worker و چند worker.
+- contention و fairness در محدودیت یک URL به ازای هر host در هر batch.
+- p50/p95/p99 برای query و transactionها.
+- WAL growth، حجم table/index، CPU، RSS، IOPS و recovery پس از process kill.
+- مدت و صحت pg_dump/pg_restore و زمان rebuild کامل Vespa.
 
-### سرعت و منابع
-- ingest documents/sec
-- index build/update throughput
-- query p50/p95/p99
-- peak RSS و CPU
-- حجم DB و index
-- write amplification و latency هنگام هم‌زمانی crawl و search
-- مدت recovery پس از kill ناگهانی
+## لایهٔ Vespa
+مقایسه‌ها:
+1. BM25-only با rank-profile متنی.
+2. dense nearest-neighbor با E5.
+3. hybrid BM25 + vector با وزن‌های ثبت‌شده.
+4. hybrid با featureهای کیفیت، freshness و spam.
+5. HNSW recall و latency در چند مقدار targetHits و تنظیمات گراف.
+6. ingest throughput، update/delete throughput و زمان feed-to-visible.
 
-## دادهٔ آزمایش
+برای هر حالت:
+- p50/p95/p99 و QPS در بار ثابت.
+- recall@k در مقابل exact nearest-neighbor روی مجموعهٔ کوچک کنترل.
+- Hit@10، MRR@10 و nDCG@10 روی queryهای دارای relevance label.
+- CPU، RSS، disk، vector memory و تعداد document.
+- latency هنگام crawl و index feed هم‌زمان با search.
 
-- CI فقط از fixture و corpus مصنوعی versioned استفاده می‌کند.
-- هیچ artifact، dump، DB، URL set یا index از Paida وارد benchmark نمی‌شود.
-- نتایج تاریخی گزارش‌شده از Paida صرفاً مرجع توصیفی هستند؛ baseline قابل‌مقایسه محسوب نمی‌شوند مگر corpus و روش ارزیابی مستقل و مجاز ایجاد شده باشد.
+## کیفیت فارسی
+query set باید موارد زیر را پوشش دهد:
+- شکل‌های عربی/فارسی حروف، ی/ک، نیم‌فاصله و فاصله.
+- پسوندها و پیشوندهای جمع/صرف فعل.
+- واژه‌های چندمعنا، اسم خاص، نوشتار محاوره‌ای و غلط تایپی.
+- عبارت‌های دقیق و queryهای بلند.
+- خبرهای تاریخ‌دار و queryهای تازگی.
+- تصویر و ویدئو با متن metadata کوتاه.
+برای هر query حداقل چند سند مرتبط و غیرمرتبط با relevance grade ثبت شود. گزارش کلی و برش‌های فارسی/عربی/انگلیسی جدا ارائه شود.
 
-## کاندیداهای فناوری
+## سرویس embedding
+برای multilingual-e5-small:
+- prefixهای `query: ` و `passage: ` به‌صورت ثابت و یکسان حفظ شوند.
+- warm-up، batch size، concurrency و طول متن کنترل شوند.
+- نرخ embedding/s، p95 latency، CPU/RAM و queue wait ثبت شود.
+- مدل، revision مدل، TEI image/version و dimension در هر گزارش ثبت شود.
+- خطاهای طول ورودی و truncation باید جداگانه اندازه‌گیری شوند.
 
-- DB: SQLite bundled (baseline عملیاتی فعلی)، PostgreSQL، و موتورهای embedded مثل redb/RocksDB در صورت توجیه workload.
-- Search index: Tantivy (baseline اجرایی فعلی)، Manticore Search یا گزینه‌های دیگر که شرایط استقرار و مجوزشان بررسی شود.
-- Parser: scraper/HTML5 parser فعلی، در برابر گزینه‌های کم‌مصرف‌تر.
-- Network: reqwest/rustls فعلی با SSRF hardening و بررسی جایگزین‌ها بر اساس throughput و مصرف RAM.
+## مقایسه منصفانه
+- سخت‌افزار، RAM limit، disk، OS، kernel و container limits ثابت باشند.
+- corpus، query set، concurrency، warm-up و تعداد تکرارها یکسان باشند.
+- حداقل ۳ تکرار سرد و ۳ تکرار گرم؛ median و دامنه گزارش شود.
+- baseline قدیمی Paida با دادهٔ غیرقابل‌انتقال یا workload متفاوت قابل مقایسه نیست.
+- اگر Tantivy/SQLite فقط روی synthetic fixture در دسترس باشند، مقایسه صرفاً microbenchmark و نه نتیجهٔ production است.
 
-این فهرست نتیجهٔ انتخاب نهایی نیست؛ صرفاً نامزدهای بررسی است. انتخاب باید پس از benchmark end-to-end و روی سخت‌افزار هدف انجام شود.
+## خروجی اجباری گزارش
+هر گزارش باید شامل commit SHA، timestamp، hardware, software versions, corpus hash, queries hash, config, p50/p95/p99, throughput, recall/relevance metrics, resource usage و خطاها باشد.
+تا زمانی که این گزارش‌ها روی سخت‌افزار مقصد اجرا نشده‌اند، هیچ عددی برای «برتری سرعت» یا «بهبود کیفیت» اعلام نکنید.
 
-## نتیجهٔ فعلی
-
-نسخهٔ اولیه برای سرعت توسعه و آزمایش از SQLite و Tantivy استفاده می‌کند. این انتخاب **موقت** است و ادعای برتری قطعی نسبت به PostgreSQL یا Manticore نیست. پیش از تثبیت معماری production باید حداقل یک benchmark کنترل‌شده برای گزینه‌های جایگزین ثبت شود.
+## وضعیت تست‌های موجود
+smoke testهای فعلی CI فقط preprocessing/analyzer فارسی را بررسی می‌کنند. تست یکپارچهٔ PostgreSQL صف، upsert، رسانه و outbox را پوشش می‌دهد. هنوز benchmark واقعی Vespa، QPS search، کیفیت retrieval و end-to-end live deployment باید اضافه و اجرا شوند.
