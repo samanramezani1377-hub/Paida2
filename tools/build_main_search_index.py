@@ -214,7 +214,9 @@ def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decomp
                         CASE WHEN p.host LIKE 'www.%' THEN substring(p.host from 5)
                              ELSE 'www.' || p.host END)),
                COALESCE(h.availability,'unchecked'),h.checked_at,encode(p.signals,'hex'),
-               (SELECT COUNT(DISTINCT hl.source) FROM judge_snapshot.host_links hl
+               (SELECT COUNT(DISTINCT CASE WHEN hl.source LIKE 'www.%'
+                    THEN substring(hl.source from 5) ELSE hl.source END)
+                FROM judge_snapshot.host_links hl
                 WHERE hl.target IN (p.host,
                     CASE WHEN p.host LIKE 'www.%' THEN substring(p.host from 5)
                          ELSE 'www.' || p.host END)
@@ -235,6 +237,7 @@ def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decomp
                                                 WHERE sr.host=CASE WHEN ao.source LIKE 'www.%'
                                                      THEN substring(ao.source from 5) ELSE ao.source END
                                                   AND sr.spam < 25))
+                                 AND lower(ao.source) !~ '(backlink|1xbet|xborobet|shartbandi|onlinecasino|viagra|cialis|levitra|baclofen|cymbalta|tramadol|canadianpharm|withoutdoctor|withoutprescription)'
                                ORDER BY ao.anchor_text LIMIT 20) a),''),
                p.score_version,p.signals_version
         FROM judge_snapshot.pages p
