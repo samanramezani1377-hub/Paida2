@@ -98,8 +98,8 @@ async fn main() -> Result<()> {
                 .await;
             engine.shutdown();
             indexer.abort();
-            crawler.abort();
             backupter.abort();
+            let _ = crawler.await;
             result.context("HTTP server failed")?;
         }
         Command::Seed { url } => {
