@@ -549,20 +549,41 @@ fn media_embedding_text(item: &PendingMedia) -> String {
 
 fn page_document(page: &PendingPage, embedding: &[f32]) -> Value {
     let analysis = analyze_content(&page.title, &page.body, page.outgoing_links);
+    let legacy_spam_factor = (1.0 - 0.9 * analysis.spam_risk.clamp(0.0, 1.0).powi(2))
+        * (1.0 + 0.2 * (analysis.quality.clamp(0.0, 1.0) - 0.5));
+    let host = page.host.as_str();
     let mut fields = json!({
         "doc_type": "page",
         "url": page.url.as_str(),
-        "host": page.host.as_str(),
+        "host": host,
+        "domain": index_text(&host.replace('.', " ")),
+        "domain_exact": host.strip_prefix("www.").unwrap_or(host).to_ascii_lowercase(),
         "title": index_text(&page.title),
         "title_display": page.title.as_str(),
         "description": index_text(&page.description),
         "description_display": page.description.as_str(),
         "body": index_text(&page.body),
+        "anchor": "",
         "language": page.language.as_str(),
         "fetched_at": page.fetched_at,
         "quality": analysis.quality,
         "spam_risk": analysis.spam_risk,
+        "page_spam": analysis.spam_risk,
+        "page_spam_scored": true,
+        "site_spam": 0.0,
+        "site_quality": 0.5,
+        "site_trust": 0.0,
+        "site_distrust": 0.0,
+        "site_copied": 0.0,
+        "site_pages": 0,
+        "trusted": false,
+        "availability": "unchecked",
+        "availability_checked_at": 0,
+        "inbound_sites": 0,
         "authority": 0.0,
+        "authority_multiplier": 1.0,
+        "spam_rank_factor": legacy_spam_factor,
+        "spam_signals": [],
         "active": true,
         "embedding": {"values": embedding}
     });
@@ -576,22 +597,41 @@ fn page_document(page: &PendingPage, embedding: &[f32]) -> Value {
 }
 
 fn media_document(item: &PendingMedia, embedding: &[f32]) -> Value {
+    let host = item.page_host.as_str();
     let mut fields = json!({
         "doc_type": "media",
         "url": item.media_url.as_str(),
-        "host": item.page_host.as_str(),
+        "host": host,
+        "domain": index_text(&host.replace('.', " ")),
+        "domain_exact": host.strip_prefix("www.").unwrap_or(host).to_ascii_lowercase(),
         "title": index_text(&item.title),
         "title_display": item.title.as_str(),
         "description": index_text(&item.description),
         "description_display": item.description.as_str(),
         "body": "",
+        "anchor": "",
         "language": "und",
         "page_url": item.page_url.as_str(),
         "media_type": item.media_type.as_str(),
         "active": item.active,
         "quality": 0.0,
         "spam_risk": 0.0,
+        "page_spam": 0.0,
+        "page_spam_scored": true,
+        "site_spam": 0.0,
+        "site_quality": 0.5,
+        "site_trust": 0.0,
+        "site_distrust": 0.0,
+        "site_copied": 0.0,
+        "site_pages": 0,
+        "trusted": false,
+        "availability": "unchecked",
+        "availability_checked_at": 0,
+        "inbound_sites": 0,
         "authority": 0.0,
+        "authority_multiplier": 1.0,
+        "spam_rank_factor": 1.0,
+        "spam_signals": [],
         "embedding": {"values": embedding}
     });
     if let Some(width) = item.width {
