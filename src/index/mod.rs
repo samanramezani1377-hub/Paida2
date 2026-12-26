@@ -660,6 +660,22 @@ mod tests {
     }
 
     #[test]
+    fn snippets_center_on_query_terms_and_stay_bounded() {
+        let body = format!("{} عبارت هدف در این بخش قرار دارد {}", "متن ".repeat(80), "پایان ".repeat(80));
+        let snippet = make_snippet(&body, "عبارت هدف");
+        assert!(snippet.contains("عبارت هدف"));
+        assert!(snippet.starts_with('…'));
+        assert!(snippet.chars().count() <= 280);
+    }
+
+    #[test]
+    fn snippets_fall_back_to_the_start_and_handle_empty_content() {
+        let snippet = make_snippet("متن فارسی برای نتیجه جست‌وجو", "عبارت ناموجود");
+        assert!(snippet.starts_with("متن فارسی"));
+        assert!(make_snippet("", "هر چیزی").is_empty());
+    }
+
+    #[test]
     fn embeddings_must_use_the_expected_dimension() {
         assert_eq!(EMBEDDING_DIMENSION, 384);
     }
