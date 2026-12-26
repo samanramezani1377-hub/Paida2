@@ -21,14 +21,44 @@ const AMBIGUITY_MARGIN: f32 = 0.045;
 const MAX_SOURCES: usize = 3;
 
 const QUESTION_MARKERS: &[&str] = &[
-    "چیست", "چیه", "کیست", "کجاست", "چند", "کدام", "چرا", "چگونه", "چطور", "چقدر",
-    "چه کسی", "چه زمانی",
+    "چیست",
+    "چیه",
+    "کیست",
+    "کجاست",
+    "چند",
+    "کدام",
+    "چرا",
+    "چگونه",
+    "چطور",
+    "چقدر",
+    "چه کسی",
+    "چه زمانی",
 ];
 
 const FACT_QUERY_TERMS: &[&str] = &[
-    "پایتخت", "جمعیت", "مساحت", "قیمت", "تاریخ", "سال", "ارتفاع", "عمق",
-    "فاصله", "وزن", "سرعت", "مدیرعامل", "بنیانگذار", "مخترع", "نویسنده",
-    "تولد", "وفات", "درصد", "نرخ", "طول", "عرض", "معنی", "تعریف",
+    "پایتخت",
+    "جمعیت",
+    "مساحت",
+    "قیمت",
+    "تاریخ",
+    "سال",
+    "ارتفاع",
+    "عمق",
+    "فاصله",
+    "وزن",
+    "سرعت",
+    "مدیرعامل",
+    "بنیانگذار",
+    "مخترع",
+    "نویسنده",
+    "تولد",
+    "وفات",
+    "درصد",
+    "نرخ",
+    "طول",
+    "عرض",
+    "معنی",
+    "تعریف",
 ];
 
 const STOP_WORDS: &[&str] = &[
@@ -104,7 +134,9 @@ pub fn should_try_answer(query: &str) -> bool {
     let normalized = query.trim().to_lowercase();
     let explicit_question = normalized.contains('?')
         || normalized.contains('؟')
-        || QUESTION_MARKERS.iter().any(|marker| normalized.contains(marker));
+        || QUESTION_MARKERS
+            .iter()
+            .any(|marker| normalized.contains(marker));
     let fact_lookup = query_terms(query)
         .iter()
         .any(|term| FACT_QUERY_TERMS.contains(&term.as_str()));

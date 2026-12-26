@@ -119,9 +119,7 @@ impl Engine {
                 None
             }
             Err(_) => {
-                tracing::warn!(
-                    "direct-answer lookup timed out; preserving normal search results"
-                );
+                tracing::warn!("direct-answer lookup timed out; preserving normal search results");
                 None
             }
         }
