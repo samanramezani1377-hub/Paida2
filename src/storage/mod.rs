@@ -553,7 +553,6 @@ impl Storage {
     }
 
     pub async fn admin_analytics(&self, days: i64) -> Result<serde_json::Value> {
-        use sqlx::Row;
         let days = days.clamp(1, 90);
         let cutoff = crate::engine::unix_now().saturating_sub(days * 86_400);
         let totals = sqlx::query("SELECT COUNT(*) AS searches, COUNT(*) FILTER(WHERE results_count=0) AS zero_results, COALESCE(AVG(elapsed_ms),0)::BIGINT AS avg_ms FROM search_events WHERE created_at >= $1")
@@ -568,7 +567,6 @@ impl Storage {
     }
 
     pub async fn admin_audit(&self, limit: i64) -> Result<Vec<serde_json::Value>> {
-        use sqlx::Row;
         let rows = sqlx::query("SELECT id,actor,action,details,created_at FROM admin_audit ORDER BY id DESC LIMIT $1")
             .bind(limit.clamp(1, 200)).fetch_all(&self.pool).await?;
         rows.into_iter().map(|r| Ok(serde_json::json!({
