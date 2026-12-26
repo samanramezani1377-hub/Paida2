@@ -283,7 +283,15 @@ impl SearchIndex {
         }
         let value = self.query(request).await?;
         let time_sensitive = freshness::is_time_sensitive(&query_terms(raw_query));
-        let today = now / 86_400;
+        let ranking_now = if now > 0 {
+            now
+        } else {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64
+        };
+        let today = ranking_now / 86_400;
         let about_subject = asks_about_spam_subject(raw_query);
         let mut seen = Vec::<u64>::new();
         let mut ranked = Vec::<(f32, SearchHit)>::new();
