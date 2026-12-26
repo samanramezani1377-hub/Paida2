@@ -62,7 +62,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes postgresql-client
-          python3 -m pip install "psycopg[binary]==3.2.*" "zstandard>=0.23,<1"
+          python3 -m pip install "psycopg[binary]==3.2.*" "zstandard>=0.23,<1" "requests>=2.31,<3"
 
       - name: Apply isolated Judge snapshot schema to CI PostgreSQL
         run: psql "$PAIDA_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0003_judge_snapshot.sql
@@ -72,7 +72,8 @@ jobs:
           python3 -m py_compile \
             tools/judge.py tools/judge_search.py tools/judge_text.py tools/judge_prepare.py \
             tools/fetch_paida_artifacts.py tools/extract_paida_artifacts.py \
-            tools/import_paida_snapshot.py tools/create_judge_reader.py tools/verify_judge_reader.py
+            tools/import_paida_snapshot.py tools/create_judge_reader.py tools/verify_judge_reader.py \\
+            tools/build_main_search_index.py tools/create_search_index_reader.py tools/verify_search_index_reader.py
 
       - name: Test Persian Judge and snapshot migration/import
         run: python3 -m unittest discover -s tools -p 'test_*.py'
