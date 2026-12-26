@@ -4,9 +4,7 @@
     <search />
     <document-api />
     <nodes>
-      <node hostalias="node1">
-        <resources vcpu="4.0" memory="4Gb" disk="20Gb" />
-      </node>
+      <node hostalias="node1" />
     </nodes>
   </container>
   <content id="paida" version="1.0">
@@ -15,9 +13,7 @@
       <document type="paida" mode="index" />
     </documents>
     <nodes>
-      <node distribution-key="0" hostalias="node1">
-        <resources vcpu="12.0" memory="32Gb" disk="120Gb" />
-      </node>
+      <node distribution-key="0" hostalias="node1" />
     </nodes>
   </content>
 </services>
