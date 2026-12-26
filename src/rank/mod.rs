@@ -5,34 +5,32 @@ use std::collections::HashMap;
 
 use crate::process::tokens;
 
-/// Signals are normalized to [0, 1]. Ranking weights remain configurable by code
-/// until a labeled evaluation corpus can justify a learned or calibrated model.
+/// Search-time signals. The primary snapshot carries the legacy Paida spam
+/// factor and independent-site link-authority multiplier as indexed attributes.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Signals {
     pub relevance: f32,
-    pub page_quality: f32,
-    pub site_authority: f32,
-    pub freshness: f32,
-    pub spam_risk: f32,
-    pub availability: f32,
+    pub spam_rank_factor: f32,
+    pub authority_multiplier: f32,
+    pub freshness_multiplier: f32,
 }
 
 impl Signals {
     pub fn score(self) -> f32 {
         let relevance = finite_unit(self.relevance);
-        let quality = finite_unit(self.page_quality);
-        let authority = finite_unit(self.site_authority);
-        let freshness = finite_unit(self.freshness);
-        let spam = finite_unit(self.spam_risk);
-        let availability = finite_unit(self.availability);
-
-        let base = relevance * 0.72
-            + quality * 0.10
-            + authority * 0.08
-            + freshness * 0.05
-            + availability * 0.05;
-        (base * (1.0 - spam * 0.85)).max(0.0)
+        let spam = finite_multiplier(self.spam_rank_factor, 1.0, 1.5);
+        let authority = finite_multiplier(self.authority_multiplier, 1.0, 1.6);
+        let freshness = finite_multiplier(self.freshness_multiplier, 1.0, 1.5);
+        relevance * spam * authority * freshness
     }
+}
+
+fn finite_unit(value: f32) -> f32 {
+    if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 }
+}
+
+fn finite_multiplier(value: f32, default: f32, max: f32) -> f32 {
+    if value.is_finite() { value.clamp(0.0, max) } else { default }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -167,43 +165,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn relevance_dominates_secondary_signals() {
-        let relevant = Signals {
-            relevance: 1.0,
-            ..Signals::default()
-        }
-        .score();
-        let irrelevant = Signals {
-            relevance: 0.1,
-            page_quality: 1.0,
-            site_authority: 1.0,
-            freshness: 1.0,
-            spam_risk: 0.0,
-            availability: 1.0,
-        }
-        .score();
-        assert!(relevant > irrelevant);
+    fn relevance_is_primary_and_legacy_multipliers_are_applied() {
+        let clean_relevant = Signals {
+            relevance: 0.9,
+            spam_rank_factor: 1.0,
+            authority_multiplier: 1.0,
+            freshness_multiplier: 1.0,
+        }.score();
+        let weakly_relevant = Signals {
+            relevance: 0.2,
+            spam_rank_factor: 1.2,
+            authority_multiplier: 1.6,
+            freshness_multiplier: 1.5,
+        }.score();
+        assert!(clean_relevant > weakly_relevant);
+        let boosted = Signals {
+            relevance: 0.5,
+            spam_rank_factor: 1.0,
+            authority_multiplier: 1.5,
+            freshness_multiplier: 1.0,
+        }.score();
+        assert!(boosted > 0.5);
     }
 
     #[test]
-    fn spam_reduces_score_and_non_finite_values_are_safe() {
+    fn spam_penalty_and_non_finite_values_are_safe() {
         let clean = Signals {
             relevance: 0.8,
+            spam_rank_factor: 1.0,
             ..Signals::default()
-        }
-        .score();
+        }.score();
         let spam = Signals {
             relevance: 0.8,
-            spam_risk: 1.0,
+            spam_rank_factor: 0.1,
             ..Signals::default()
-        }
-        .score();
+        }.score();
         assert!(spam < clean);
-        let bad = Signals {
-            relevance: f32::NAN,
-            ..Signals::default()
-        }
-        .score();
+        let bad = Signals { relevance: f32::NAN, ..Signals::default() }.score();
         assert!(bad.is_finite());
     }
 
