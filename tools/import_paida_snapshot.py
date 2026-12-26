@@ -257,7 +257,10 @@ def validate_inputs(args):
     }
 
 
-def import_media_database(pg, path: Path, manifest_paths: list[Path], batch_size: int):
+def import_media_database(pg, path: Path, manifest_paths: list[Path] | Path, batch_size: int):
+    # Keep the helper backward-compatible for focused unit tests and one-manifest callers.
+    if isinstance(manifest_paths, (str, Path)):
+        manifest_paths = [Path(manifest_paths)]
     source = sqlite_open(path)
     counts = {}
     mappings = {
