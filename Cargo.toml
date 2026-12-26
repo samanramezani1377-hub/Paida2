@@ -1,9 +1,9 @@
 [package]
 name = "paida"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
-rust-version = "1.88"
-description = "Independent Persian-first web search engine"
+rust-version = "1.94"
+description = "Independent Persian-first hybrid web search engine"
 license = "MIT"
 
 [lib]
@@ -15,7 +15,6 @@ name = "paida"
 path = "src/main.rs"
 
 [dependencies]
-tempfile = "3.15"
 anyhow = "1.0"
 axum = "0.8"
 clap = { version = "4.5", features = ["derive", "env"] }
@@ -23,19 +22,20 @@ encoding_rs = "0.8"
 flate2 = "1.1"
 futures-util = "0.3"
 jalali-calendar = "0.1.2"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
-rusqlite = { version = "0.44", features = ["bundled"] }
+percent-encoding = "2.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 scraper = "0.29"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.11"
-tantivy = "0.27"
-tokio = { version = "1.0", features = ["macros", "rt-multi-thread", "signal", "time", "net", "sync"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "migrate"] }
+tokio = { version = "1.0", features = ["macros", "rt-multi-thread", "signal", "time", "net", "sync", "process"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = "2.5"
 
 [dev-dependencies]
+tempfile = "3.15"
 
 [profile.release]
 lto = "thin"

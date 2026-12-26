@@ -1,0 +1,59 @@
+services:
+  postgres:
+    image: postgres:19
+    container_name: paida2-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: paida2
+      POSTGRES_USER: paida
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - paida2_postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paida -d paida2"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    command: ["postgres", "-c", "max_connections=100", "-c", "shared_buffers=512MB", "-c", "effective_cache_size=2GB", "-c", "wal_compression=on"]
+
+  vespa:
+    image: vespaengine/vespa:8.763.13
+    container_name: paida2-vespa
+    hostname: vespa
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:19071:19071"
+    volumes:
+      - paida2_vespa:/opt/vespa/var
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/state/v1/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+
+  embeddings:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10
+    container_name: paida2-embeddings
+    restart: unless-stopped
+    command: ["--model-id", "intfloat/multilingual-e5-small", "--max-client-batch-size", "32"]
+    ports:
+      - "127.0.0.1:8081:80"
+    volumes:
+      - paida2_embedding_cache:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:80/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+
+volumes:
+  paida2_postgres:
+  paida2_vespa:
+  paida2_embedding_cache:

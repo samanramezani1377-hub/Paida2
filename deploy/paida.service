@@ -1,8 +1,9 @@
 [Unit]
-Description=Paida2 independent web search engine
+Description=Paida2 Persian-first hybrid search engine
 Documentation=https://github.com/samanramezani1377-hub/Paida2
-After=network-online.target
+After=network-online.target postgresql.service
 Wants=network-online.target
+Requires=postgresql.service
 
 [Service]
 Type=simple
