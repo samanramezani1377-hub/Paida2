@@ -105,7 +105,9 @@ impl Storage {
         })
     }
 
-    pub fn pool(&self) -> &PgPool { &self.pool }
+    pub fn pool(&self) -> &PgPool {
+        &self.pool
+    }
 
     pub async fn save_page(&self, page: &PageRecord) -> Result<()> {
         let mut tx = self.pool.begin().await?;
@@ -127,11 +129,19 @@ impl Storage {
                     THEN NULL ELSE pages.indexed_at END,
                 updated_at=EXCLUDED.updated_at"#,
         )
-        .bind(&page.url).bind(&page.host).bind(&page.canonical_url)
-        .bind(&page.title).bind(&page.description).bind(&page.body)
-        .bind(&page.language).bind(&page.content_hash).bind(page.published_at)
-        .bind(page.fetched_at).bind(i16::try_from(page.http_status).unwrap_or(500))
-        .execute(&mut *tx).await?;
+        .bind(&page.url)
+        .bind(&page.host)
+        .bind(&page.canonical_url)
+        .bind(&page.title)
+        .bind(&page.description)
+        .bind(&page.body)
+        .bind(&page.language)
+        .bind(&page.content_hash)
+        .bind(page.published_at)
+        .bind(page.fetched_at)
+        .bind(i16::try_from(page.http_status).unwrap_or(500))
+        .execute(&mut *tx)
+        .await?;
 
         sqlx::query(
             "INSERT INTO hosts(host,first_seen,last_seen) VALUES ($1,$2,$2)
@@ -145,20 +155,36 @@ impl Storage {
     pub async fn pending_pages(&self, limit: usize) -> Result<Vec<PendingPage>> {
         let rows = sqlx::query(
             "SELECT url,host,title,description,body,language,published_at,fetched_at
-             FROM pages WHERE indexed_at IS NULL ORDER BY id LIMIT $1"
-        ).bind(limit.clamp(1, 10_000) as i64).fetch_all(&self.pool).await?;
-        rows.into_iter().map(|row| Ok(PendingPage {
-            url: row.try_get("url")?, host: row.try_get("host")?,
-            title: row.try_get("title")?, description: row.try_get("description")?,
-            body: row.try_get("body")?, language: row.try_get("language")?,
-            published_at: row.try_get("published_at")?, fetched_at: row.try_get("fetched_at")?,
-        })).collect()
+             FROM pages WHERE indexed_at IS NULL ORDER BY id LIMIT $1",
+        )
+        .bind(limit.clamp(1, 10_000) as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(PendingPage {
+                    url: row.try_get("url")?,
+                    host: row.try_get("host")?,
+                    title: row.try_get("title")?,
+                    description: row.try_get("description")?,
+                    body: row.try_get("body")?,
+                    language: row.try_get("language")?,
+                    published_at: row.try_get("published_at")?,
+                    fetched_at: row.try_get("fetched_at")?,
+                })
+            })
+            .collect()
     }
 
     pub async fn mark_indexed(&self, urls: &[String], indexed_at: i64) -> Result<()> {
-        if urls.is_empty() { return Ok(()); }
+        if urls.is_empty() {
+            return Ok(());
+        }
         sqlx::query("UPDATE pages SET indexed_at=$1 WHERE url=ANY($2)")
-            .bind(indexed_at).bind(urls).execute(&self.pool).await?;
+            .bind(indexed_at)
+            .bind(urls)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
@@ -168,36 +194,62 @@ impl Storage {
                     media.media_type,media.title,media.description,media.width,
                     media.height,media.active
              FROM media JOIN pages ON pages.url=media.page_url
-             WHERE media.indexed_at IS NULL ORDER BY media.id LIMIT $1"
-        ).bind(limit.clamp(1, 10_000) as i64).fetch_all(&self.pool).await?;
-        rows.into_iter().map(|row| {
-            let width: Option<i32> = row.try_get("width")?;
-            let height: Option<i32> = row.try_get("height")?;
-            Ok(PendingMedia {
-                id: row.try_get("id")?, page_url: row.try_get("page_url")?,
-                page_host: row.try_get("page_host")?, media_url: row.try_get("media_url")?,
-                media_type: row.try_get("media_type")?, title: row.try_get("title")?,
-                description: row.try_get("description")?,
-                width: width.and_then(|v| u32::try_from(v).ok()),
-                height: height.and_then(|v| u32::try_from(v).ok()),
-                active: row.try_get("active")?,
+             WHERE media.indexed_at IS NULL ORDER BY media.id LIMIT $1",
+        )
+        .bind(limit.clamp(1, 10_000) as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                let width: Option<i32> = row.try_get("width")?;
+                let height: Option<i32> = row.try_get("height")?;
+                Ok(PendingMedia {
+                    id: row.try_get("id")?,
+                    page_url: row.try_get("page_url")?,
+                    page_host: row.try_get("page_host")?,
+                    media_url: row.try_get("media_url")?,
+                    media_type: row.try_get("media_type")?,
+                    title: row.try_get("title")?,
+                    description: row.try_get("description")?,
+                    width: width.and_then(|v| u32::try_from(v).ok()),
+                    height: height.and_then(|v| u32::try_from(v).ok()),
+                    active: row.try_get("active")?,
+                })
             })
-        }).collect()
+            .collect()
     }
 
     pub async fn mark_media_indexed(&self, ids: &[i64], indexed_at: i64) -> Result<()> {
-        if ids.is_empty() { return Ok(()); }
+        if ids.is_empty() {
+            return Ok(());
+        }
         sqlx::query("UPDATE media SET indexed_at=$1 WHERE id=ANY($2)")
-            .bind(indexed_at).bind(ids).execute(&self.pool).await?;
+            .bind(indexed_at)
+            .bind(ids)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
-    pub async fn enqueue(&self, url: &str, host: &str, depth: u32, priority: f64, scheduled_at: i64) -> Result<bool> {
+    pub async fn enqueue(
+        &self,
+        url: &str,
+        host: &str,
+        depth: u32,
+        priority: f64,
+        scheduled_at: i64,
+    ) -> Result<bool> {
         let result = sqlx::query(
             "INSERT INTO crawl_queue(url,host,depth,priority,scheduled_at)
-             VALUES ($1,$2,$3,$4,$5) ON CONFLICT(url) DO NOTHING"
-        ).bind(url).bind(host).bind(i32::try_from(depth).unwrap_or(i32::MAX))
-            .bind(priority).bind(scheduled_at).execute(&self.pool).await?;
+             VALUES ($1,$2,$3,$4,$5) ON CONFLICT(url) DO NOTHING",
+        )
+        .bind(url)
+        .bind(host)
+        .bind(i32::try_from(depth).unwrap_or(i32::MAX))
+        .bind(priority)
+        .bind(scheduled_at)
+        .execute(&self.pool)
+        .await?;
         Ok(result.rows_affected() == 1)
     }
 
@@ -205,18 +257,32 @@ impl Storage {
         let mut tx = self.pool.begin().await?;
         sqlx::query(
             "INSERT INTO sitemap_registry(url,discovered_at,next_refresh_at)
-             VALUES ($1,$2,0) ON CONFLICT(url) DO NOTHING"
-        ).bind(url).bind(now).execute(&mut *tx).await?;
+             VALUES ($1,$2,0) ON CONFLICT(url) DO NOTHING",
+        )
+        .bind(url)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
         let scheduled = sqlx::query(
             "UPDATE sitemap_registry SET next_refresh_at=$2
-             WHERE url=$1 AND next_refresh_at <= $3 RETURNING url"
-        ).bind(url).bind(now.saturating_add(86_400)).bind(now)
-            .fetch_optional(&mut *tx).await?.is_some();
+             WHERE url=$1 AND next_refresh_at <= $3 RETURNING url",
+        )
+        .bind(url)
+        .bind(now.saturating_add(86_400))
+        .bind(now)
+        .fetch_optional(&mut *tx)
+        .await?
+        .is_some();
         if scheduled {
             sqlx::query(
                 "INSERT INTO crawl_queue(url,host,depth,priority,scheduled_at,kind)
-                 VALUES ($1,$2,0,0.5,$3,'sitemap') ON CONFLICT(url) DO NOTHING"
-            ).bind(url).bind(host).bind(now).execute(&mut *tx).await?;
+                 VALUES ($1,$2,0,0.5,$3,'sitemap') ON CONFLICT(url) DO NOTHING",
+            )
+            .bind(url)
+            .bind(host)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
         }
         tx.commit().await?;
         Ok(scheduled)
@@ -246,13 +312,17 @@ impl Storage {
         let mut items = Vec::with_capacity(rows.len());
         for row in rows {
             let item = QueueItem {
-                url: row.try_get("url")?, host: row.try_get("host")?,
+                url: row.try_get("url")?,
+                host: row.try_get("host")?,
                 depth: u32::try_from(row.try_get::<i32, _>("depth")?).unwrap_or(0),
                 attempts: u32::try_from(row.try_get::<i32, _>("attempts")?).unwrap_or(0),
                 kind: row.try_get("kind")?,
             };
             sqlx::query("UPDATE crawl_queue SET claimed_at=$1 WHERE url=$2")
-                .bind(now).bind(&item.url).execute(&mut *tx).await?;
+                .bind(now)
+                .bind(&item.url)
+                .execute(&mut *tx)
+                .await?;
             items.push(item);
         }
         tx.commit().await?;
@@ -260,35 +330,64 @@ impl Storage {
     }
 
     pub async fn finish_queue_item(&self, url: &str) -> Result<()> {
-        sqlx::query("DELETE FROM crawl_queue WHERE url=$1").bind(url).execute(&self.pool).await?;
+        sqlx::query("DELETE FROM crawl_queue WHERE url=$1")
+            .bind(url)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
     pub async fn retry_queue_item(&self, url: &str, next_at: i64, error: &str) -> Result<()> {
         sqlx::query(
             "UPDATE crawl_queue SET attempts=attempts+1,scheduled_at=$2,
-             claimed_at=NULL,last_error=$3 WHERE url=$1"
-        ).bind(url).bind(next_at).bind(error.chars().take(500).collect::<String>())
-            .execute(&self.pool).await?;
+             claimed_at=NULL,last_error=$3 WHERE url=$1",
+        )
+        .bind(url)
+        .bind(next_at)
+        .bind(error.chars().take(500).collect::<String>())
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
-    pub async fn save_robots(&self, origin: &str, body: &[u8], fetched_at: i64, expires_at: i64) -> Result<()> {
+    pub async fn save_robots(
+        &self,
+        origin: &str,
+        body: &[u8],
+        fetched_at: i64,
+        expires_at: i64,
+    ) -> Result<()> {
         sqlx::query(
             "INSERT INTO robots(origin,body,fetched_at,expires_at) VALUES ($1,$2,$3,$4)
              ON CONFLICT(origin) DO UPDATE SET body=EXCLUDED.body,
-             fetched_at=EXCLUDED.fetched_at,expires_at=EXCLUDED.expires_at"
-        ).bind(origin).bind(body).bind(fetched_at).bind(expires_at)
-            .execute(&self.pool).await?;
+             fetched_at=EXCLUDED.fetched_at,expires_at=EXCLUDED.expires_at",
+        )
+        .bind(origin)
+        .bind(body)
+        .bind(fetched_at)
+        .bind(expires_at)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
     pub async fn robots(&self, origin: &str, now: i64) -> Result<Option<Vec<u8>>> {
-        Ok(sqlx::query_scalar("SELECT body FROM robots WHERE origin=$1 AND expires_at>$2")
-            .bind(origin).bind(now).fetch_optional(&self.pool).await?)
+        Ok(
+            sqlx::query_scalar("SELECT body FROM robots WHERE origin=$1 AND expires_at>$2")
+                .bind(origin)
+                .bind(now)
+                .fetch_optional(&self.pool)
+                .await?,
+        )
     }
 
-    pub async fn save_edges(&self, source_url: &str, links: &[LinkRecord], media: &[MediaRecord], observed_at: i64) -> Result<()> {
+    pub async fn save_edges(
+        &self,
+        source_url: &str,
+        links: &[LinkRecord],
+        media: &[MediaRecord],
+        observed_at: i64,
+    ) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         for link in links {
             sqlx::query(
@@ -302,15 +401,23 @@ impl Storage {
             ).bind(&link.host).bind(observed_at).execute(&mut *tx).await?;
             sqlx::query(
                 "INSERT INTO crawl_queue(url,host,depth,priority,scheduled_at)
-                 VALUES ($1,$2,$3,0.0,$4) ON CONFLICT(url) DO NOTHING"
-            ).bind(&link.url).bind(&link.host)
-                .bind(i32::try_from(link.depth).unwrap_or(i32::MAX)).bind(observed_at)
-                .execute(&mut *tx).await?;
+                 VALUES ($1,$2,$3,0.0,$4) ON CONFLICT(url) DO NOTHING",
+            )
+            .bind(&link.url)
+            .bind(&link.host)
+            .bind(i32::try_from(link.depth).unwrap_or(i32::MAX))
+            .bind(observed_at)
+            .execute(&mut *tx)
+            .await?;
         }
         sqlx::query("UPDATE media SET active=FALSE,indexed_at=NULL WHERE page_url=$1")
-            .bind(source_url).execute(&mut *tx).await?;
+            .bind(source_url)
+            .execute(&mut *tx)
+            .await?;
         for item in media {
-            if item.media_type != "image" && item.media_type != "video" { continue; }
+            if item.media_type != "image" && item.media_type != "video" {
+                continue;
+            }
             sqlx::query(
                 r#"INSERT INTO media(page_url,media_url,media_type,title,description,width,height,first_seen,last_seen,active,indexed_at)
                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,TRUE,NULL)
@@ -334,30 +441,45 @@ impl Storage {
                 (SELECT COUNT(*) FROM crawl_queue) AS queued,
                 (SELECT COUNT(*) FROM pages WHERE indexed_at IS NULL) AS pending_index,
                 (SELECT COUNT(*) FROM media WHERE active=TRUE) AS media,
-                (SELECT COUNT(*) FROM media WHERE indexed_at IS NULL) AS pending_media"#
-        ).fetch_one(&self.pool).await?;
+                (SELECT COUNT(*) FROM media WHERE indexed_at IS NULL) AS pending_media"#,
+        )
+        .fetch_one(&self.pool)
+        .await?;
         Ok(StorageStats {
-            pages: row.try_get("pages")?, hosts: row.try_get("hosts")?,
-            queued: row.try_get("queued")?, pending_index: row.try_get("pending_index")?,
-            media: row.try_get("media")?, pending_media: row.try_get("pending_media")?,
+            pages: row.try_get("pages")?,
+            hosts: row.try_get("hosts")?,
+            queued: row.try_get("queued")?,
+            pending_index: row.try_get("pending_index")?,
+            media: row.try_get("media")?,
+            pending_media: row.try_get("pending_media")?,
         })
     }
 
     pub async fn desired_running(&self) -> Result<bool> {
-        Ok(sqlx::query_scalar("SELECT desired_running FROM engine_state WHERE id=1")
-            .fetch_one(&self.pool).await?)
+        Ok(
+            sqlx::query_scalar("SELECT desired_running FROM engine_state WHERE id=1")
+                .fetch_one(&self.pool)
+                .await?,
+        )
     }
 
     pub async fn set_desired_running(&self, running: bool, now: i64) -> Result<()> {
         sqlx::query("UPDATE engine_state SET desired_running=$1,updated_at=$2 WHERE id=1")
-            .bind(running).bind(now).execute(&self.pool).await?;
+            .bind(running)
+            .bind(now)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
     pub async fn reset_index_state(&self) -> Result<()> {
         let mut tx = self.pool.begin().await?;
-        sqlx::query("UPDATE pages SET indexed_at=NULL").execute(&mut *tx).await?;
-        sqlx::query("UPDATE media SET indexed_at=NULL").execute(&mut *tx).await?;
+        sqlx::query("UPDATE pages SET indexed_at=NULL")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE media SET indexed_at=NULL")
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -371,8 +493,11 @@ impl Storage {
     pub async fn integrity_check(&self) -> Result<()> {
         self.ping().await?;
         let version: i32 = sqlx::query_scalar(
-            "SELECT version FROM paida_schema_version ORDER BY version DESC LIMIT 1"
-        ).fetch_one(&self.pool).await.context("Paida2 PostgreSQL schema version is missing")?;
+            "SELECT version FROM paida_schema_version ORDER BY version DESC LIMIT 1",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .context("Paida2 PostgreSQL schema version is missing")?;
         anyhow::ensure!(version == 1, "unsupported Paida2 schema version {version}");
         Ok(())
     }
@@ -380,30 +505,50 @@ impl Storage {
     /// Create a verified custom-format dump. Connection details are passed through
     /// PG* environment variables rather than command-line arguments.
     pub fn backup_to(&self, destination: &Path) -> Result<()> {
-        if destination.exists() { bail!("backup destination already exists: {}", destination.display()); }
+        if destination.exists() {
+            bail!(
+                "backup destination already exists: {}",
+                destination.display()
+            );
+        }
         if let Some(parent) = destination.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
         let partial = destination.with_extension("dump.partial");
-        if partial.exists() { bail!("partial backup already exists: {}", partial.display()); }
+        if partial.exists() {
+            bail!("partial backup already exists: {}", partial.display());
+        }
         let envs = postgres_env(&self.database_url)?;
         let output = Command::new("pg_dump")
             .args(["--format=custom", "--no-owner", "--no-privileges", "--file"])
-            .arg(&partial).envs(envs.iter().map(|(k,v)| (k,v)))
-            .stdin(Stdio::null()).output()
+            .arg(&partial)
+            .envs(envs.iter().map(|(k, v)| (k, v)))
+            .stdin(Stdio::null())
+            .output()
             .context("could not start pg_dump; install PostgreSQL client tools")?;
         if !output.status.success() {
             let _ = std::fs::remove_file(&partial);
-            bail!("pg_dump failed: {}", String::from_utf8_lossy(&output.stderr));
+            bail!(
+                "pg_dump failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
         }
-        let validation = Command::new("pg_restore").arg("--list").arg(&partial).output()
+        let validation = Command::new("pg_restore")
+            .arg("--list")
+            .arg(&partial)
+            .output()
             .context("could not start pg_restore to validate the dump")?;
         if !validation.status.success() {
             let _ = std::fs::remove_file(&partial);
-            bail!("PostgreSQL dump validation failed: {}", String::from_utf8_lossy(&validation.stderr));
+            bail!(
+                "PostgreSQL dump validation failed: {}",
+                String::from_utf8_lossy(&validation.stderr)
+            );
         }
         std::fs::File::open(&partial)?.sync_all()?;
-        if destination.exists() { bail!("backup destination appeared during backup"); }
+        if destination.exists() {
+            bail!("backup destination appeared during backup");
+        }
         std::fs::rename(&partial, destination)?;
         if let Some(parent) = destination.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::File::open(parent)?.sync_all()?;
@@ -413,45 +558,98 @@ impl Storage {
 
     /// Restore a Paida2 dump only into an existing empty database.
     pub fn restore_new(source: &Path, database_url: &str) -> Result<()> {
-        if !source.is_file() { bail!("backup file does not exist: {}", source.display()); }
+        if !source.is_file() {
+            bail!("backup file does not exist: {}", source.display());
+        }
         let envs = postgres_env(database_url)?;
-        let listing = Command::new("pg_restore").arg("--list").arg(source).output()
+        let listing = Command::new("pg_restore")
+            .arg("--list")
+            .arg(source)
+            .output()
             .context("could not start pg_restore; install PostgreSQL client tools")?;
-        if !listing.status.success() { bail!("source is not a valid PostgreSQL custom-format dump"); }
+        if !listing.status.success() {
+            bail!("source is not a valid PostgreSQL custom-format dump");
+        }
         let check = Command::new("psql")
             .args(["--no-psqlrc", "--tuples-only", "--no-align", "--set", "ON_ERROR_STOP=1", "--command"])
             .arg("SELECT COUNT(*) FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind IN ('r','p','v','m','S')")
             .envs(envs.iter().map(|(k,v)| (k,v))).output()
             .context("could not start psql to verify restore target")?;
-        if !check.status.success() { bail!("could not verify PostgreSQL restore target: {}", String::from_utf8_lossy(&check.stderr)); }
-        let count = String::from_utf8_lossy(&check.stdout).trim().parse::<i64>()
+        if !check.status.success() {
+            bail!(
+                "could not verify PostgreSQL restore target: {}",
+                String::from_utf8_lossy(&check.stderr)
+            );
+        }
+        let count = String::from_utf8_lossy(&check.stdout)
+            .trim()
+            .parse::<i64>()
             .context("could not parse PostgreSQL restore target table count")?;
-        if count != 0 { bail!("restore target is not empty; refusing to overwrite an existing database"); }
-        let database = envs.iter().find(|(k,_)| k == "PGDATABASE").map(|(_,v)| v.as_str()).unwrap_or_default();
+        if count != 0 {
+            bail!("restore target is not empty; refusing to overwrite an existing database");
+        }
+        let database = envs
+            .iter()
+            .find(|(k, _)| k == "PGDATABASE")
+            .map(|(_, v)| v.as_str())
+            .unwrap_or_default();
         let restored = Command::new("pg_restore")
-            .args(["--exit-on-error", "--no-owner", "--no-privileges", "--dbname"])
-            .arg(database).arg(source).envs(envs.iter().map(|(k,v)| (k,v))).output()
+            .args([
+                "--exit-on-error",
+                "--no-owner",
+                "--no-privileges",
+                "--dbname",
+            ])
+            .arg(database)
+            .arg(source)
+            .envs(envs.iter().map(|(k, v)| (k, v)))
+            .output()
             .context("could not start pg_restore")?;
-        if !restored.status.success() { bail!("PostgreSQL restore failed: {}", String::from_utf8_lossy(&restored.stderr)); }
+        if !restored.status.success() {
+            bail!(
+                "PostgreSQL restore failed: {}",
+                String::from_utf8_lossy(&restored.stderr)
+            );
+        }
         Ok(())
     }
 }
 
 fn postgres_env(database_url: &str) -> Result<Vec<(String, String)>> {
     let url = url::Url::parse(database_url).context("invalid PostgreSQL connection URL")?;
-    anyhow::ensure!(matches!(url.scheme(), "postgres" | "postgresql"), "expected PostgreSQL URL");
+    anyhow::ensure!(
+        matches!(url.scheme(), "postgres" | "postgresql"),
+        "expected PostgreSQL URL"
+    );
     let database = url.path().trim_start_matches('/');
-    anyhow::ensure!(!database.is_empty(), "PostgreSQL URL must include a database name");
+    anyhow::ensure!(
+        !database.is_empty(),
+        "PostgreSQL URL must include a database name"
+    );
     let mut envs = vec![
-        ("PGHOST".into(), url.host_str().unwrap_or("localhost").into()),
+        (
+            "PGHOST".into(),
+            url.host_str().unwrap_or("localhost").into(),
+        ),
         ("PGPORT".into(), url.port().unwrap_or(5432).to_string()),
-        ("PGDATABASE".into(), percent_decode_str(database).decode_utf8_lossy().to_string()),
-        ("PGUSER".into(), percent_decode_str(url.username()).decode_utf8_lossy().to_string()),
+        (
+            "PGDATABASE".into(),
+            percent_decode_str(database).decode_utf8_lossy().to_string(),
+        ),
+        (
+            "PGUSER".into(),
+            percent_decode_str(url.username())
+                .decode_utf8_lossy()
+                .to_string(),
+        ),
     ];
     if let Some(password) = url.password() {
-        envs.push(("PGPASSWORD".into(), percent_decode_str(password).decode_utf8_lossy().to_string()));
+        envs.push((
+            "PGPASSWORD".into(),
+            percent_decode_str(password).decode_utf8_lossy().to_string(),
+        ));
     }
-    for (key,value) in url.query_pairs() {
+    for (key, value) in url.query_pairs() {
         match key.as_ref() {
             "sslmode" => envs.push(("PGSSLMODE".into(), value.into_owned())),
             "application_name" => envs.push(("PGAPPNAME".into(), value.into_owned())),
