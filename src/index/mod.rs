@@ -73,7 +73,10 @@ impl SearchIndex {
     pub async fn health_components(&self) -> (Result<()>, Result<()>) {
         tokio::join!(
             self.check_endpoint(format!("{}/state/v1/health", self.vespa_url), "Vespa"),
-            self.check_endpoint(format!("{}/health", self.embedding_url), "embedding service")
+            self.check_endpoint(
+                format!("{}/health", self.embedding_url),
+                "embedding service"
+            )
         )
     }
 

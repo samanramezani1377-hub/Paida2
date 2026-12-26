@@ -10,7 +10,10 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
-use crate::{VERSION, engine::{Engine, unix_now}};
+use crate::{
+    VERSION,
+    engine::{Engine, unix_now},
+};
 
 #[derive(Clone)]
 struct ApiState {
