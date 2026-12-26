@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   index:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event_name == 'push' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     services:
