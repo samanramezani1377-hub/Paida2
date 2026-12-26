@@ -11,7 +11,7 @@ use crate::{
     rank::{
         Signals, analyze_content, asks_about_spam_subject,
         duplicates::fingerprint as duplicate_fingerprint, freshness, hamming_distance,
-        legacy_spam_rank_factor,
+        legacy_spam_rank_factor, LegacySpamSignals,
     },
     storage::{PendingMedia, PendingPage, Storage},
 };
@@ -368,19 +368,19 @@ impl SearchIndex {
                 .get("trusted")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let spam_factor = legacy_spam_rank_factor(
-                fields
+            let spam_factor = legacy_spam_rank_factor(LegacySpamSignals {
+                host: fields
                     .get("host")
                     .and_then(Value::as_str)
                     .unwrap_or_default(),
                 page_spam,
                 page_spam_scored,
                 site_spam,
-                quality,
+                page_quality: quality,
                 site_quality,
                 trusted,
                 about_subject,
-            );
+            });
             let authority_multiplier = fields
                 .get("authority_multiplier")
                 .and_then(Value::as_f64)
