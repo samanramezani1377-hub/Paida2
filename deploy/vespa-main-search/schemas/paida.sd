@@ -196,6 +196,9 @@ schema paida {
             expression: bm25(title) * 3.0 + bm25(description) * 1.5
                 + bm25(body) + bm25(anchor) * 2.0
                 + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
+                + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
+                + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
+                + bm25(domain_surface) * 2.25
                 + closeness(field, embedding) * 2.0
         }
     }
