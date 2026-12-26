@@ -376,6 +376,10 @@ async fn admin_session_revoke(State(state): State<ApiState>, headers: HeaderMap,
     }
 }
 
+async fn authorized_admin(state: &ApiState, headers: &HeaderMap) -> bool {
+    matches!(authorized(state, headers).await.as_deref(), Some("owner" | "admin"))
+}
+
 async fn admin_status(State(state): State<ApiState>, headers: HeaderMap) -> Response {
     if authorized(&state, &headers).await.is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
@@ -517,7 +521,7 @@ async fn admin_backup_delete(
     headers: HeaderMap,
     AxumPath(name): AxumPath<String>,
 ) -> Response {
-    if authorized(&state, &headers).await.is_none() { return StatusCode::UNAUTHORIZED.into_response(); }
+    if !authorized_admin(&state, &headers).await { return StatusCode::UNAUTHORIZED.into_response(); }
     match state.engine.delete_backup(&name) {
         Ok(()) => {
             let _ = state.engine.storage.record_admin_audit(
@@ -530,7 +534,7 @@ async fn admin_backup_delete(
 }
 
 async fn admin_backup_create(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if authorized(&state, &headers).await.is_none() { return StatusCode::UNAUTHORIZED.into_response(); }
+    if !authorized_admin(&state, &headers).await { return StatusCode::UNAUTHORIZED.into_response(); }
     match state.engine.create_backup().await {
         Ok(backup) => {
             let _ = state.engine.storage.record_admin_audit(
@@ -546,7 +550,7 @@ async fn admin_backup_create(State(state): State<ApiState>, headers: HeaderMap) 
 }
 
 async fn admin_start(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if authorized(&state, &headers).await.is_none() {
+    if !authorized_admin(&state, &headers).await {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     match state.engine.start_crawling().await {
@@ -563,7 +567,7 @@ async fn admin_start(State(state): State<ApiState>, headers: HeaderMap) -> Respo
 }
 
 async fn admin_stop(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if authorized(&state, &headers).await.is_none() {
+    if !authorized_admin(&state, &headers).await {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     match state.engine.stop_crawling().await {
