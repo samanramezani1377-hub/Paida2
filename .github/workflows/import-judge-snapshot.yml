@@ -13,7 +13,7 @@ permissions:
   actions: read
   contents: read
 concurrency:
-  group: paida2-judge-snapshot-pipeline
+  group: paida2-judge-prepare
   cancel-in-progress: false
 jobs:
   prepare:

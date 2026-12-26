@@ -7,7 +7,7 @@ permissions:
   actions: write
   contents: read
 concurrency:
-  group: paida2-judge-snapshot-pipeline
+  group: paida2-judge-index
   cancel-in-progress: false
 jobs:
   index:

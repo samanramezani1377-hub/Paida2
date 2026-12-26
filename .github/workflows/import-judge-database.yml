@@ -9,7 +9,6 @@ on:
       - "tools/import_paida_snapshot.py"
       - "tools/extract_paida_artifacts.py"
       - "migrations/0003_judge_snapshot.sql"
-      - ".github/workflows/import-judge-database.yml"
   workflow_dispatch:
     inputs:
       source_run_id:
@@ -20,7 +19,7 @@ permissions:
   actions: read
   contents: read
 concurrency:
-  group: paida2-judge-snapshot-pipeline
+  group: paida2-judge-database
   cancel-in-progress: false
 jobs:
   import:
@@ -84,15 +83,18 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/paida-source
       - uses: actions/setup-python@v5
+        if: steps.source.outputs.found == 'true'
         with:
           python-version: "3.12"
       - name: Install migration dependencies
+        if: steps.source.outputs.found == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install --yes zstd
           python3 -m pip install --upgrade pip
           python3 -m pip install "psycopg[binary]==3.2.*" "zstandard>=0.23,<1"
       - name: Extract and validate all source datasets
+        if: steps.source.outputs.found == 'true'
         run: |
           set -euo pipefail
           python3 tools/extract_paida_artifacts.py \
@@ -105,6 +107,7 @@ jobs:
             --spam-audit-dir "$RUNNER_TEMP/paida-extracted/spam-audit" \
             --source-manifest "$RUNNER_TEMP/paida-source/source-artifacts.json"
       - name: Import into isolated PostgreSQL schema and create database handoff
+        if: steps.source.outputs.found == 'true'
         id: import
         run: |
           set -euo pipefail
@@ -139,6 +142,7 @@ jobs:
           cp "$RUNNER_TEMP/paida-extracted/extracted-manifest.json" "$RUNNER_TEMP/paida2-database/"
           printf '%s\n' "$snapshot_id" > "$RUNNER_TEMP/paida2-database/snapshot-id.txt"
       - name: Upload PostgreSQL handoff for the index execution
+        if: steps.source.outputs.found == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: paida2-judge-database-${{ github.run_id }}
