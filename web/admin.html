@@ -129,6 +129,11 @@
     .backup-copy strong{display:block;font-size:12px;overflow-wrap:anywhere}
     .backup-copy span{display:block;margin-top:3px;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
     .footer-note{margin-top:30px;padding-top:16px;border-top:1px solid var(--line);color:var(--subtle);font-size:10px}
+    .trend-chart{display:flex;align-items:flex-end;gap:7px;min-height:170px;overflow-x:auto;padding:16px 2px 6px;direction:ltr}
+    .trend-column{display:flex;flex:1 0 25px;flex-direction:column;align-items:center;justify-content:flex-end;height:150px;gap:6px}
+    .trend-bar{width:13px;min-height:2px;border-radius:5px 5px 0 0;background:var(--accent);opacity:.85}
+    .trend-label{font-size:9px;color:var(--muted);white-space:nowrap;direction:ltr}
+
     @media(max-width:1100px){.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.content{padding-inline:24px}.topbar{padding-inline:24px}}
     @media(max-width:780px){
       .layout{display:block}.sidebar{position:fixed;z-index:20;right:0;top:0;width:270px;transform:translateX(105%);transition:transform .2s ease;box-shadow:var(--shadow)}
@@ -296,6 +301,9 @@
           <div class="panel">
             <div class="control-actions"><select id="analyticsDays" aria-label="بازه آمار"><option value="7">۷ روز</option><option value="30" selected>۳۰ روز</option><option value="90">۹۰ روز</option></select><button id="analyticsRefresh" class="primary-button" type="button">به‌روزرسانی</button></div>
             <div class="detail-list" style="margin-top:16px"><div class="detail-row"><span>کل جست‌وجوها</span><strong id="analyticsTotal">—</strong></div><div class="detail-row"><span>بدون نتیجه</span><strong id="analyticsZero">—</strong></div><div class="detail-row"><span>میانگین زمان پاسخ</span><strong id="analyticsLatency">—</strong></div></div>
+            <h3 style="margin-top:22px">تفکیک نوع جست‌وجو</h3>
+            <div class="table-wrap"><table><thead><tr><th>بخش</th><th>تعداد جست‌وجو</th><th>بدون نتیجه</th><th>میانگین زمان</th></tr></thead><tbody id="analyticsCategories"><tr><td colspan="4">در حال دریافت…</td></tr></tbody></table></div>
+            <h3 style="margin-top:22px">روند روزانه</h3><div id="dailyTrend" class="trend-chart" aria-label="نمودار تعداد جست‌وجو در هر روز"></div>
             <h3 style="margin-top:22px">عبارت‌های پرتکرار</h3><div class="table-wrap"><table><thead><tr><th>عبارت</th><th>تعداد</th><th>بدون نتیجه</th></tr></thead><tbody id="analyticsTerms"><tr><td colspan="3">در حال دریافت…</td></tr></tbody></table></div>
             <p class="progress-note">IP، شناسه دستگاه و User-Agent ذخیره نمی‌شود. عبارت‌های خام حداکثر ۳۰ روز نگهداری می‌شوند.</p>
           </div>
@@ -572,6 +580,29 @@
         $("analyticsTotal").textContent = number(data.searches);
         $("analyticsZero").textContent = number(data.zero_results);
         $("analyticsLatency").textContent = number(data.avg_ms) + " ms";
+        const categoryNames = { web: "وب", news: "خبر", image: "تصویر", video: "ویدئو" };
+        $("analyticsCategories").replaceChildren();
+        (data.by_category || []).forEach(item => {
+          const tr = document.createElement("tr");
+          for (const value of [categoryNames[item.category] || item.category, number(item.searches), number(item.zero_results), number(item.avg_ms) + " ms"]) {
+            const td = document.createElement("td"); td.textContent = value; tr.appendChild(td);
+          }
+          $("analyticsCategories").appendChild(tr);
+        });
+        if (!(data.by_category || []).length) $("analyticsCategories").innerHTML = '<tr><td colspan="4">داده‌ای در این بازه ثبت نشده است.</td></tr>';
+        const daily = data.daily || [];
+        const maxDaily = Math.max(1, ...daily.map(item => Number(item.searches) || 0));
+        $("dailyTrend").replaceChildren();
+        daily.forEach(item => {
+          const column = document.createElement("div"); column.className = "trend-column";
+          const bar = document.createElement("div"); bar.className = "trend-bar";
+          const count = Number(item.searches) || 0;
+          bar.style.height = Math.max(2, (count / maxDaily) * 112) + "px";
+          bar.title = item.day + " · " + number(count) + " جست‌وجو · " + number(item.zero_results) + " بدون نتیجه";
+          const label = document.createElement("span"); label.className = "trend-label"; label.textContent = item.day.slice(5);
+          column.append(bar, label); $("dailyTrend").appendChild(column);
+        });
+        if (!daily.length) $("dailyTrend").textContent = "داده‌ای در این بازه ثبت نشده است.";
         $("analyticsTerms").replaceChildren();
         (data.top_queries || []).forEach(item => {
           const tr = document.createElement("tr");
