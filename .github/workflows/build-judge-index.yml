@@ -111,6 +111,11 @@ jobs:
           free -h
           df -h "$RUNNER_TEMP"
           mkdir -p "$RUNNER_TEMP/vespa-var" "$RUNNER_TEMP/embedding-cache"
+          # Vespa runs as UID/GID 1000 inside the official image. A fresh
+          # GitHub-hosted runner creates bind-mount directories as root; without
+          # fixing ownership Vespa exits immediately while creating var/tmp.
+          sudo chown -R 1000:1000 "$RUNNER_TEMP/vespa-var"
+          sudo chmod 0755 "$RUNNER_TEMP/vespa-var"
           docker run -d --name paida2-judge-vespa --hostname vespa --privileged \
             --ulimit nofile=65535:65535 -p 8080:8080 -p 19071:19071 \
             -v "$RUNNER_TEMP/vespa-var:/opt/vespa/var" vespaengine/vespa:8.763.13
