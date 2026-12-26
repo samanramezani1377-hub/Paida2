@@ -307,19 +307,52 @@ async fn admin_status(State(state): State<ApiState>, headers: HeaderMap) -> Resp
         state.engine.index.health_components()
     );
     match stats {
-        Ok(stats) => Json(serde_json::json!({
-            "engine_running": state.engine.control.is_running(),
-            "stats": stats,
-            "health": {
+        Ok(stats) => {
+            let running = state.engine.control.is_running();
+            let health = serde_json::json!({
                 "postgres": component_health(postgres),
                 "vespa": component_health(vespa),
                 "embeddings": component_health(embeddings)
-            },
-            "backup": state.engine.backup_status(),
-            "observed_at": unix_now(),
-            "version": VERSION
-        }))
-        .into_response(),
+            });
+            let mut alerts = Vec::<serde_json::Value>::new();
+            for component in ["postgres", "vespa", "embeddings"] {
+                if health[component]["ok"] != true {
+                    alerts.push(serde_json::json!({
+                        "severity": "critical",
+                        "code": format!("{component}_unavailable"),
+                        "message": format!("اتصال سرویس {component} برقرار نیست")
+                    }));
+                }
+            }
+            if !running {
+                alerts.push(serde_json::json!({
+                    "severity": "warning", "code": "crawler_stopped",
+                    "message": "خزش متوقف است؛ جست‌وجو و ایندکسر مستقل هستند."
+                }));
+            }
+            if stats.pending_index > 10_000 {
+                alerts.push(serde_json::json!({
+                    "severity": "warning", "code": "index_backlog_high",
+                    "message": "صف انتظار ایندکس از ۱۰ هزار صفحه بیشتر شده است."
+                }));
+            }
+            if stats.retrying_queue > 1_000 {
+                alerts.push(serde_json::json!({
+                    "severity": "warning", "code": "crawl_retries_high",
+                    "message": "تعداد کارهای دارای retry از ۱۰۰۰ بیشتر شده است."
+                }));
+            }
+            Json(serde_json::json!({
+                "engine_running": running,
+                "stats": stats,
+                "health": health,
+                "alerts": alerts,
+                "resources": state.engine.resource_metrics(),
+                "backup": state.engine.backup_status(),
+                "observed_at": unix_now(),
+                "version": VERSION
+            })).into_response()
+        },
         Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
     }
 }
