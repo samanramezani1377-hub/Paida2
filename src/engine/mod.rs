@@ -223,6 +223,29 @@ impl Engine {
         files.into_iter().map(|(_, item)| item).collect()
     }
 
+
+    fn backup_file_path(&self, name: &str) -> Result<PathBuf> {
+        anyhow::ensure!(
+            name.starts_with("paida-") && name.ends_with(".dump")
+                && !name.contains('/') && !name.contains('\\\\') && !name.contains(".."),
+            "invalid backup file name"
+        );
+        let path = self.data_dir.join("backup").join(name);
+        anyhow::ensure!(path.is_file(), "backup file does not exist");
+        Ok(path)
+    }
+
+    pub async fn read_backup(&self, name: &str) -> Result<Vec<u8>> {
+        let path = self.backup_file_path(name)?;
+        Ok(tokio::fs::read(path).await?)
+    }
+
+    pub fn delete_backup(&self, name: &str) -> Result<()> {
+        let path = self.backup_file_path(name)?;
+        std::fs::remove_file(path)?;
+        Ok(())
+    }
+
     pub async fn create_backup(&self) -> Result<serde_json::Value> {
         let directory = self.data_dir.join("backup");
         std::fs::create_dir_all(&directory)?;
