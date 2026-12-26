@@ -460,7 +460,13 @@
         const stats = data.stats || {};
         const health = data.health || {};
         const backup = data.backup || {};
-        state.engineRunning = !!data.engine_running;\n        state.role = data.admin_role || "readonly";\n        const canOperate = state.role === "owner" || state.role === "admin";\n        $("startButton").hidden = !canOperate; $("stopButton").hidden = !canOperate;\n        $("backupCreate").hidden = !canOperate;\n        $("accountsNav").hidden = state.role !== "owner";\n        $("accounts").hidden = state.role !== "owner";
+        state.engineRunning = !!data.engine_running;
+        state.role = data.admin_role || "readonly";
+        const canOperate = state.role === "owner" || state.role === "admin";
+        $("startButton").hidden = !canOperate; $("stopButton").hidden = !canOperate;
+        $("backupCreate").hidden = !canOperate;
+        $("accountsNav").hidden = state.role !== "owner";
+        $("accounts").hidden = state.role !== "owner";
 
         renderHealth("postgres", health.postgres);
         renderHealth("vespa", health.vespa);
@@ -749,7 +755,8 @@
           try { sessionStorage.setItem("paida-admin-token", state.token); } catch (_) {}
           showApp();
           render(data);
-          await Promise.all([refreshAnalytics(), refreshAudit(), refreshOperational()]);\n          if (state.role === "owner") await refreshAccountsSessions();
+          await Promise.all([refreshAnalytics(), refreshAudit(), refreshOperational()]);
+          if (state.role === "owner") await refreshAccountsSessions();
           setNotice("", false);
           startPolling();
         } catch (error) {
