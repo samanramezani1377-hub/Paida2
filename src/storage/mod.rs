@@ -627,9 +627,13 @@ impl Storage {
         }
         let source = source.chars().take(80).collect::<String>();
         let message = message.chars().take(1000).collect::<String>();
-        sqlx::query("INSERT INTO service_events(level,source,message,created_at) VALUES($1,$2,$3,$4)")
+        let id: i64 = sqlx::query_scalar("INSERT INTO service_events(level,source,message,created_at) VALUES($1,$2,$3,$4) RETURNING id")
             .bind(level).bind(source).bind(message).bind(now)
-            .execute(&self.pool).await?;
+            .fetch_one(&self.pool).await?;
+        if id % 128 == 0 {
+            sqlx::query("DELETE FROM service_events WHERE created_at < $1")
+                .bind(now.saturating_sub(30 * 86_400)).execute(&self.pool).await?;
+        }
         Ok(())
     }
 
