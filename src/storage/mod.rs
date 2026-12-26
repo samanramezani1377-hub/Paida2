@@ -680,23 +680,19 @@ mod integration_tests {
         let Ok(database_url) = std::env::var("PAIDA_TEST_DATABASE_URL") else {
             return Ok(());
         };
-        let mut parsed = url::Url::parse(&database_url)?;
-        const TEST_SCHEMA: &str = "paida_test";
-        let admin_pool = PgPoolOptions::new()
-            .max_connections(1)
-            .connect(&database_url)
-            .await?;
-        sqlx::query("DROP SCHEMA paida_test CASCADE")
-            .execute(&admin_pool)
-            .await?;
-        sqlx::query("CREATE SCHEMA paida_test")
-            .execute(&admin_pool)
-            .await?;
-        parsed
-            .query_pairs_mut()
-            .append_pair("options", &format!("-csearch_path={TEST_SCHEMA}"));
-        let test_url = parsed.to_string();
-        let storage = Storage::open(&test_url).await?;
+        let parsed = url::Url::parse(&database_url)?;
+        anyhow::ensure!(
+            parsed.path().trim_end_matches('/').ends_with("_ci"),
+            "PAIDA_TEST_DATABASE_URL must point to a dedicated database ending in _ci"
+        );
+        let storage = Storage::open(&database_url).await?;
+        // CI supplies a dedicated disposable database. Reset only Paida2's tables so
+        // tests are deterministic without relying on connection-specific search_path.
+        sqlx::query(
+            "TRUNCATE TABLE links, media, pages, crawl_queue, sitemap_registry, robots, hosts, system_meta RESTART IDENTITY CASCADE"
+        )
+        .execute(storage.pool())
+        .await?;
 
         storage.ping().await?;
         storage.integrity_check().await?;
@@ -811,11 +807,6 @@ mod integration_tests {
         assert_eq!(storage.stats().await?.pages, 1);
 
         storage.pool().close().await;
-        drop(storage);
-        sqlx::query("DROP SCHEMA paida_test CASCADE")
-            .execute(&admin_pool)
-            .await?;
-        admin_pool.close().await;
         Ok(())
     }
 }
