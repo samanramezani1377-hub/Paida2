@@ -3,6 +3,7 @@ pub mod sitemap;
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -10,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use reqwest::{Client, StatusCode, redirect::Policy};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tokio::{net::lookup_host, sync::Mutex, time::sleep_until};
+use tokio::{net::lookup_host, sync::{Mutex, OwnedMutexGuard}, time::sleep_until};
 use url::Url;
 
 use crate::{
@@ -429,11 +430,32 @@ fn is_html(content_type: Option<&str>, body: &[u8]) -> bool {
         })
 }
 
+async fn acquire_host_lock(
+    locks: &Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    host: &str,
+) -> OwnedMutexGuard<()> {
+    let lock = {
+        let mut locks = locks.lock().await;
+        let lock = Arc::clone(
+            locks
+                .entry(host.to_owned())
+                .or_insert_with(|| Arc::new(Mutex::new(()))),
+        );
+        // Keep only locks currently used by a worker when the map grows large.
+        if locks.len() > 8_192 {
+            locks.retain(|_, candidate| Arc::strong_count(candidate) > 1);
+        }
+        lock
+    };
+    lock.lock_owned().await
+}
+
 pub async fn crawl_batch(
     storage: &Storage,
     fetcher: &Fetcher,
     batch_size: usize,
     throttle: &Mutex<HashMap<String, Instant>>,
+    host_locks: &Mutex<HashMap<String, Arc<Mutex<()>>>>,
 ) -> Result<usize> {
     let batch = storage.claim_due(unix_now(), batch_size).await?;
     let mut completed = 0;
@@ -452,6 +474,9 @@ pub async fn crawl_batch(
             continue;
         }
         let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+        // Serialize work per origin so concurrent workers do not stampede robots.txt
+        // or claim multiple simultaneous fetches for the same host.
+        let _host_guard = acquire_host_lock(host_locks, &host).await;
         let policy = match load_robots(storage, fetcher, &url, unix_now()).await {
             Ok(policy) => policy,
             Err(error) => {
