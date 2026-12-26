@@ -287,6 +287,13 @@ impl Engine {
         verify_token(&self.data_dir, token)
     }
 
+    pub async fn admin_actor(&self, token: &str) -> Result<String> {
+        if verify_token(&self.data_dir, token) { return Ok("owner".to_owned()); }
+        let principal = self.storage.authenticate_admin_session(&token_digest(token), unix_now()).await?;
+        Ok(principal.and_then(|value| value.get("username").and_then(serde_json::Value::as_str).map(str::to_owned))
+            .unwrap_or_else(|| "unknown".to_owned()))
+    }
+
     pub async fn admin_role(&self, token: &str) -> Result<Option<String>> {
         if verify_token(&self.data_dir, token) {
             return Ok(Some("owner".to_owned()));
