@@ -321,10 +321,27 @@ impl SearchIndex {
             if news_only && published_at.is_none() {
                 continue;
             }
-            let relevance = child
+            let mut relevance = child
                 .get("relevance")
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0) as f32;
+            // Restore Paida 1's exact-phrase bonuses on title, trusted anchors
+            // and body. Text is already normalized identically at index time.
+            let query_phrase = query_terms(raw_query).join(" ");
+            if !query_phrase.is_empty() {
+                let title_phrase = index_text(&field_string(fields, "title_display"));
+                let anchor_phrase = field_string(fields, "anchor");
+                let body_phrase = field_string(fields, "body");
+                if title_phrase.contains(&query_phrase) {
+                    relevance += 4.0;
+                }
+                if anchor_phrase.contains(&query_phrase) {
+                    relevance += 3.0;
+                }
+                if body_phrase.contains(&query_phrase) {
+                    relevance += 2.0;
+                }
+            }
             let quality = fields.get("quality").and_then(Value::as_f64).unwrap_or(0.5) as f32;
             let page_spam = fields.get("page_spam").and_then(Value::as_f64).unwrap_or(0.0) as f32;
             let page_spam_scored = fields.get("page_spam_scored").and_then(Value::as_bool).unwrap_or(false);
