@@ -5,7 +5,7 @@ from build_main_search_index import (
     legacy_spam_rank_factor,
     page_document,
 )
-from judge_text import index_text, query_terms
+from judge_text import index_stem_text, index_text, query_terms, surface_text
 
 
 class MainSearchIndexSignalTests(unittest.TestCase):
@@ -52,6 +52,8 @@ class MainSearchIndexSignalTests(unittest.TestCase):
         self.assertEqual(doc["spam_score_version"], 3)
         self.assertEqual(doc["spam_signals_version"], 2)
         self.assertIn("example", doc["domain"])
+        self.assertIn("کاربر", doc["title"].split())
+        self.assertEqual(doc["title_surface"], "کاربران")
 
     def test_persian_analyzer_keeps_surface_stem_and_compound_parts(self):
         indexed = index_text("کاربران دست‌دوم")
@@ -59,6 +61,8 @@ class MainSearchIndexSignalTests(unittest.TestCase):
             self.assertIn(term, indexed.split())
         self.assertEqual(query_terms("می‌روم"), ["میرو"])
         self.assertEqual(query_terms("می روم"), ["میرو"])
+        self.assertEqual(index_stem_text("کاربران کتاب‌ها"), "کاربر کتاب")
+        self.assertEqual(surface_text("کاربران کتاب‌ها"), "کاربران کتابها")
 
 
 if __name__ == "__main__":
