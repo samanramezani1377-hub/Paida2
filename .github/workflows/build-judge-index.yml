@@ -3,6 +3,12 @@ on:
   workflow_run:
     workflows: ["Import Judge Snapshot Database"]
     types: [completed]
+  # Rebuild the index from the latest migrated database when this workflow changes.
+  # This deliberately does not trigger source preparation or database migration.
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-judge-index.yml"
 permissions:
   actions: write
   contents: read
@@ -32,11 +38,37 @@ jobs:
       PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve reusable PostgreSQL handoff
+        id: database
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
+            run_id="${{ github.event.workflow_run.id }}"
+            name="paida2-judge-database-$run_id"
+            found=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts" --jq ".artifacts[] | select(.name==\\"$name\\" and .expired==false) | .name" | head -n1 || true)
+            if [[ -z "$found" ]]; then
+              echo "Successful database run $run_id has no reusable handoff artifact."
+              exit 1
+            fi
+          else
+            item=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts | map(select(.expired==false and (.name | startswith("paida2-judge-database-")))) | sort_by(.created_at) | last')
+            run_id=$(jq -r '.workflow_run.id // empty' <<< "$item")
+            name=$(jq -r '.name // empty' <<< "$item")
+            if [[ -z "$run_id" || -z "$name" ]]; then
+              echo "No unexpired migrated PostgreSQL handoff artifact exists."
+              exit 1
+            fi
+          fi
+          echo "Using migrated database artifact $name from run $run_id"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
       - name: Download PostgreSQL handoff
         uses: actions/download-artifact@v4
         with:
-          name: paida2-judge-database-${{ github.event.workflow_run.id }}
-          run-id: ${{ github.event.workflow_run.id }}
+          name: ${{ steps.database.outputs.name }}
+          run-id: ${{ steps.database.outputs.run_id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/snapshot
       - uses: actions/setup-python@v5
@@ -67,7 +99,26 @@ jobs:
           JUDGE_DATABASE_URL="postgresql://paida_judge_reader:$password@127.0.0.1:5432/paida2_judge" python3 tools/verify_judge_reader.py
       - name: Start Vespa and E5 inference
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          diagnostics() {
+            rc=$?
+            echo "::group::Container and runner diagnostics (exit $rc)"
+            free -h || true
+            df -h "$RUNNER_TEMP" || true
+            docker ps -a --no-trunc || true
+            for name in paida2-judge-vespa paida2-judge-embeddings; do
+              echo "===== $name inspect ====="
+              docker inspect "$name" --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}} started={{.State.StartedAt}} finished={{.State.FinishedAt}}' 2>&1 || true
+              echo "===== $name logs ====="
+              docker logs --timestamps "$name" 2>&1 | tail -n 500 || true
+            done
+            echo "::endgroup::"
+            return "$rc"
+          }
+          trap diagnostics ERR
+          echo "Runner resources before service startup:"
+          free -h
+          df -h "$RUNNER_TEMP"
           mkdir -p "$RUNNER_TEMP/vespa-var" "$RUNNER_TEMP/embedding-cache"
           docker run -d --name paida2-judge-vespa --hostname vespa --privileged \
             --ulimit nofile=65535:65535 -p 8080:8080 -p 19071:19071 \
@@ -77,14 +128,36 @@ jobs:
             ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
             --model-id intfloat/multilingual-e5-small --max-client-batch-size 32
           config=0; serving=0; embed=0
-          for attempt in $(seq 1 180); do
-            curl -fsS http://127.0.0.1:19071/state/v1/health >/dev/null && config=1 || true
-            curl -fsS http://127.0.0.1:8080/state/v1/health >/dev/null && serving=1 || true
-            curl -fsS http://127.0.0.1:8081/health >/dev/null && embed=1 || true
-            if [[ "$config" == 1 && "$serving" == 1 && "$embed" == 1 ]]; then break; fi
+          # Vespa startup and the first E5 model download can take several minutes
+          # on a fresh hosted runner. Allow up to 20 minutes and fail early on exit.
+          for attempt in $(seq 1 120); do
+            config=0; serving=0; embed=0
+            curl -fsS --max-time 5 http://127.0.0.1:19071/state/v1/health >/dev/null && config=1 || true
+            curl -fsS --max-time 5 http://127.0.0.1:8080/state/v1/health >/dev/null && serving=1 || true
+            curl -fsS --max-time 5 http://127.0.0.1:8081/health >/dev/null && embed=1 || true
+            if [[ "$config" == 1 && "$serving" == 1 && "$embed" == 1 ]]; then
+              echo "Vespa config, Vespa serving and E5 embedding endpoints are healthy."
+              docker stats --no-stream paida2-judge-vespa paida2-judge-embeddings || true
+              trap - ERR
+              exit 0
+            fi
+            for name in paida2-judge-vespa paida2-judge-embeddings; do
+              state=$(docker inspect "$name" --format '{{.State.Status}}' 2>/dev/null || echo missing)
+              if [[ "$state" != "running" ]]; then
+                echo "Container $name entered state $state before becoming healthy."
+                docker logs --timestamps "$name" 2>&1 | tail -n 500 || true
+                docker inspect "$name" --format '{{json .State}}' || true
+                exit 1
+              fi
+            done
+            if (( attempt % 6 == 0 )); then
+              echo "Waiting for services: attempt=$attempt/120 Vespa-config=$config Vespa-serving=$serving E5=$embed"
+              free -h
+            fi
             sleep 10
           done
-          test "$config" = 1 && test "$serving" = 1 && test "$embed" = 1
+          echo "Timed out waiting for Vespa/E5 health endpoints after 20 minutes."
+          exit 1
       - name: Deploy Judge Vespa application
         run: |
           set -euo pipefail
@@ -128,7 +201,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${{ github.event.workflow_run.id }}/artifacts" --jq '.artifacts[] | select(.name=="paida2-judge-database-${{ github.event.workflow_run.id }}") | .id' | head -n1)
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${{ steps.database.outputs.run_id }}/artifacts" --jq '.artifacts[] | select(.name=="${{ steps.database.outputs.name }}") | .id' | head -n1)
           if [[ -n "$id" ]]; then gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; fi
       - name: Stop temporary inference services
         if: always()
