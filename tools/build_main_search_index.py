@@ -20,7 +20,7 @@ import psycopg
 import requests
 import zstandard
 
-from judge_text import index_stem_text, index_text, surface_text
+from judge_text import index_stem_text, surface_text
 
 DIMENSION = 384
 BATCH_SIZE = 32
@@ -177,9 +177,13 @@ def page_document(row, body, embedding):
         "domain": index_stem_text(host.replace(".", " ")),
         "domain_surface": surface_text(host.replace(".", " ")),
         "domain_exact": host.removeprefix("www.").lower(),
-        "title": index_text(title), "title_display": title,
-        "description": index_text(description), "description_display": description,
-        "body": index_text(body[:100_000]), "anchor": index_text(anchor_text or ""),
+        "title": index_stem_text(title), "title_surface": surface_text(title), "title_display": title,
+        "description": index_stem_text(description),
+        "description_surface": surface_text(description), "description_display": description,
+        "body": index_stem_text(body[:100_000]),
+        "body_surface": surface_text(body[:100_000]),
+        "anchor": index_stem_text(anchor_text or ""),
+        "anchor_surface": surface_text(anchor_text or ""),
         "language": "fa" if any("\\u0600" <= ch <= "\\u06ff" for ch in body[:2000]) else "und",
         "fetched_at": int(fetched_at or 0),
         "quality": max(0.0, min(1.0, float(50.0 if quality is None else quality) / 100.0)),
@@ -292,7 +296,8 @@ def media_document(kind, media_url, page_url, host, title, description,
      checked_at, spam_signals, inbound_sites) = ranking
     fields = {
         "doc_type": "media", "url": media_url, "host": host,
-        "domain": index_text(host.replace(".", " ")),
+        "domain": index_stem_text(host.replace(".", " ")),
+        "domain_surface": surface_text(host.replace(".", " ")),
         "domain_exact": host.removeprefix("www.").lower(),
         "title": index_stem_text(title), "title_surface": surface_text(title), "title_display": title,
         "description": index_stem_text(description),
