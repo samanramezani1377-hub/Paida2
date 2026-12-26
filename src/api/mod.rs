@@ -696,8 +696,8 @@ async fn admin_resources(State(state): State<ApiState>, headers: HeaderMap) -> R
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let mut metrics = state.engine.resource_metrics();
-    metrics["adaptive_budget"] = serde_json::to_value(state.engine.adaptive_budget())
-        .unwrap_or(serde_json::Value::Null);
+    metrics["adaptive_budget"] =
+        serde_json::to_value(state.engine.adaptive_budget()).unwrap_or(serde_json::Value::Null);
     Json(metrics).into_response()
 }
 

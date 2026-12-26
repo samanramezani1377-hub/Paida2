@@ -449,13 +449,7 @@ impl Engine {
                 let engine = Arc::clone(&self);
                 let host_throttle = Arc::clone(&throttle);
                 workers.spawn(async move {
-                    crawl::crawl_batch(
-                        &engine.storage,
-                        &engine.fetcher,
-                        1,
-                        &host_throttle,
-                    )
-                    .await
+                    crawl::crawl_batch(&engine.storage, &engine.fetcher, 1, &host_throttle).await
                 });
             }
 
