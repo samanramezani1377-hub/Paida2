@@ -15,6 +15,7 @@ import shutil
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -23,6 +24,23 @@ SOURCE_REPO = "samanramezani1377-hub/Paida"
 API = f"https://api.github.com/repos/{SOURCE_REPO}"
 MEDIA_RE = re.compile(r"^paida-images-v(\d+)$")
 
+
+
+class StripCrossHostAuthorization(urllib.request.HTTPRedirectHandler):
+    """Do not forward GitHub bearer credentials to the artifact blob host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None:
+            old_host = urllib.parse.urlsplit(req.full_url).netloc
+            new_host = urllib.parse.urlsplit(newurl).netloc
+            if old_host != new_host:
+                redirected.remove_header("Authorization")
+                redirected.remove_header("authorization")
+        return redirected
+
+
+HTTP = urllib.request.build_opener(StripCrossHostAuthorization)
 
 def request(url: str, token: str | None = None):
     headers = {
@@ -33,7 +51,7 @@ def request(url: str, token: str | None = None):
     if token:
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url, headers=headers)
-    return urllib.request.urlopen(req, timeout=120)
+    return HTTP.open(req, timeout=120)
 
 
 def api_json(path: str, token: str | None):
