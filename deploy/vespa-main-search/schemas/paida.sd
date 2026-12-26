@@ -50,6 +50,9 @@ schema paida {
             indexing: index
             index: enable-bm25
         }
+        field body_preview type string {
+            indexing: summary
+        }
         field language type string {
             indexing: attribute | summary
         }
