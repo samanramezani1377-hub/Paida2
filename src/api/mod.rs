@@ -593,7 +593,7 @@ async fn admin_status(State(state): State<ApiState>, headers: HeaderMap) -> Resp
             if !running {
                 alerts.push(serde_json::json!({
                     "severity": "warning", "code": "crawler_stopped",
-                    "message": "خزش متوقف است؛ جست‌وجو و ایندکسر مستقل هستند."
+                    "message": "موتور پس‌زمینه متوقف است؛ جست‌وجو در دسترس می‌ماند اما خزش و ایندکس متوقف‌اند."
                 }));
             }
             if stats.pending_index > 10_000 {
