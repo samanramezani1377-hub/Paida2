@@ -148,6 +148,7 @@ async fn search(
         .search_with_answer(&query, offset, limit)
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let _ = state.engine.storage.record_search_event(&query, "web", results.len(), started.elapsed().as_millis(), unix_now()).await;
     Ok(Json(SearchResponse {
         query,
         page,
@@ -183,6 +184,7 @@ async fn news_search(
         .search_news_with_answer(&query, offset, limit, crate::engine::unix_now())
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let _ = state.engine.storage.record_search_event(&query, "news", results.len(), started.elapsed().as_millis(), unix_now()).await;
     Ok(Json(SearchResponse {
         query,
         page,
@@ -306,7 +308,10 @@ async fn admin_start(State(state): State<ApiState>, headers: HeaderMap) -> Respo
         return StatusCode::UNAUTHORIZED.into_response();
     }
     match state.engine.start_crawling().await {
-        Ok(()) => Json(serde_json::json!({"ok": true, "engine_running": true})).into_response(),
+        Ok(()) => {
+            let _ = state.engine.storage.record_admin_audit("crawler.start", serde_json::json!({}), unix_now()).await;
+            Json(serde_json::json!({"ok": true, "engine_running": true})).into_response()
+        },
         Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
     }
 }
@@ -316,7 +321,10 @@ async fn admin_stop(State(state): State<ApiState>, headers: HeaderMap) -> Respon
         return StatusCode::UNAUTHORIZED.into_response();
     }
     match state.engine.stop_crawling().await {
-        Ok(()) => Json(serde_json::json!({"ok": true, "engine_running": false})).into_response(),
+        Ok(()) => {
+            let _ = state.engine.storage.record_admin_audit("crawler.stop", serde_json::json!({}), unix_now()).await;
+            Json(serde_json::json!({"ok": true, "engine_running": false})).into_response()
+        },
         Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
     }
 }
