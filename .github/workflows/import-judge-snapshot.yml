@@ -52,6 +52,11 @@ jobs:
       - name: Checkout Paida2
         uses: actions/checkout@v4
 
+      - name: Install runner system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes zstd zip jq curl
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -284,6 +289,13 @@ jobs:
           sha256sum --check SHA256SUMS
           cat index-manifest.json
           ls -lh paida2-judge-snapshot.dump vespa-index.tar.zst index-manifest.json
+
+      - name: Mark this fully verified version as current
+        run: |
+          set -euo pipefail
+          link="$SNAPSHOT_STORE/.current-$GITHUB_RUN_ID"
+          ln -s "$SNAPSHOT_ID" "$link"
+          mv -Tf "$link" "$SNAPSHOT_STORE/current"
 
       - name: Upload immutable migrated snapshot backup to Paida2 Actions
         uses: actions/upload-artifact@v4

@@ -49,9 +49,11 @@ jobs:
           --health-retries 60
     env:
       PGPASSWORD: paida_judge_temp_only
+      PAIDA_DATABASE_URL: postgresql://paida:paida_judge_temp_only@127.0.0.1:5432/paida2_judge
       PAIDA_VESPA_URL: http://127.0.0.1:8080
       PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
       SNAPSHOT_STORE: ${{ inputs.snapshot_store }}
+      HF_HOME: ${{ inputs.snapshot_store }}/huggingface-cache
 
     steps:
       - name: Checkout Paida2
@@ -188,8 +190,6 @@ jobs:
           test "$embed_ok" = "1"
 
       - name: Install content Judge model (CPU) and dependencies
-        env:
-          HF_HOME: ${{ inputs.snapshot_store }}/huggingface-cache
         run: |
           python3 -m pip install --upgrade pip
           python3 -m pip install "psycopg[binary]==3.2.*" zstandard requests sentence-transformers
