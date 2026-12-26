@@ -62,33 +62,37 @@ pub fn is_known_spam_host(host: &str) -> bool {
     .any(|mark| value.contains(mark))
 }
 
+/// Input signals for Paida 1's spam rank factor.
+#[derive(Clone, Copy, Debug)]
+pub struct LegacySpamSignals<'a> {
+    pub host: &'a str,
+    pub page_spam: f32,
+    pub page_spam_scored: bool,
+    pub site_spam: f32,
+    pub page_quality: f32,
+    pub site_quality: f32,
+    pub trusted: bool,
+    pub about_subject: bool,
+}
+
 /// Paida 1 spam::rank_factor, using normalized [0,1] index attributes.
-pub fn legacy_spam_rank_factor(
-    host: &str,
-    page_spam: f32,
-    page_spam_scored: bool,
-    site_spam: f32,
-    page_quality: f32,
-    site_quality: f32,
-    trusted: bool,
-    about_subject: bool,
-) -> f32 {
-    let mut page_spam = page_spam.clamp(0.0, 1.0);
-    if !page_spam_scored && is_known_spam_host(host) {
+pub fn legacy_spam_rank_factor(signals: LegacySpamSignals<'_>) -> f32 {
+    let mut page_spam = signals.page_spam.clamp(0.0, 1.0);
+    if !signals.page_spam_scored && is_known_spam_host(signals.host) {
         page_spam = 0.95;
     }
-    if about_subject && !is_known_spam_host(host) {
+    if signals.about_subject && !is_known_spam_host(signals.host) {
         page_spam = 0.0;
     }
-    let site_spam = if trusted {
+    let site_spam = if signals.trusted {
         0.0
     } else {
-        site_spam.clamp(0.0, 1.0)
+        signals.site_spam.clamp(0.0, 1.0)
     };
     let spam = (1.0 - 0.9 * page_spam.powi(2)) * (1.0 - 0.5 * site_spam);
     let quality = 1.0
-        + 0.2 * (page_quality.clamp(0.0, 1.0) - 0.5)
-        + 0.2 * (site_quality.clamp(0.0, 1.0) - 0.5);
+        + 0.2 * (signals.page_quality.clamp(0.0, 1.0) - 0.5)
+        + 0.2 * (signals.site_quality.clamp(0.0, 1.0) - 0.5);
     (spam * quality).max(0.0)
 }
 
@@ -264,10 +268,42 @@ mod tests {
 
     #[test]
     fn legacy_spam_rank_factor_respects_trust_and_subject_queries() {
-        let penalized =
-            legacy_spam_rank_factor("ordinary.ir", 1.0, true, 1.0, 0.5, 0.5, false, false);
-        let trusted = legacy_spam_rank_factor("ordinary.ir", 1.0, true, 1.0, 0.5, 0.5, true, false);
-        let subject = legacy_spam_rank_factor("ordinary.ir", 1.0, true, 1.0, 0.5, 0.5, false, true);
+        let penalized = legacy_spam_rank_factor(LegacySpamSignals {
+            host: "ordinary.ir",
+            page_spam: 1.0,
+            page_spam_scored: true,
+            site_spam: 1.0,
+            page_quality: 0.5,
+            site_quality: 0.5,
+            trusted: false,
+            about_subject: false,
+        });
+        let trusted = legacy_spam_rank_factor(LegacySpamSignals {
+            trusted: true,
+            ..LegacySpamSignals {
+                host: "ordinary.ir",
+                page_spam: 1.0,
+                page_spam_scored: true,
+                site_spam: 1.0,
+                page_quality: 0.5,
+                site_quality: 0.5,
+                trusted: false,
+                about_subject: false,
+            }
+        });
+        let subject = legacy_spam_rank_factor(LegacySpamSignals {
+            about_subject: true,
+            ..LegacySpamSignals {
+                host: "ordinary.ir",
+                page_spam: 1.0,
+                page_spam_scored: true,
+                site_spam: 1.0,
+                page_quality: 0.5,
+                site_quality: 0.5,
+                trusted: false,
+                about_subject: false,
+            }
+        });
         assert!(trusted > penalized);
         assert!(subject > penalized);
         assert!(is_known_spam_host("promo-1xbet.example"));
