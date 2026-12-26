@@ -145,6 +145,7 @@ async fn search(
     State(state): State<ApiState>,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchResponse>, (StatusCode, String)> {
+    let _search_load = state.engine.search_load_guard();
     let _permit = state
         .search_slots
         .clone()
@@ -202,6 +203,7 @@ async fn news_search(
     State(state): State<ApiState>,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchResponse>, (StatusCode, String)> {
+    let _search_load = state.engine.search_load_guard();
     let _permit = state.news_slots.clone().try_acquire_owned().map_err(|_| {
         (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -273,6 +275,7 @@ async fn media_search(
     params: MediaParams,
     media_type: &str,
 ) -> Result<Json<MediaSearchResponse>, (StatusCode, String)> {
+    let _search_load = state.engine.search_load_guard();
     let _permit = state.media_slots.clone().try_acquire_owned().map_err(|_| {
         (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -690,7 +693,10 @@ async fn admin_resources(State(state): State<ApiState>, headers: HeaderMap) -> R
     if authorized(&state, &headers).await.is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    Json(state.engine.resource_metrics()).into_response()
+    let mut metrics = state.engine.resource_metrics();
+    metrics["adaptive_budget"] = serde_json::to_value(state.engine.adaptive_budget())
+        .unwrap_or(serde_json::Value::Null);
+    Json(metrics).into_response()
 }
 
 async fn admin_backups(State(state): State<ApiState>, headers: HeaderMap) -> Response {
