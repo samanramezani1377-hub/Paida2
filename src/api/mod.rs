@@ -69,7 +69,9 @@ fn normalize_site_filter(raw: Option<&str>) -> Result<Option<String>, String> {
         || parsed.query().is_some()
         || parsed.fragment().is_some()
     {
-        return Err("site accepts a hostname only, without a non-default port, path or credentials".into());
+        return Err(
+            "site accepts a hostname only, without a non-default port, path or credentials".into(),
+        );
     }
     let host = parsed
         .host_str()
