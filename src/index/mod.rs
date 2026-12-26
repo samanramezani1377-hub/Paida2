@@ -588,7 +588,7 @@ fn make_snippet(body: &str, query: &str) -> String {
         .min()
         .unwrap_or(0);
     let chars = body.chars().collect::<Vec<_>>();
-    let match_char = body[..match_byte].chars().count();
+    let match_char = normalized_body[..match_byte].chars().count();
     let mut start = match_char.saturating_sub(100);
     while start > 0 && !chars[start].is_whitespace() {
         start -= 1;
