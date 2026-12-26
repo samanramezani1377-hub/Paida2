@@ -268,7 +268,7 @@ mod tests {
 
     #[test]
     fn legacy_spam_rank_factor_respects_trust_and_subject_queries() {
-        let penalized = legacy_spam_rank_factor(LegacySpamSignals {
+        let base = LegacySpamSignals {
             host: "ordinary.ir",
             page_spam: 1.0,
             page_spam_scored: true,
@@ -277,32 +277,15 @@ mod tests {
             site_quality: 0.5,
             trusted: false,
             about_subject: false,
-        });
+        };
+        let penalized = legacy_spam_rank_factor(base);
         let trusted = legacy_spam_rank_factor(LegacySpamSignals {
             trusted: true,
-            ..LegacySpamSignals {
-                host: "ordinary.ir",
-                page_spam: 1.0,
-                page_spam_scored: true,
-                site_spam: 1.0,
-                page_quality: 0.5,
-                site_quality: 0.5,
-                trusted: false,
-                about_subject: false,
-            }
+            ..base
         });
         let subject = legacy_spam_rank_factor(LegacySpamSignals {
             about_subject: true,
-            ..LegacySpamSignals {
-                host: "ordinary.ir",
-                page_spam: 1.0,
-                page_spam_scored: true,
-                site_spam: 1.0,
-                page_quality: 0.5,
-                site_quality: 0.5,
-                trusted: false,
-                about_subject: false,
-            }
+            ..base
         });
         assert!(trusted > penalized);
         assert!(subject > penalized);
