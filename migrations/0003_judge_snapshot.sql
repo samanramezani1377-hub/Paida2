@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS judge_snapshot.pages (
     body_z BYTEA,
     content_hash TEXT,
     dirty BOOLEAN NOT NULL DEFAULT FALSE,
+    source_published_days BIGINT,
     published_at BIGINT,
     is_news BOOLEAN NOT NULL DEFAULT FALSE,
     outbound_links INTEGER NOT NULL DEFAULT 0,
@@ -208,7 +209,12 @@ CREATE TABLE IF NOT EXISTS judge_snapshot.media_manifest_video_changes (
 -- Preserve the latest Spam Scan audit output separately from the page scores.
 CREATE TABLE IF NOT EXISTS judge_snapshot.spam_audit_summary (
     snapshot_id TEXT PRIMARY KEY,
-    report JSONB NOT NULL
+    report JSONB NOT NULL,
+    report_markdown TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS judge_snapshot.source_table_counts (
+    source_table TEXT PRIMARY KEY,
+    row_count BIGINT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS judge_snapshot.spam_page_reviews (
     snapshot_id TEXT NOT NULL,

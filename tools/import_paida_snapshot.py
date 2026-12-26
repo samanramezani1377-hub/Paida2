@@ -127,47 +127,56 @@ def import_main_database(pg, path: Path, batch_size: int):
     counts["pages"] = total
 
     table_mappings = {
-        "hosts": ("hosts", ["host", "seed", "discovery_state", "trial_requests",
-                            "availability", "checked_at", "check_detail"]),
-        "host_links": ("host_links", ["target", "source", "last_seen"]),
-        "anchors": ("anchors", ["target", "source", "anchor_text"]),
+        "hosts": ("hosts", {"host": "host", "seed": "seed", "discovery_state": "discovery_state",
+                            "trial_requests": "trial_requests", "availability": "availability",
+                            "checked_at": "checked_at", "check_detail": "check_detail"}),
+        "host_links": ("host_links", {"target": "target", "source": "source", "last_seen": "last_seen"}),
+        "anchors": ("anchors", {"target": "target", "source": "source", "anchor_text": "text"}),
         "anchor_observations": ("anchor_observations",
-            ["target", "source_page", "source", "anchor_text", "last_seen"]),
-        "trusted_hosts": ("trusted_hosts", ["host"]),
-        "foreign_hosts": ("foreign_hosts", ["host"]),
-        "turns": ("turns", ["site", "turn"]),
-        "sitemap_runs": ("sitemap_runs", ["host", "next_fetch"]),
-        "redirect_hops": ("redirect_hops", ["url", "hops"]),
-        "robots": ("robots", ["origin", "host", "body", "fetched_at"]),
-        "index_rebuild": ("index_rebuild", ["id", "target_version", "completed_version"]),
-        "site_spam": ("site_spam", ["host", "checked", "bad"]),
-        "site_ratings": ("site_ratings", ["host", "spam", "quality", "pages", "trust", "distrust", "copied"]),
+            {"target": "target", "source_page": "source_page", "source": "source",
+             "anchor_text": "text", "last_seen": "last_seen"}),
+        "trusted_hosts": ("trusted_hosts", {"host": "host"}),
+        "foreign_hosts": ("foreign_hosts", {"host": "host"}),
+        "turns": ("turns", {"site": "site", "turn": "turn"}),
+        "sitemap_runs": ("sitemap_runs", {"host": "host", "next_fetch": "next_fetch"}),
+        "redirect_hops": ("redirect_hops", {"url": "url", "hops": "hops"}),
+        "robots": ("robots", {"origin": "origin", "host": "host", "body": "body", "fetched_at": "fetched_at"}),
+        "index_rebuild": ("index_rebuild", {"id": "id", "target_version": "target_version",
+                                             "completed_version": "completed_version"}),
+        "site_spam": ("site_spam", {"host": "host", "checked": "checked", "bad": "bad"}),
+        "site_ratings": ("site_ratings", {"host": "host", "spam": "spam", "quality": "quality",
+                                          "pages": "pages", "trust": "trust", "distrust": "distrust",
+                                          "copied": "copied"}),
     }
-    for source_table, (dest_table, dest_cols) in table_mappings.items():
+    for source_table, (dest_table, mapping) in table_mappings.items():
         if source_table not in existing:
             continue
         src_cols = set(columns(source, source_table))
-        usable = [column for column in dest_cols if column in src_cols]
-        if not usable:
+        available = {dest: source_name for dest, source_name in mapping.items()
+                     if source_name in src_cols}
+        dest_cols = list(mapping.keys())
+        select_cols = list(dict.fromkeys(available.values()))
+        if not select_cols:
             counts[source_table] = 0
             continue
-        statement = f'SELECT {", ".join(chr(34)+c+chr(34) for c in usable)} FROM "{source_table}"'
+        statement = f'SELECT {", ".join(chr(34)+c+chr(34) for c in select_cols)} FROM "{source_table}"'
         src_cur = source.execute(statement)
         total = 0
         for batch in batches(src_cur, batch_size):
             rows = []
             for source_row in batch:
-                raw = dict(zip(usable, source_row))
-                if source_table == "anchors":
-                    raw["anchor_text"] = value(raw, "text", "")
-                if source_table == "anchor_observations":
-                    raw["anchor_text"] = value(raw, "text", "")
-                rows.append(tuple(value(raw, column) for column in dest_cols))
+                raw = dict(zip(select_cols, source_row))
+                rows.append(tuple(value(raw, available.get(dest, "")) if dest in available else None
+                                   for dest in dest_cols))
             total += write_copy(pg, dest_table, dest_cols, rows)
             pg.commit()
         counts[source_table] = total
         print(f"imported {source_table}: {total:,}", flush=True)
 
+    with pg.cursor().copy("COPY judge_snapshot.source_table_counts (source_table,row_count) FROM STDIN") as copy:
+        for table_name, row_count in counts.items():
+            copy.write_row((table_name, row_count))
+    pg.commit()
     source.close()
     return counts
 
@@ -230,8 +239,7 @@ def validate_inputs(args):
             "checksum": bundle["manifest"]["checksum"],
         },
         "spam_audit": {
-            "page_review_rows": max(spam_summary.get("candidate_pages_for_manual_review", 0),
-                                    spam_summary.get("candidate_pages_for_manual_review", 0)),
+            "candidate_pages_for_manual_review": spam_summary.get("candidate_pages_for_manual_review", 0),
             "site_review_rows": spam_summary.get("site_review_rows", 0),
             "stored_pages": spam_summary.get("stored_pages", 0),
         },
@@ -291,9 +299,10 @@ def import_media_database(pg, path: Path, manifest_path: Path, batch_size: int):
 
 def import_spam_audit(pg, directory: Path, snapshot_id: str):
     summary = json.loads((directory / "summary.json").read_text(encoding="utf-8"))
+    report_markdown = (directory / "report.md").read_text(encoding="utf-8")
     pg.execute(
-        "INSERT INTO judge_snapshot.spam_audit_summary(snapshot_id, report) VALUES (%s,%s)",
-        (snapshot_id, Jsonb(summary)),
+        "INSERT INTO judge_snapshot.spam_audit_summary(snapshot_id, report, report_markdown) VALUES (%s,%s,%s)",
+        (snapshot_id, Jsonb(summary), report_markdown),
     )
     counts = {}
     for filename, table in (
@@ -342,7 +351,7 @@ def main():
             (args.snapshot_id,),
         ).fetchone()
         if existing and existing[0] == "complete":
-            if existing[1] == Jsonb(source_artifacts):
+            if existing[1] == source_artifacts:
                 print(f"snapshot {args.snapshot_id} is already imported; nothing changed")
                 return
             raise RuntimeError("snapshot ID already exists with different source artifacts")
