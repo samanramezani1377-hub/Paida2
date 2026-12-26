@@ -73,6 +73,61 @@ schema paida {
         field authority type float {
             indexing: attribute | summary
         }
+        field authority_multiplier type float {
+            indexing: attribute | summary
+        }
+        field spam_rank_factor type float {
+            indexing: attribute | summary
+        }
+        field page_spam type float {
+            indexing: attribute | summary
+        }
+        field site_spam type float {
+            indexing: attribute | summary
+        }
+        field site_quality type float {
+            indexing: attribute | summary
+        }
+        field site_trust type float {
+            indexing: attribute | summary
+        }
+        field site_distrust type float {
+            indexing: attribute | summary
+        }
+        field site_copied type float {
+            indexing: attribute | summary
+        }
+        field site_pages type long {
+            indexing: attribute | summary
+        }
+        field trusted type bool {
+            indexing: attribute | summary
+        }
+        field availability type string {
+            indexing: attribute | summary
+        }
+        field availability_checked_at type long {
+            indexing: attribute | summary
+        }
+        field inbound_sites type long {
+            indexing: attribute | summary
+        }
+        field spam_signals type array<int> {
+            indexing: attribute | summary
+        }
+        field anchor type string {
+            indexing: summary | index
+            index: enable-bm25
+        }
+        field domain type string {
+            indexing: summary | index
+            index: enable-bm25
+        }
+        field domain_exact type string {
+            indexing: summary | attribute | index
+            attribute: fast-search
+            index: enable-bm25
+        }
         field duplicate_fingerprint type long {
             indexing: attribute | summary
         }
@@ -90,9 +145,14 @@ schema paida {
         }
     }
 
+    # Paida 1 lexical field weights: title 3, description 1.5, body 1,
+    # anchors 2, domain 1.5, exact domain 12. Query-time phrase boosts and
+    # freshness are applied by the Paida2 query layer.
     rank-profile default {
         first-phase {
-            expression: bm25(title) * 2.5 + bm25(description) * 1.5 + bm25(body) + attribute(quality) * 0.25 - attribute(spam_risk) * 0.5
+            expression: bm25(title) * 3.0 + bm25(description) * 1.5
+                + bm25(body) + bm25(anchor) * 2.0
+                + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
         }
     }
 
@@ -101,7 +161,10 @@ schema paida {
             query(q_embedding) tensor<float>(x[384])
         }
         first-phase {
-            expression: bm25(title) * 2.5 + bm25(description) * 1.5 + bm25(body) + closeness(field, embedding) * 2.0 + attribute(quality) * 0.25 - attribute(spam_risk) * 0.5
+            expression: bm25(title) * 3.0 + bm25(description) * 1.5
+                + bm25(body) + bm25(anchor) * 2.0
+                + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
+                + closeness(field, embedding) * 2.0
         }
     }
 }
