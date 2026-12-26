@@ -59,6 +59,16 @@ def value(row, key, default=None):
     return default if item is None else item
 
 
+def composite_key_hash(*parts: str) -> bytes:
+    """Hash a tuple of UTF-8 strings without ambiguous concatenation."""
+    digest = hashlib.sha256()
+    for part in parts:
+        encoded = (part or "").encode("utf-8")
+        digest.update(len(encoded).to_bytes(8, "big"))
+        digest.update(encoded)
+    return digest.digest()
+
+
 def write_copy(conn, table: str, column_names: list[str], rows):
     statement = sql.SQL("COPY {}.{} ({}) FROM STDIN").format(
         sql.Identifier("judge_snapshot"),
@@ -157,7 +167,12 @@ def import_main_database(pg, path: Path, batch_size: int):
         src_cols = set(columns(source, source_table))
         available = {dest: source_name for dest, source_name in mapping.items()
                      if source_name in src_cols}
-        dest_cols = list(mapping.keys())
+        hash_keys = {
+            "host_links": ("target", "source"),
+            "anchors": ("target", "source"),
+            "anchor_observations": ("target", "source_page"),
+        }
+        dest_cols = list(mapping.keys()) + (["pair_hash"] if source_table in hash_keys else [])
         select_cols = list(dict.fromkeys(available.values()))
         if not select_cols:
             counts[source_table] = 0
@@ -169,8 +184,16 @@ def import_main_database(pg, path: Path, batch_size: int):
             rows = []
             for source_row in batch:
                 raw = dict(zip(select_cols, source_row))
-                rows.append(tuple(value(raw, available.get(dest, "")) if dest in available else None
-                                   for dest in dest_cols))
+                mapped = {
+                    dest: value(raw, source_name)
+                    for dest, source_name in available.items()
+                }
+                row_values = [mapped.get(dest) for dest in mapping]
+                if source_table in hash_keys:
+                    row_values.append(composite_key_hash(
+                        *(str(mapped[key] or "") for key in hash_keys[source_table])
+                    ))
+                rows.append(tuple(row_values))
             total += write_copy(pg, dest_table, dest_cols, rows)
             pg.commit()
         counts[source_table] = total
@@ -277,11 +300,23 @@ def import_media_database(pg, path: Path, manifest_paths: list[Path] | Path, bat
     for source_table, (dest_table, dest_cols) in mappings.items():
         if source_table not in existing:
             continue
+        key_columns = {
+            "images": ("image_url", "page_url"),
+            "videos": ("video_url", "page_url"),
+        }
+        copy_columns = dest_cols + (["pair_hash"] if source_table in key_columns else [])
         cur = source.execute(f'SELECT {", ".join(chr(34)+c+chr(34) for c in dest_cols)} FROM "{source_table}"')
         total = 0
         for batch in batches(cur, batch_size):
-            rows = [tuple(row) for row in batch]
-            total += write_copy(pg, dest_table, dest_cols, rows)
+            rows = []
+            for source_row in batch:
+                row = tuple(source_row)
+                if source_table in key_columns:
+                    row += (composite_key_hash(
+                        *(str(source_row[dest_cols.index(key)] or "") for key in key_columns[source_table])
+                    ),)
+                rows.append(row)
+            total += write_copy(pg, dest_table, copy_columns, rows)
             pg.commit()
         counts[source_table] = total
 

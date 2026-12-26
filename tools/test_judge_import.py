@@ -166,10 +166,10 @@ class SnapshotImportTests(unittest.TestCase):
         db.execute("INSERT INTO pages VALUES(?,?,?,?,?,?)",
                    ("https://example.ir/a", "example.ir", 1, 1, 1700000000, 1700600000))
         db.execute("INSERT INTO images VALUES(?,?,?,?,?,?,?,?)",
-                   ("https://cdn.example.ir/a.webp", "https://example.ir/a",
+                   ("https://cdn.example.ir/" + "i" * 1400, "https://example.ir/" + "p" * 1400,
                     "تصویر", "تصویر", 640, 480, 1700000000, 1))
         db.execute("INSERT INTO videos VALUES(?,?,?,?,?,?,?,?)",
-                   ("https://cdn.example.ir/a.mp4", "https://example.ir/a",
+                   ("https://cdn.example.ir/" + "v" * 1400, "https://example.ir/" + "q" * 1400,
                     "ویدئو", "توضیح ویدئو", "https://cdn.example.ir/thumb.jpg",
                     "00:20", 1700000000, 1))
         db.execute("INSERT INTO meta VALUES(?,?)", ("exported_change:github", "12"))
@@ -266,6 +266,16 @@ class SnapshotImportTests(unittest.TestCase):
         self.assertEqual(
             self.pg.execute("SELECT COUNT(*) FROM judge_snapshot.pages").fetchone()[0], 1
         )
+        stored_image = self.pg.execute(
+            "SELECT image_url, page_url FROM judge_snapshot.media_images"
+        ).fetchone()
+        stored_video = self.pg.execute(
+            "SELECT video_url, page_url FROM judge_snapshot.media_videos"
+        ).fetchone()
+        self.assertGreater(len(stored_image[0].encode("utf-8")), 1400)
+        self.assertGreater(len(stored_image[1].encode("utf-8")), 1400)
+        self.assertGreater(len(stored_video[0].encode("utf-8")), 1400)
+        self.assertGreater(len(stored_video[1].encode("utf-8")), 1400)
         self.assertEqual(
             self.pg.execute("SELECT COUNT(*) FROM judge_snapshot.media_images").fetchone()[0], 1
         )

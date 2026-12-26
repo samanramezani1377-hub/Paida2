@@ -71,18 +71,14 @@ CREATE TABLE IF NOT EXISTS judge_snapshot.host_links (
     target TEXT NOT NULL,
     source TEXT NOT NULL,
     last_seen BIGINT NOT NULL DEFAULT 0,
-    pair_hash BYTEA GENERATED ALWAYS AS (
-        sha256(convert_to(octet_length(convert_to(target, 'UTF8'))::text || ':' || target || source, 'UTF8'))
-    ) STORED PRIMARY KEY
+    pair_hash BYTEA NOT NULL PRIMARY KEY
 );
 CREATE INDEX IF NOT EXISTS judge_host_links_target_idx ON judge_snapshot.host_links(target);
 CREATE TABLE IF NOT EXISTS judge_snapshot.anchors (
     target TEXT NOT NULL,
     source TEXT NOT NULL,
     anchor_text TEXT NOT NULL,
-    pair_hash BYTEA GENERATED ALWAYS AS (
-        sha256(convert_to(octet_length(convert_to(target, 'UTF8'))::text || ':' || target || source, 'UTF8'))
-    ) STORED PRIMARY KEY
+    pair_hash BYTEA NOT NULL PRIMARY KEY
 );
 CREATE TABLE IF NOT EXISTS judge_snapshot.anchor_observations (
     target TEXT NOT NULL,
@@ -90,9 +86,7 @@ CREATE TABLE IF NOT EXISTS judge_snapshot.anchor_observations (
     source TEXT NOT NULL,
     anchor_text TEXT NOT NULL,
     last_seen BIGINT NOT NULL,
-    pair_hash BYTEA GENERATED ALWAYS AS (
-        sha256(convert_to(octet_length(convert_to(target, 'UTF8'))::text || ':' || target || source_page, 'UTF8'))
-    ) STORED PRIMARY KEY
+    pair_hash BYTEA NOT NULL PRIMARY KEY
 );
 CREATE TABLE IF NOT EXISTS judge_snapshot.trusted_hosts (host TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS judge_snapshot.foreign_hosts (host TEXT PRIMARY KEY);
@@ -164,9 +158,7 @@ CREATE TABLE IF NOT EXISTS judge_snapshot.media_images (
     height INTEGER,
     last_seen BIGINT NOT NULL,
     index_dirty BOOLEAN NOT NULL DEFAULT TRUE,
-    pair_hash BYTEA GENERATED ALWAYS AS (
-        sha256(convert_to(octet_length(convert_to(image_url, 'UTF8'))::text || ':' || image_url || page_url, 'UTF8'))
-    ) STORED PRIMARY KEY
+    pair_hash BYTEA NOT NULL PRIMARY KEY
 );
 CREATE INDEX IF NOT EXISTS judge_media_images_page_idx ON judge_snapshot.media_images(page_url);
 CREATE TABLE IF NOT EXISTS judge_snapshot.media_videos (
@@ -178,9 +170,7 @@ CREATE TABLE IF NOT EXISTS judge_snapshot.media_videos (
     duration TEXT NOT NULL DEFAULT '',
     last_seen BIGINT NOT NULL,
     index_dirty BOOLEAN NOT NULL DEFAULT TRUE,
-    pair_hash BYTEA GENERATED ALWAYS AS (
-        sha256(convert_to(octet_length(convert_to(video_url, 'UTF8'))::text || ':' || video_url || page_url, 'UTF8'))
-    ) STORED PRIMARY KEY
+    pair_hash BYTEA NOT NULL PRIMARY KEY
 );
 CREATE INDEX IF NOT EXISTS judge_media_videos_page_idx ON judge_snapshot.media_videos(page_url);
 CREATE TABLE IF NOT EXISTS judge_snapshot.media_source_meta (
