@@ -20,6 +20,17 @@ const MIN_SCORE: f32 = 0.68;
 const AMBIGUITY_MARGIN: f32 = 0.045;
 const MAX_SOURCES: usize = 3;
 
+const QUESTION_MARKERS: &[&str] = &[
+    "چیست", "چیه", "کیست", "کجاست", "چند", "کدام", "چرا", "چگونه", "چطور", "چقدر",
+    "چه کسی", "چه زمانی",
+];
+
+const FACT_QUERY_TERMS: &[&str] = &[
+    "پایتخت", "جمعیت", "مساحت", "قیمت", "تاریخ", "سال", "ارتفاع", "عمق",
+    "فاصله", "وزن", "سرعت", "مدیرعامل", "بنیانگذار", "مخترع", "نویسنده",
+    "تولد", "وفات", "درصد", "نرخ", "طول", "عرض", "معنی", "تعریف",
+];
+
 const STOP_WORDS: &[&str] = &[
     "چی",
     "چیست",
@@ -31,6 +42,10 @@ const STOP_WORDS: &[&str] = &[
     "چند",
     "چگونه",
     "چطور",
+    "کیست",
+    "کدام",
+    "چقدر",
+    "چرا",
     "آیا",
     "کسی",
     "زمانی",
@@ -86,8 +101,16 @@ struct Candidate {
 
 /// Avoid the extra context lookup for broad or one-word searches.
 pub fn should_try_answer(query: &str) -> bool {
+    let normalized = query.trim().to_lowercase();
+    let explicit_question = normalized.contains('?')
+        || normalized.contains('؟')
+        || QUESTION_MARKERS.iter().any(|marker| normalized.contains(marker));
+    let fact_lookup = query_terms(query)
+        .iter()
+        .any(|term| FACT_QUERY_TERMS.contains(&term.as_str()));
     let count = meaningful_query_terms(query).len();
-    (2..=MAX_QUERY_TERMS).contains(&count)
+
+    (explicit_question || fact_lookup) && (2..=MAX_QUERY_TERMS).contains(&count)
 }
 
 /// Select a short sentence with strong query coverage and no equally strong conflict.
@@ -103,9 +126,7 @@ pub fn extract_direct_answer(query: &str, pages: &[PageText]) -> Option<DirectAn
             continue;
         }
         let content = format!("{}\n{}", page.description, page.body);
-        for fragment in
-            content.split(|ch: char| matches!(ch, '.' | '!' | '?' | '؟' | '؛' | '\n' | '\r'))
-        {
+        for fragment in content.split(['.', '!', '?', '؟', '؛', '\n', '\r']) {
             let sentence = normalize_space(fragment);
             let length = sentence.chars().count();
             if !(MIN_SENTENCE_CHARS..=MAX_SENTENCE_CHARS).contains(&length) {
@@ -266,6 +287,14 @@ mod tests {
     fn skips_single_word_queries() {
         assert!(!should_try_answer("ژاپن"));
         assert!(should_try_answer("پایتخت ژاپن چیست؟"));
+    }
+
+    #[test]
+    fn only_question_like_or_fact_queries_trigger_answer_lookup() {
+        assert!(should_try_answer("پایتخت ژاپن"));
+        assert!(should_try_answer("قیمت خودرو چیست؟"));
+        assert!(!should_try_answer("ژاپن ترکیه"));
+        assert!(!should_try_answer("تاریخچه ژاپن"));
     }
 
     #[test]

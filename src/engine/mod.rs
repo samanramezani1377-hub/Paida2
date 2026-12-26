@@ -107,12 +107,20 @@ impl Engine {
             .take(5)
             .map(|hit| hit.url.clone())
             .collect::<Vec<_>>();
-        match self.storage.answer_pages(&urls).await {
-            Ok(pages) => extract_direct_answer(query, &pages),
-            Err(error) => {
+        match tokio::time::timeout(Duration::from_millis(500), self.storage.answer_pages(&urls))
+            .await
+        {
+            Ok(Ok(pages)) => extract_direct_answer(query, &pages),
+            Ok(Err(error)) => {
                 tracing::warn!(
                     error = %error,
                     "direct-answer lookup failed; preserving normal search results"
+                );
+                None
+            }
+            Err(_) => {
+                tracing::warn!(
+                    "direct-answer lookup timed out; preserving normal search results"
                 );
                 None
             }
