@@ -597,10 +597,13 @@ impl Storage {
             .bind(cutoff).fetch_all(&self.pool).await?;
         let top = sqlx::query("SELECT query, COUNT(*) AS count, COUNT(*) FILTER(WHERE results_count=0) AS zero_results FROM search_events WHERE created_at >= $1 GROUP BY query ORDER BY count DESC, query LIMIT 20")
             .bind(cutoff).fetch_all(&self.pool).await?;
+        let categories = sqlx::query("SELECT category,COUNT(*) AS searches,COUNT(*) FILTER(WHERE results_count=0) AS zero_results,COALESCE(AVG(elapsed_ms),0)::BIGINT AS avg_ms FROM search_events WHERE created_at >= $1 GROUP BY category ORDER BY category")
+            .bind(cutoff).fetch_all(&self.pool).await?;
         let daily = daily.into_iter().map(|r| Ok(serde_json::json!({"day":r.try_get::<String,_>("day")?,"searches":r.try_get::<i64,_>("searches")?,"zero_results":r.try_get::<i64,_>("zero_results")?}))).collect::<Result<Vec<_>>>()?;
         let top = top.into_iter().map(|r| Ok(serde_json::json!({"query":r.try_get::<String,_>("query")?,"count":r.try_get::<i64,_>("count")?,"zero_results":r.try_get::<i64,_>("zero_results")?}))).collect::<Result<Vec<_>>>()?;
+        let categories = categories.into_iter().map(|r| Ok(serde_json::json!({"category":r.try_get::<String,_>("category")?,"searches":r.try_get::<i64,_>("searches")?,"zero_results":r.try_get::<i64,_>("zero_results")?,"avg_ms":r.try_get::<i64,_>("avg_ms")?}))).collect::<Result<Vec<_>>>()?;
         Ok(
-            serde_json::json!({"days":days,"searches":totals.try_get::<i64,_>("searches")?,"zero_results":totals.try_get::<i64,_>("zero_results")?,"avg_ms":totals.try_get::<i64,_>("avg_ms")?,"daily":daily,"top_queries":top}),
+            serde_json::json!({"days":days,"searches":totals.try_get::<i64,_>("searches")?,"zero_results":totals.try_get::<i64,_>("zero_results")?,"avg_ms":totals.try_get::<i64,_>("avg_ms")?,"daily":daily,"by_category":categories,"top_queries":top}),
         )
     }
 
