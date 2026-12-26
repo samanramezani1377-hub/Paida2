@@ -194,12 +194,15 @@ impl Storage {
         if pages.is_empty() {
             return Ok(());
         }
-        let urls = pages.iter().map(|page| page.url.clone()).collect::<Vec<_>>();
+        let urls = pages
+            .iter()
+            .map(|page| page.url.clone())
+            .collect::<Vec<_>>();
         let revisions = pages.iter().map(|page| page.revision).collect::<Vec<_>>();
         sqlx::query(
             "UPDATE pages AS p SET indexed_at=$1
              FROM unnest($2::text[], $3::bigint[]) AS pending(url, revision)
-             WHERE p.url=pending.url AND p.revision=pending.revision"
+             WHERE p.url=pending.url AND p.revision=pending.revision",
         )
         .bind(indexed_at)
         .bind(urls)
@@ -251,7 +254,7 @@ impl Storage {
         sqlx::query(
             "UPDATE media AS m SET indexed_at=$1
              FROM unnest($2::bigint[], $3::bigint[]) AS pending(id, revision)
-             WHERE m.id=pending.id AND m.revision=pending.revision"
+             WHERE m.id=pending.id AND m.revision=pending.revision",
         )
         .bind(indexed_at)
         .bind(ids)
@@ -440,11 +443,13 @@ impl Storage {
             .execute(&mut *tx)
             .await?;
         }
-        sqlx::query("UPDATE media SET active=FALSE,indexed_at=NULL,revision=revision+1
-             WHERE page_url=$1 AND (active=TRUE OR indexed_at IS NOT NULL)")
-            .bind(source_url)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE media SET active=FALSE,indexed_at=NULL,revision=revision+1
+             WHERE page_url=$1 AND (active=TRUE OR indexed_at IS NOT NULL)",
+        )
+        .bind(source_url)
+        .execute(&mut *tx)
+        .await?;
         for item in media {
             if item.media_type != "image" && item.media_type != "video" {
                 continue;
@@ -799,7 +804,11 @@ mod integration_tests {
             .await?;
         storage.mark_indexed(&page_snapshot_v1, now).await?;
         let page_snapshot_v2 = storage.pending_pages(10).await?;
-        assert_eq!(page_snapshot_v2.len(), 1, "stale page acknowledgement must not clear a newer revision");
+        assert_eq!(
+            page_snapshot_v2.len(),
+            1,
+            "stale page acknowledgement must not clear a newer revision"
+        );
         assert!(page_snapshot_v2[0].revision > page_snapshot_v1[0].revision);
         storage.mark_indexed(&page_snapshot_v2, now + 1).await?;
         assert!(storage.pending_pages(10).await?.is_empty());
@@ -826,24 +835,34 @@ mod integration_tests {
             .await?;
         let media_snapshot_v1 = storage.pending_media(10).await?;
         assert_eq!(media_snapshot_v1.len(), 1);
-        storage.save_edges(
-            &page_url,
-            &[],
-            &[MediaRecord {
-                url: format!("{base}image.png"),
-                media_type: "image".into(),
-                title: "updated synthetic image".into(),
-                description: "updated fixture".into(),
-                width: Some(640),
-                height: Some(480),
-            }],
-            now + 2,
-        ).await?;
-        storage.mark_media_indexed(&media_snapshot_v1, now + 3).await?;
+        storage
+            .save_edges(
+                &page_url,
+                &[],
+                &[MediaRecord {
+                    url: format!("{base}image.png"),
+                    media_type: "image".into(),
+                    title: "updated synthetic image".into(),
+                    description: "updated fixture".into(),
+                    width: Some(640),
+                    height: Some(480),
+                }],
+                now + 2,
+            )
+            .await?;
+        storage
+            .mark_media_indexed(&media_snapshot_v1, now + 3)
+            .await?;
         let media_snapshot_v2 = storage.pending_media(10).await?;
-        assert_eq!(media_snapshot_v2.len(), 1, "stale media acknowledgement must not clear a newer revision");
+        assert_eq!(
+            media_snapshot_v2.len(),
+            1,
+            "stale media acknowledgement must not clear a newer revision"
+        );
         assert!(media_snapshot_v2[0].revision > media_snapshot_v1[0].revision);
-        storage.mark_media_indexed(&media_snapshot_v2, now + 4).await?;
+        storage
+            .mark_media_indexed(&media_snapshot_v2, now + 4)
+            .await?;
         assert!(storage.pending_media(10).await?.is_empty());
 
         storage
