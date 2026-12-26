@@ -89,7 +89,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/snapshot"
-          cp "$RUNNER_TEMP/snapshot/source-dataset.dump" "$RUNNER_TEMP/snapshot/source-dataset.dump"
+          cp "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump" "$RUNNER_TEMP/snapshot/source-dataset.dump"
           docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
             psql -h 127.0.0.1 -U paida -d paida2_search_index -v ON_ERROR_STOP=1 \
             -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='paida_snapshot_reader') THEN CREATE ROLE paida_snapshot_reader NOLOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF; END \$\$;"
@@ -102,8 +102,8 @@ jobs:
             -c "GRANT USAGE ON SCHEMA judge_snapshot TO paida_snapshot_reader; GRANT SELECT ON ALL TABLES IN SCHEMA judge_snapshot TO paida_snapshot_reader; ALTER ROLE paida_snapshot_reader SET default_transaction_read_only=on;"
           password=$(python3 tools/create_search_index_reader.py)
           echo "::add-mask::$password"
-          echo "PAIDA_DATABASE_URL=postgresql://paida_judge_reader:$password@127.0.0.1:5432/paida2_judge" >> "$GITHUB_ENV"
-          PAIDA_DATABASE_URL="postgresql://paida_judge_reader:$password@127.0.0.1:5432/paida2_judge" python3 tools/verify_search_index_reader.py
+          echo "PAIDA_DATABASE_URL=postgresql://paida_search_index_reader:$password@127.0.0.1:5432/paida2_search_index" >> "$GITHUB_ENV"
+          PAIDA_DATABASE_URL="postgresql://paida_search_index_reader:$password@127.0.0.1:5432/paida2_search_index" python3 tools/verify_search_index_reader.py
       - name: Start Vespa and E5 inference
         run: |
           set -Eeuo pipefail
