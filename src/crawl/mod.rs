@@ -433,7 +433,7 @@ pub async fn crawl_batch(
     storage: &Storage,
     fetcher: &Fetcher,
     batch_size: usize,
-    throttle: &mut HashMap<String, Instant>,
+    throttle: &Mutex<HashMap<String, Instant>>,
 ) -> Result<usize> {
     let batch = storage.claim_due(unix_now(), batch_size).await?;
     let mut completed = 0;
@@ -452,10 +452,6 @@ pub async fn crawl_batch(
             continue;
         }
         let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
-        if let Some(next) = throttle.get(&host).copied() {
-            sleep_until(next.into()).await;
-        }
-
         let policy = match load_robots(storage, fetcher, &url, unix_now()).await {
             Ok(policy) => policy,
             Err(error) => {
@@ -469,7 +465,16 @@ pub async fn crawl_batch(
                 continue;
             }
         };
-        throttle.insert(host.clone(), Instant::now() + policy.delay);
+        // Reserve a per-host request slot atomically. Multiple workers can operate
+        // concurrently, but their request start times still respect robots crawl-delay.
+        let request_start = {
+            let mut gates = throttle.lock().await;
+            let now = Instant::now();
+            let start = gates.get(&host).copied().unwrap_or(now).max(now);
+            gates.insert(host.clone(), start + policy.delay);
+            start
+        };
+        sleep_until(request_start.into()).await;
 
         // Respect sitemap declarations. When absent, probe the two common index locations once.
         let mut sitemap_urls = policy.sitemaps.clone();
