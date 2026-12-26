@@ -119,6 +119,36 @@ def query_terms(text: str) -> list[str]:
     return [term for term in (_stem(word) for word in _words(text)) if term]
 
 
+def index_stem_text(text: str) -> str:
+    """Canonical stems and compound parts, excluding separately boosted surfaces."""
+    result = []
+    seen = set()
+    for word in _words(text):
+        stem = _stem(word)
+        if stem and stem not in seen:
+            seen.add(stem)
+            result.append(stem)
+        if ZWNJ in word:
+            for part in word.split(ZWNJ):
+                if not part or part in PREFIXES or part in SUFFIXES or part in seen:
+                    continue
+                seen.add(part)
+                result.append(part)
+    return " ".join(result)
+
+
+def surface_text(text: str) -> str:
+    """Surface forms that differ from their canonical stem; ranked at 1.5x."""
+    result = []
+    seen = set()
+    for word in _words(text):
+        joined = word.replace(ZWNJ, "")
+        if joined and joined != _stem(word) and joined not in seen:
+            seen.add(joined)
+            result.append(joined)
+    return " ".join(result)
+
+
 def index_text(text: str) -> str:
     result: list[str] = []
     seen: set[str] = set()
