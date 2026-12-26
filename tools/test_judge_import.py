@@ -111,8 +111,11 @@ class SnapshotImportTests(unittest.TestCase):
                    ("example.ir", 1, 0, 0, "available", 1700000000, "ok"))
         db.execute("INSERT INTO host_links VALUES(?,?,?)",
                    ("target.ir", "example.ir", 1700000000))
+        # Long composite URL keys used to exceed PostgreSQL's B-tree entry limit.
+        long_target = "https://target.ir/" + ("t" * 1400)
+        long_source = "https://source.ir/" + ("s" * 1400)
         db.execute("INSERT INTO anchors VALUES(?,?,?)",
-                   ("https://target.ir/", "example.ir", "عبارت لینک"))
+                   (long_target, long_source, "عبارت لینک طولانی"))
         db.execute("INSERT INTO anchor_observations VALUES(?,?,?,?,?)",
                    ("https://target.ir/", "https://example.ir/a", "example.ir", "عبارت", 1700000000))
         db.execute("INSERT INTO trusted_hosts VALUES(?)", ("example.ir",))
@@ -242,6 +245,12 @@ class SnapshotImportTests(unittest.TestCase):
         self.assertEqual(main_counts["pages"], 1)
         self.assertEqual(main_counts["index_tombstones"], 1)
         self.assertEqual(main_counts["news_backfill"], 1)
+        self.assertEqual(
+            self.pg.execute(
+                "SELECT octet_length(target), octet_length(source) FROM judge_snapshot.anchors"
+            ).fetchone(),
+            (len(long_target.encode("utf-8")), len(long_source.encode("utf-8"))),
+        )
         self.assertEqual(media_counts["pages"], 1)
         self.assertEqual(media_counts["images"], 1)
         self.assertEqual(media_counts["videos"], 1)

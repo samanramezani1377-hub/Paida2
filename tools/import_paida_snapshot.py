@@ -286,8 +286,12 @@ def import_media_database(pg, path: Path, manifest_paths: list[Path] | Path, bat
         counts[source_table] = total
 
     manifest_counts = {}
+    total_manifest_records = 0
+    total_manifest_videos = 0
     for manifest_path in manifest_paths:
         bundle = verify_media_manifest(manifest_path)
+        total_manifest_records += len(bundle.get("records", []))
+        total_manifest_videos += len(bundle.get("videos", []))
         header = bundle["manifest"]
         with pg.cursor().copy(
             "COPY judge_snapshot.media_manifest "
@@ -307,6 +311,9 @@ def import_media_database(pg, path: Path, manifest_paths: list[Path] | Path, bat
             pg.commit()
             manifest_counts[f"v{header['version']}_{field}"] = len(values)
     counts["manifest_versions"] = len(manifest_paths)
+    # Stable aggregate keys are consumed by CI and downstream snapshot summaries.
+    counts["manifest_records"] = total_manifest_records
+    counts["manifest_videos"] = total_manifest_videos
     counts.update(manifest_counts)
     source.close()
     return counts
