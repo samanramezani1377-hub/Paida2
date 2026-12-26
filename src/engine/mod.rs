@@ -10,7 +10,7 @@ use tokio::time;
 use tracing::{error, info};
 
 use crate::{
-    admin::{EngineControl, verify_token},
+    admin::{EngineControl, token_digest, verify_token},
     answer::{DirectAnswer, extract_direct_answer, should_try_answer},
     crawl::{self, FetchLimits, Fetcher},
     index::{SearchHit, SearchIndex},
@@ -285,6 +285,18 @@ impl Engine {
 
     pub fn admin_authorized(&self, token: &str) -> bool {
         verify_token(&self.data_dir, token)
+    }
+
+    pub async fn admin_role(&self, token: &str) -> Result<Option<String>> {
+        if verify_token(&self.data_dir, token) {
+            return Ok(Some("owner".to_owned()));
+        }
+        if token.len() < 32 || token.len() > 256 {
+            return Ok(None);
+        }
+        let principal = self.storage
+            .authenticate_admin_session(&token_digest(token), unix_now()).await?;
+        Ok(principal.and_then(|value| value.get("role").and_then(serde_json::Value::as_str).map(str::to_owned)))
     }
 
     /// The indexer is asynchronous and independent of the crawler's lifecycle.
