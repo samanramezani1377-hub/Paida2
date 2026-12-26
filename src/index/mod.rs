@@ -272,7 +272,7 @@ impl SearchIndex {
         });
         if let Some(site) = site_filter {
             request["site"] = json!(site);
-            request["site_regex"] = json!(format!(r".*\\.{}$", site.replace('.', r"\\.")));
+            request["site_regex"] = json!(format!(r".*\.{}$", site.replace('.', r"\.")));
         }
         let value = self.query(request).await?;
         let mut seen = Vec::<u64>::new();
