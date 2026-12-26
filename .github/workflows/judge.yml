@@ -12,7 +12,7 @@ on:
       snapshot_store:
         description: "Persistent directory containing imported snapshot versions"
         required: true
-        default: /srv/paida2/judge-snapshots
+        default: /srv/paida2/main-search-indexes
         type: string
       snapshot_id:
         description: "Optional exact imported snapshot ID; blank uses current/latest"
@@ -73,25 +73,25 @@ jobs:
           fi
           if [[ -z "$snapshot_id" ]]; then
             artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | \
-              jq -c '[.artifacts[] | select(.name | startswith("paida2-judge-snapshot-")) | select(.expired==false)] | sort_by(.created_at) | last')
+              jq -c '[.artifacts[] | select(.name | startswith("paida2-main-search-index-")) | select(.expired==false)] | sort_by(.created_at) | last')
             [[ -n "$artifact" && "$artifact" != "null" ]] || {
-              echo "No imported Judge snapshot exists. Run Import Judge Snapshot first." >&2
+              echo "No primary search-index bundle exists. Run Build Main Search Index first." >&2
               exit 1
             }
             artifact_name=$(jq -r '.name' <<<"$artifact")
-            snapshot_id="${artifact_name#paida2-judge-snapshot-}"
+            snapshot_id="${artifact_name#paida2-main-search-index-}"
           fi
 
           local_path="$SNAPSHOT_STORE/$snapshot_id"
-          if [[ -s "$local_path/paida2-judge-snapshot.dump" && -s "$local_path/vespa-index.tar.zst" ]]; then
+          if [[ -s "$local_path/source-dataset.dump" && -s "$local_path/vespa-index.tar.zst" ]]; then
             echo "local=true" >> "$GITHUB_OUTPUT"
             echo "run_id=" >> "$GITHUB_OUTPUT"
           else
             artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | \
-              jq -c --arg name "paida2-judge-snapshot-$snapshot_id" \
+              jq -c --arg name "paida2-main-search-index-$snapshot_id" \
               '[.artifacts[] | select(.name==$name) | select(.expired==false)] | sort_by(.created_at) | last')
             [[ -n "$artifact" && "$artifact" != "null" ]] || {
-              echo "Snapshot $snapshot_id is not present on local disk or as a non-expired artifact." >&2
+              echo "Main search-index bundle $snapshot_id is not present on local disk or as a non-expired artifact." >&2
               exit 1
             }
             echo "local=false" >> "$GITHUB_OUTPUT"
@@ -104,7 +104,7 @@ jobs:
         if: steps.snapshot.outputs.local != 'true'
         uses: actions/download-artifact@v4
         with:
-          name: paida2-judge-snapshot-${{ steps.snapshot.outputs.id }}
+          name: paida2-main-search-index-${{ steps.snapshot.outputs.id }}
           run-id: ${{ steps.snapshot.outputs.run_id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/paida2-judge-snapshot
@@ -120,7 +120,7 @@ jobs:
           fi
           cd "$path"
           sha256sum --check SHA256SUMS
-          test -s paida2-judge-snapshot.dump
+          test -s source-dataset.dump
           test -s vespa-index.tar.zst
           test -s index-manifest.json
           cat index-manifest.json
@@ -145,7 +145,7 @@ jobs:
             postgres:19 \
             pg_restore -h 127.0.0.1 -U paida -d paida2_judge \
               --exit-on-error --no-owner --no-acl \
-              /snapshot/paida2-judge-snapshot.dump
+              /snapshot/source-dataset.dump
           docker run --rm --network host \
             -e PGPASSWORD="$PGPASSWORD" postgres:19 \
             psql -h 127.0.0.1 -U paida -d paida2_judge -v ON_ERROR_STOP=1 \
