@@ -150,7 +150,12 @@ def main():
     parser.add_argument("--plan-only", action="store_true")
     parser.add_argument("--manifest-out", type=Path, default=Path("source-artifacts/source-artifacts.json"))
     args = parser.parse_args()
-    token = os.environ.get("PAIDA_SOURCE_READ_TOKEN") or os.environ.get("GH_TOKEN")
+    token = os.environ.get("PAIDA_SOURCE_READ_TOKEN")
+    if not token:
+        raise RuntimeError(
+            "Missing PAIDA_SOURCE_READ_TOKEN. Add a fine-grained PAT secret with "
+            "read-only Actions access to the source repository Paida."
+        )
     plan = latest_artifacts(token)
     artifacts = plan["artifacts"]
     print("Selected latest successful source artifacts:")
@@ -173,13 +178,14 @@ def main():
             "and at least 150 GiB free SSD. Standard GitHub-hosted Ubuntu runners have 14 GiB SSD "
             "and cannot hold this source dataset plus PostgreSQL/Vespa."
         )
+    args.manifest_out.parent.mkdir(parents=True, exist_ok=True)
+    args.manifest_out.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
     if args.plan_only:
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return
     args.output_dir.mkdir(parents=True, exist_ok=True)
     for key, artifact in list(artifacts.items()):
         artifacts[key] = download(artifact, args.output_dir, token)
-    args.manifest_out.parent.mkdir(parents=True, exist_ok=True)
     args.manifest_out.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"source manifest: {args.manifest_out}")
 
