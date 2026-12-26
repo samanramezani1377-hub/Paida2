@@ -163,7 +163,7 @@ jobs:
             --snapshot-id "$SNAPSHOT_ID" \
             --main-db "$RUNNER_TEMP/paida-extracted/main/paida.db" \
             --media-db "$RUNNER_TEMP/paida-extracted/media/images.db" \
-            --media-manifest "$RUNNER_TEMP/paida-extracted/media/manifest.json" \
+            --media-manifest "$RUNNER_TEMP"/paida-extracted/media/manifests/*.json \
             --spam-audit-dir "$RUNNER_TEMP/paida-extracted/spam-audit" \
             --source-manifest "$SNAPSHOT_DIR/source-artifacts.json"
 

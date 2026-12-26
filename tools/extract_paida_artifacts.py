@@ -101,7 +101,7 @@ def main():
         "extracted_files": {
             "main_database": {"path": str(main_db), **main_info},
             "media_database": {"path": str(media_db), **media_info},
-            "media_manifest": {"path": str(media_manifest_path), **media_manifest_info},
+            "media_manifests": media_manifest_infos,
             "spam_audit": {
                 name: {"path": str(spam_dir / name), **meta}
                 for name, meta in spam_files.items()
