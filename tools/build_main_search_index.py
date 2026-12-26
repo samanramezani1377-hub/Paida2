@@ -280,6 +280,42 @@ def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decomp
     return processed
 
 
+def media_document(kind, media_url, page_url, host, title, description,
+                   thumbnail_url, width, height, duration, embedding, ranking):
+    title, description = title or "", description or ""
+    host = host or (urlparse(page_url).hostname or "")
+    (page_spam, page_quality, site_spam, site_quality, site_trust,
+     site_distrust, site_copied, site_pages, trusted, availability,
+     checked_at, spam_signals, inbound_sites) = ranking
+    fields = {
+        "doc_type": "media", "url": media_url, "host": host,
+        "domain": index_text(host.replace(".", " ")),
+        "domain_exact": host.removeprefix("www.").lower(),
+        "title": index_text(title), "title_display": title,
+        "description": index_text(description), "description_display": description,
+        "body": "", "anchor": "",
+        "language": "fa" if any("\\u0600" <= ch <= "\\u06ff" for ch in title + description) else "und",
+        "page_url": page_url, "media_type": kind, "active": True,
+        "quality": max(0.0, min(1.0, float(page_quality or 0) / 100.0)),
+        "spam_risk": max(0.0, min(1.0, float(page_spam or 0) / 100.0)),
+        "embedding": {"values": embedding},
+    }
+    fields.update(ranking_fields(
+        host, page_spam, page_quality, site_spam, site_quality, site_trust,
+        site_distrust, site_copied, site_pages, trusted, availability,
+        checked_at, spam_signals, inbound_sites,
+    ))
+    if width is not None:
+        fields["width"] = int(width)
+    if height is not None:
+        fields["height"] = int(height)
+    if thumbnail_url:
+        fields["thumbnail_url"] = thumbnail_url
+    if duration:
+        fields["duration"] = str(duration)
+    return {"fields": fields}
+
+
 def run_media_kind(conn, session, vespa_url, embedding_url, kind,
                    query, state_path, state, decompressor):
     key_name = f"{kind}s_last_key"
@@ -302,9 +338,10 @@ def run_media_kind(conn, session, vespa_url, embedding_url, kind,
             vectors = embed_batch(session, embedding_url, texts)
             futures = []
             for row, vector in zip(rows, vectors):
+                ranking = tuple(row[9:22])
                 doc = media_document(
                     kind, row[0], row[1], row[2], row[3], row[4],
-                    row[5], row[6], row[7], row[8], vector
+                    row[5], row[6], row[7], row[8], vector, ranking
                 )
                 media_key = f"{kind}\n{row[1]}\n{row[0]}"
                 futures.append(pool.submit(
@@ -329,19 +366,44 @@ def run_media_kind(conn, session, vespa_url, embedding_url, kind,
 
 
 def run_media(conn, session, vespa_url, embedding_url, state_path, state):
-    image_query = """
-        SELECT i.image_url,i.page_url,COALESCE(p.host,''),i.title,i.alt,
-               '',i.width,i.height,''
+    ranking_select = """
+        COALESCE(pg.spam_score,0),COALESCE(pg.quality_score,50),
+        COALESCE(sr.spam,0),COALESCE(sr.quality,50),COALESCE(sr.trust,0),
+        COALESCE(sr.distrust,0),COALESCE(sr.copied,0),COALESCE(sr.pages,0),
+        EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th
+               WHERE th.host IN (COALESCE(mc.host,''),'www.' || COALESCE(mc.host,''))),
+        COALESCE(h.availability,'unchecked'),h.checked_at,encode(pg.signals,'hex'),
+        (SELECT COUNT(DISTINCT hl.source) FROM judge_snapshot.host_links hl
+         WHERE hl.target IN (COALESCE(mc.host,''),'www.' || COALESCE(mc.host,''))
+           AND hl.last_seen >= EXTRACT(EPOCH FROM NOW())::bigint - 15552000
+           AND (EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th WHERE th.host=hl.source)
+                OR EXISTS(SELECT 1 FROM judge_snapshot.site_ratings sr2
+                          WHERE sr2.host=CASE WHEN hl.source LIKE 'www.%'
+                               THEN substring(hl.source from 5) ELSE hl.source END
+                            AND sr2.spam < 25))
+           AND lower(hl.source) !~ '(backlink|1xbet|xborobet|shartbandi|onlinecasino|viagra|cialis|levitra|baclofen|cymbalta|tramadol|canadianpharm|withoutdoctor|withoutprescription)')
+    """
+    joins = """
+        LEFT JOIN judge_snapshot.media_crawl_pages mc ON mc.url={page_url}
+        LEFT JOIN judge_snapshot.pages pg ON pg.url={page_url}
+        LEFT JOIN judge_snapshot.site_ratings sr
+          ON sr.host=CASE WHEN mc.host LIKE 'www.%' THEN substring(mc.host from 5) ELSE mc.host END
+        LEFT JOIN judge_snapshot.hosts h
+          ON h.host=CASE WHEN mc.host LIKE 'www.%' THEN substring(mc.host from 5) ELSE mc.host END
+    """
+    image_query = f"""
+        SELECT i.image_url,i.page_url,COALESCE(mc.host,''),i.title,i.alt,
+               '',i.width,i.height,'',{ranking_select}
         FROM judge_snapshot.media_images i
-        LEFT JOIN judge_snapshot.media_crawl_pages p ON p.url=i.page_url
+        {joins.format(page_url='i.page_url')}
         WHERE (i.image_url,i.page_url)>(%s,%s)
         ORDER BY i.image_url,i.page_url
     """
-    video_query = """
-        SELECT v.video_url,v.page_url,COALESCE(p.host,''),v.title,v.description,
-               v.thumbnail_url,NULL,NULL,v.duration
+    video_query = f"""
+        SELECT v.video_url,v.page_url,COALESCE(mc.host,''),v.title,v.description,
+               v.thumbnail_url,NULL,NULL,v.duration,{ranking_select}
         FROM judge_snapshot.media_videos v
-        LEFT JOIN judge_snapshot.media_crawl_pages p ON p.url=v.page_url
+        {joins.format(page_url='v.page_url')}
         WHERE (v.video_url,v.page_url)>(%s,%s)
         ORDER BY v.video_url,v.page_url
     """
@@ -420,6 +482,12 @@ def main():
             "media_documents_fed": images + videos,
             "vespa_page_count": vespa_count(session, args.vespa_url, "page"),
             "vespa_media_count": vespa_count(session, args.vespa_url, "media"),
+            "source_row_counts": snapshot[2],
+            "source_summary": snapshot[3],
+            "spam_model": "Paida1 spam::rank_factor v3 (imported page/site scores)",
+            "ranking_signals": ["page_spam", "site_spam", "page_quality", "site_quality",
+                "trusted", "spam_signals", "inbound_sites", "authority_multiplier",
+                "availability", "anchor_text", "domain"],
             "vespa_image": "vespaengine/vespa:8.763.13",
             "embedding_model": "intfloat/multilingual-e5-small",
             "embedding_dimension": DIMENSION,
