@@ -491,6 +491,26 @@
           ? number(backup.count) + " فایل · " + formatBytes(backup.latest_bytes) + " · " + formatDate(backup.latest_modified_at)
           : "پس از اولین backup روزانه، وضعیت این بخش به‌روز می‌شود.";
 
+        const alerts = Array.isArray(data.alerts) ? data.alerts : [];
+        $("alertsPanel").hidden = alerts.length === 0;
+        $("alertsList").replaceChildren();
+        alerts.forEach(alert => {
+          const row = document.createElement("div");
+          row.className = "detail-row";
+          const label = document.createElement("span");
+          label.textContent = alert.severity === "critical" ? "بحرانی" : "هشدار";
+          const message = document.createElement("strong");
+          message.textContent = alert.message || alert.code || "هشدار عملیاتی";
+          row.append(label, message);
+          $("alertsList").appendChild(row);
+        });
+        const resources = data.resources || {};
+        $("resource-total").textContent = resources.memory_total_bytes == null ? "—" : formatBytes(resources.memory_total_bytes);
+        $("resource-available").textContent = resources.memory_available_bytes == null ? "—" : formatBytes(resources.memory_available_bytes);
+        $("resource-rss").textContent = resources.process_rss_bytes == null ? "—" : formatBytes(resources.process_rss_bytes);
+        $("resource-load").textContent = Array.isArray(resources.load_average_1_5_15)
+          ? resources.load_average_1_5_15.map(v => Number(v).toFixed(2)).join(" / ") : "—";
+
         $("updatedAt").textContent = "آخرین بررسی: " + formatDate(data.observed_at);
       }
 
@@ -544,10 +564,101 @@
         });
       }
 
+
+      async function refreshQueue() {
+        const data = await request("/admin/queue");
+        $("queueRows").replaceChildren();
+        (data.items || []).forEach(item => {
+          const tr = document.createElement("tr");
+          const status = item.last_error || (item.claimed_at ? "در حال اجرا" : "در صف");
+          for (const value of [item.url, item.kind, Number(item.priority).toFixed(2), number(item.attempts), status]) {
+            const td = document.createElement("td");
+            td.textContent = value == null ? "—" : String(value);
+            tr.appendChild(td);
+          }
+          $("queueRows").appendChild(tr);
+        });
+        if (!(data.items || []).length) $("queueRows").innerHTML = '<tr><td colspan="5">صف خالی است؛ crawler در حالت انتظار منابع مصرف نمی‌کند.</td></tr>';
+      }
+
+      async function refreshEvents() {
+        const data = await request("/admin/events");
+        $("eventRows").replaceChildren();
+        (data.events || []).forEach(item => {
+          const tr = document.createElement("tr");
+          for (const value of [formatDate(item.created_at), item.level, item.source, item.message]) {
+            const td = document.createElement("td"); td.textContent = value || "—"; tr.appendChild(td);
+          }
+          $("eventRows").appendChild(tr);
+        });
+        if (!(data.events || []).length) $("eventRows").innerHTML = '<tr><td colspan="4">خطای ثبت‌شده‌ای وجود ندارد.</td></tr>';
+      }
+
+      async function refreshBackups() {
+        const data = await request("/admin/backups");
+        $("backupRows").replaceChildren();
+        (data.backups || []).forEach(item => {
+          const tr = document.createElement("tr");
+          const name = document.createElement("td"); name.textContent = item.name;
+          const size = document.createElement("td"); size.textContent = formatBytes(item.bytes);
+          const date = document.createElement("td"); date.textContent = formatDate(item.modified_at);
+          const actions = document.createElement("td");
+          const download = document.createElement("button");
+          download.type = "button"; download.className = "primary-button"; download.textContent = "دریافت";
+          download.addEventListener("click", () => downloadBackup(item.name).catch(e => setNotice(e.message, true)));
+          const remove = document.createElement("button");
+          remove.type = "button"; remove.className = "danger-button"; remove.textContent = "حذف";
+          remove.addEventListener("click", () => deleteBackup(item.name));
+          actions.append(download, remove);
+          tr.append(name, size, date, actions);
+          $("backupRows").appendChild(tr);
+        });
+        if (!(data.backups || []).length) $("backupRows").innerHTML = '<tr><td colspan="4">فایل پشتیبان موجود نیست.</td></tr>';
+      }
+
+      async function downloadBackup(name) {
+        const response = await fetch("/admin/backups/" + encodeURIComponent(name), {
+          headers: { "Authorization": "Bearer " + state.token },
+          credentials: "same-origin", cache: "no-store"
+        });
+        if (!response.ok) throw new Error("دریافت فایل ناموفق بود: HTTP " + response.status);
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url; link.download = name; document.body.appendChild(link); link.click(); link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      async function deleteBackup(name) {
+        if (!window.confirm("فایل پشتیبان «" + name + "» برای همیشه حذف شود؟")) return;
+        try {
+          await request("/admin/backups/" + encodeURIComponent(name) + "/delete", { method: "POST" });
+          await refreshBackups();
+          await refreshAudit();
+          setNotice("فایل پشتیبان حذف شد.", false);
+        } catch (error) { setNotice("حذف پشتیبان ناموفق بود: " + error.message, true); }
+      }
+
+      async function createBackup() {
+        const button = $("backupCreate");
+        button.disabled = true; button.textContent = "در حال ساخت و اعتبارسنجی…";
+        try {
+          await request("/admin/backups/create", { method: "POST" });
+          await Promise.all([refreshBackups(), refreshAudit(), refresh()]);
+          setNotice("پشتیبان ساخته و با pg_restore اعتبارسنجی شد.", false);
+        } catch (error) {
+          setNotice("ساخت پشتیبان ناموفق بود: " + error.message, true);
+        } finally { button.disabled = false; button.textContent = "ساخت پشتیبان همین حالا"; }
+      }
+
+      async function refreshOperational() {
+        await Promise.all([refreshQueue(), refreshEvents(), refreshBackups()]);
+      }
+
       function startPolling() {
         stopPolling();
         state.timer = window.setInterval(() => {
-          if (document.visibilityState === "visible") refresh();
+          if (document.visibilityState === "visible") { refresh(); refreshOperational().catch(error => setNotice(error.message, true)); }
         }, 20000);
       }
 
@@ -569,7 +680,7 @@
           try { sessionStorage.setItem("paida-admin-token", state.token); } catch (_) {}
           showApp();
           render(data);
-          await Promise.all([refreshAnalytics(), refreshAudit()]);
+          await Promise.all([refreshAnalytics(), refreshAudit(), refreshOperational()]);
           setNotice("", false);
           startPolling();
         } catch (error) {
@@ -602,6 +713,10 @@
       $("refreshButton").addEventListener("click", refresh);
       $("analyticsRefresh").addEventListener("click", () => refreshAnalytics().catch(e => setNotice(e.message, true)));
       $("analyticsDays").addEventListener("change", () => refreshAnalytics().catch(e => setNotice(e.message, true)));
+      $("queueRefresh").addEventListener("click", () => refreshQueue().catch(e => setNotice(e.message, true)));
+      $("eventsRefresh").addEventListener("click", () => refreshEvents().catch(e => setNotice(e.message, true)));
+      $("backupRefresh").addEventListener("click", () => refreshBackups().catch(e => setNotice(e.message, true)));
+      $("backupCreate").addEventListener("click", createBackup);
       $("startButton").addEventListener("click", () => controlEngine("start"));
       $("stopButton").addEventListener("click", () => controlEngine("stop"));
       $("logoutButton").addEventListener("click", () => {
