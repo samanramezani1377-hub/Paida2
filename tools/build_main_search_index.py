@@ -368,14 +368,18 @@ def run_media_kind(conn, session, vespa_url, embedding_url, kind,
 
 def run_media(conn, session, vespa_url, embedding_url, state_path, state):
     ranking_select = """
-        COALESCE(pg.spam_score,0),COALESCE(pg.quality_score,50),
+        pg.spam_score,COALESCE(pg.quality_score,50),
         COALESCE(sr.spam,0),COALESCE(sr.quality,50),COALESCE(sr.trust,0),
         COALESCE(sr.distrust,0),COALESCE(sr.copied,0),COALESCE(sr.pages,0),
         EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th
-               WHERE th.host IN (COALESCE(mc.host,''),'www.' || COALESCE(mc.host,''))),
+               WHERE th.host IN (COALESCE(mc.host,''),
+                    CASE WHEN mc.host LIKE 'www.%' THEN substring(mc.host from 5)
+                         ELSE 'www.' || COALESCE(mc.host,'') END)),
         COALESCE(h.availability,'unchecked'),h.checked_at,encode(pg.signals,'hex'),
         (SELECT COUNT(DISTINCT hl.source) FROM judge_snapshot.host_links hl
-         WHERE hl.target IN (COALESCE(mc.host,''),'www.' || COALESCE(mc.host,''))
+         WHERE hl.target IN (COALESCE(mc.host,''),
+             CASE WHEN mc.host LIKE 'www.%' THEN substring(mc.host from 5)
+                  ELSE 'www.' || COALESCE(mc.host,'') END)
            AND hl.last_seen >= EXTRACT(EPOCH FROM NOW())::bigint - 15552000
            AND (EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th WHERE th.host=hl.source)
                 OR EXISTS(SELECT 1 FROM judge_snapshot.site_ratings sr2
