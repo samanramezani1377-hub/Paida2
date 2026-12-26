@@ -540,7 +540,7 @@ fn media_embedding_text(item: &PendingMedia) -> String {
 }
 
 fn page_document(page: &PendingPage, embedding: &[f32]) -> Value {
-    let analysis = analyze_content(&page.title, &page.body, 0);
+    let analysis = analyze_content(&page.title, &page.body, page.outgoing_links);
     let mut fields = json!({
         "doc_type": "page",
         "url": page.url.as_str(),
