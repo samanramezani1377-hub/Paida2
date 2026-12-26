@@ -209,6 +209,59 @@ pub fn query_terms(input: &str) -> Vec<String> {
         .collect()
 }
 
+/// Canonical stems and compound parts, excluding separately boosted surface forms.
+pub fn index_stem_text(input: &str) -> String {
+    let mut output = Vec::new();
+    let mut seen = HashSet::new();
+    for word in words(input) {
+        let stem = stem_word(&word);
+        if !stem.is_empty() && seen.insert(stem.clone()) {
+            output.push(stem);
+        }
+        if word.contains(ZWNJ) {
+            for part in word.split(ZWNJ) {
+                if part.is_empty() || PREFIXES.contains(&part) || SUFFIXES.contains(&part) {
+                    continue;
+                }
+                let part = part.to_owned();
+                if seen.insert(part.clone()) {
+                    output.push(part);
+                }
+            }
+        }
+    }
+    output.join(" ")
+}
+
+/// Surface forms that differ from their canonical stem; ranked at 1.5x.
+pub fn surface_text(input: &str) -> String {
+    let mut output = Vec::new();
+    let mut seen = HashSet::new();
+    for word in words(input) {
+        let joined = word.replace(ZWNJ, "");
+        if !joined.is_empty() && joined != stem_word(&word) && seen.insert(joined.clone()) {
+            output.push(joined);
+        }
+    }
+    output.join(" ")
+}
+
+/// Separate compound parts for the same phrase boosts used by Paida 1.
+pub fn compound_parts(input: &str) -> Vec<(String, Vec<String>)> {
+    let mut output = Vec::new();
+    for word in words(input) {
+        let parts: Vec<String> = word
+            .split(ZWNJ)
+            .filter(|part| !part.is_empty() && !PREFIXES.contains(part) && !SUFFIXES.contains(part))
+            .map(str::to_owned)
+            .collect();
+        if parts.len() > 1 {
+            output.push((stem_word(&word), parts));
+        }
+    }
+    output
+}
+
 /// Expanded text for the inverted index. Surface forms are retained, then a
 /// conservative stem and compound parts are added. Duplicate variants are removed.
 pub fn index_text(input: &str) -> String {
@@ -278,6 +331,16 @@ mod tests {
         ] {
             assert_eq!(query_terms(input), [input], "{input}");
         }
+    }
+
+    #[test]
+    fn surface_and_stem_streams_are_separate_and_compounds_remain_indexed() {
+        assert_eq!(surface_text("کاربران کتاب‌ها"), "کاربران کتابها");
+        let stems = index_stem_text("کاربران دست‌دوم");
+        for term in ["کاربر", "دستدوم", "دست", "دوم"] {
+            assert!(stems.split_whitespace().any(|item| item == term));
+        }
+        assert_eq!(compound_parts("دست‌دوم"), [("دستدوم".to_owned(), vec!["دست".to_owned(), "دوم".to_owned()])]);
     }
 
     #[test]
