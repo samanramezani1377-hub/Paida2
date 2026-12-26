@@ -167,6 +167,8 @@
         <button class="nav-link active" type="button" data-target="overview"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg>نمای کلی</button>
         <button class="nav-link" type="button" data-target="crawl"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>خزش و صف کارها</button>
         <button class="nav-link" type="button" data-target="index"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16M4 12h16M4 19h16"/><circle cx="8" cy="5" r="1.5" fill="currentColor"/><circle cx="16" cy="12" r="1.5" fill="currentColor"/></svg>ایندکس و رسانه</button>
+        <button class="nav-link" type="button" data-target="analytics">آمار جست‌وجو</button>
+        <button class="nav-link" type="button" data-target="audit">تاریخچه مدیریتی</button>
         <button class="nav-link" type="button" data-target="backup"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4v6h6M20 20v-6h-6"/><path d="M5.5 15a7 7 0 0 0 12 2L20 14M4 10l2.5-3a7 7 0 0 1 12 2"/></svg>پشتیبان‌گیری</button>
       </nav>
       <div class="sidebar-bottom">Paida2 · کنترل عملیاتی مستقل<br>اطلاعات از PostgreSQL و سرویس‌های زنده دریافت می‌شود.</div>
@@ -275,6 +277,20 @@
           </div>
         </section>
 
+
+        <section id="analytics">
+          <div class="section-title"><div><h2>آمار جست‌وجو</h2><p>آمار جست‌وجوهای وب، خبر، تصویر و ویدئو</p></div></div>
+          <div class="panel">
+            <div class="control-actions"><select id="analyticsDays" aria-label="بازه آمار"><option value="7">۷ روز</option><option value="30" selected>۳۰ روز</option><option value="90">۹۰ روز</option></select><button id="analyticsRefresh" class="primary-button" type="button">به‌روزرسانی</button></div>
+            <div class="detail-list" style="margin-top:16px"><div class="detail-row"><span>کل جست‌وجوها</span><strong id="analyticsTotal">—</strong></div><div class="detail-row"><span>بدون نتیجه</span><strong id="analyticsZero">—</strong></div><div class="detail-row"><span>میانگین زمان پاسخ</span><strong id="analyticsLatency">—</strong></div></div>
+            <h3 style="margin-top:22px">عبارت‌های پرتکرار</h3><div class="table-wrap"><table><thead><tr><th>عبارت</th><th>تعداد</th><th>بدون نتیجه</th></tr></thead><tbody id="analyticsTerms"><tr><td colspan="3">در حال دریافت…</td></tr></tbody></table></div>
+            <p class="progress-note">IP، شناسه دستگاه و User-Agent ذخیره نمی‌شود. عبارت‌های خام حداکثر ۳۰ روز نگهداری می‌شوند.</p>
+          </div>
+        </section>
+        <section id="audit">
+          <div class="section-title"><div><h2>تاریخچه مدیریتی</h2><p>ثبت تغییر وضعیت‌های حساس از پنل</p></div></div>
+          <div class="panel"><div class="table-wrap"><table><thead><tr><th>زمان</th><th>مدیر</th><th>عملیات</th><th>جزئیات</th></tr></thead><tbody id="auditRows"><tr><td colspan="4">در حال دریافت…</td></tr></tbody></table></div></div>
+        </section>
         <section id="backup">
           <div class="section-title"><div><h2>پشتیبان‌گیری</h2><p>فایل‌های چرخشی PostgreSQL که توسط خود Paida2 ساخته می‌شوند</p></div></div>
           <article class="panel">
@@ -476,7 +492,33 @@
         }
       }
 
-      function startPolling() {
+
+      async function refreshAnalytics() {
+        const data = await request("/admin/analytics?days=" + encodeURIComponent($("analyticsDays").value));
+        $("analyticsTotal").textContent = number(data.searches);
+        $("analyticsZero").textContent = number(data.zero_results);
+        $("analyticsLatency").textContent = number(data.avg_ms) + " ms";
+        $("analyticsTerms").replaceChildren();
+        (data.top_queries || []).forEach(item => {
+          const tr = document.createElement("tr");
+          for (const value of [item.query, number(item.count), number(item.zero_results)]) {
+            const td = document.createElement("td"); td.textContent = value; tr.appendChild(td);
+          }
+          $("analyticsTerms").appendChild(tr);
+        });
+      }
+      async function refreshAudit() {
+        const data = await request("/admin/audit");
+        $("auditRows").replaceChildren();
+        (data.events || []).forEach(item => {
+          const tr = document.createElement("tr");
+          for (const value of [formatDate(item.created_at), item.actor, item.action, JSON.stringify(item.details || {})]) {
+            const td = document.createElement("td"); td.textContent = value; tr.appendChild(td);
+          }
+          $("auditRows").appendChild(tr);
+        });
+      }
+\n      function startPolling() {
         stopPolling();
         state.timer = window.setInterval(() => {
           if (document.visibilityState === "visible") refresh();
@@ -530,7 +572,7 @@
         event.preventDefault();
         connect($("token").value);
       });
-      $("refreshButton").addEventListener("click", refresh);
+      $("refreshButton").addEventListener("click", refresh);\n      $("analyticsRefresh").addEventListener("click", () => refreshAnalytics().catch(e => setNotice(e.message, true)));\n      $("analyticsDays").addEventListener("change", () => refreshAnalytics().catch(e => setNotice(e.message, true)));
       $("startButton").addEventListener("click", () => controlEngine("start"));
       $("stopButton").addEventListener("click", () => controlEngine("stop"));
       $("logoutButton").addEventListener("click", () => {
