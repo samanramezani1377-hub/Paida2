@@ -77,7 +77,10 @@ pub fn generate_admin_token() -> Result<(String, String)> {
     File::open("/dev/urandom")
         .context("secure token generation requires /dev/urandom on this platform")?
         .read_exact(&mut random)?;
-    let token = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let token = random
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
     let digest = token_digest(&token);
     Ok((token, digest))
 }

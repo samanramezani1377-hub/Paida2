@@ -557,24 +557,30 @@ impl Storage {
     }
 
     pub async fn record_admin_audit(
-        &self, action: &str, details: serde_json::Value, now: i64,
+        &self,
+        action: &str,
+        details: serde_json::Value,
+        now: i64,
     ) -> Result<()> {
-        self.record_admin_audit_as("admin", action, details, now).await
+        self.record_admin_audit_as("admin", action, details, now)
+            .await
     }
 
     pub async fn record_admin_audit_as(
-        &self, actor: &str, action: &str, details: serde_json::Value, now: i64,
+        &self,
+        actor: &str,
+        action: &str,
+        details: serde_json::Value,
+        now: i64,
     ) -> Result<()> {
         let actor = actor.chars().take(64).collect::<String>();
-        sqlx::query(
-            "INSERT INTO admin_audit(actor,action,details,created_at) VALUES($1,$2,$3,$4)",
-        )
-        .bind(actor)
-        .bind(action)
-        .bind(details)
-        .bind(now)
-        .execute(&self.pool)
-        .await?;
+        sqlx::query("INSERT INTO admin_audit(actor,action,details,created_at) VALUES($1,$2,$3,$4)")
+            .bind(actor)
+            .bind(action)
+            .bind(details)
+            .bind(now)
+            .execute(&self.pool)
+            .await?;
         sqlx::query("DELETE FROM admin_audit WHERE created_at < $1")
             .bind(now.saturating_sub(365 * 86_400))
             .execute(&self.pool)
@@ -618,17 +624,27 @@ impl Storage {
             .collect()
     }
 
-
-
     pub async fn create_admin_account(
-        &self, username: &str, role: &str, login_token_hash: &str, now: i64
+        &self,
+        username: &str,
+        role: &str,
+        login_token_hash: &str,
+        now: i64,
     ) -> Result<i64> {
-        anyhow::ensure!(matches!(role, "admin" | "readonly"), "new accounts may be admin or readonly");
+        anyhow::ensure!(
+            matches!(role, "admin" | "readonly"),
+            "new accounts may be admin or readonly"
+        );
         let id = sqlx::query_scalar(
             "INSERT INTO admin_accounts(username,role,login_token_hash,created_at)
-             VALUES($1,$2,$3,$4) RETURNING id"
-        ).bind(username).bind(role).bind(login_token_hash).bind(now)
-         .fetch_one(&self.pool).await?;
+             VALUES($1,$2,$3,$4) RETURNING id",
+        )
+        .bind(username)
+        .bind(role)
+        .bind(login_token_hash)
+        .bind(now)
+        .fetch_one(&self.pool)
+        .await?;
         Ok(id)
     }
 
@@ -636,62 +652,106 @@ impl Storage {
         let rows = sqlx::query(
             "SELECT id,username,role,active,created_at,last_used_at FROM admin_accounts ORDER BY id"
         ).fetch_all(&self.pool).await?;
-        rows.into_iter().map(|row| Ok(serde_json::json!({
-            "id": row.try_get::<i64,_>("id")?,
-            "username": row.try_get::<String,_>("username")?,
-            "role": row.try_get::<String,_>("role")?,
-            "active": row.try_get::<bool,_>("active")?,
-            "created_at": row.try_get::<i64,_>("created_at")?,
-            "last_used_at": row.try_get::<Option<i64>,_>("last_used_at")?
-        }))).collect()
+        rows.into_iter()
+            .map(|row| {
+                Ok(serde_json::json!({
+                    "id": row.try_get::<i64,_>("id")?,
+                    "username": row.try_get::<String,_>("username")?,
+                    "role": row.try_get::<String,_>("role")?,
+                    "active": row.try_get::<bool,_>("active")?,
+                    "created_at": row.try_get::<i64,_>("created_at")?,
+                    "last_used_at": row.try_get::<Option<i64>,_>("last_used_at")?
+                }))
+            })
+            .collect()
     }
 
     pub async fn revoke_admin_account(&self, id: i64, now: i64) -> Result<bool> {
         let mut tx = self.pool.begin().await?;
-        let changed = sqlx::query("UPDATE admin_accounts SET active=FALSE WHERE id=$1 AND active=TRUE")
-            .bind(id).execute(&mut *tx).await?.rows_affected() > 0;
-        sqlx::query("UPDATE admin_sessions SET revoked_at=$2 WHERE account_id=$1 AND revoked_at IS NULL")
-            .bind(id).bind(now).execute(&mut *tx).await?;
+        let changed =
+            sqlx::query("UPDATE admin_accounts SET active=FALSE WHERE id=$1 AND active=TRUE")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected()
+                > 0;
+        sqlx::query(
+            "UPDATE admin_sessions SET revoked_at=$2 WHERE account_id=$1 AND revoked_at IS NULL",
+        )
+        .bind(id)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(changed)
     }
 
     pub async fn create_admin_session(
-        &self, username: &str, login_hash: &str, session_hash: &str, now: i64, expires_at: i64
+        &self,
+        username: &str,
+        login_hash: &str,
+        session_hash: &str,
+        now: i64,
+        expires_at: i64,
     ) -> Result<Option<i64>> {
         let mut tx = self.pool.begin().await?;
         sqlx::query(
             "DELETE FROM admin_sessions WHERE expires_at < $1 - 7 * 86400
-             OR revoked_at < $1 - 7 * 86400"
-        ).bind(now).execute(&mut *tx).await?;
+             OR revoked_at < $1 - 7 * 86400",
+        )
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
         let account_id: Option<i64> = sqlx::query_scalar(
             "SELECT id FROM admin_accounts WHERE username=$1 AND login_token_hash=$2 AND active=TRUE FOR UPDATE"
         ).bind(username).bind(login_hash).fetch_optional(&mut *tx).await?;
-        let Some(account_id) = account_id else { tx.rollback().await?; return Ok(None); };
+        let Some(account_id) = account_id else {
+            tx.rollback().await?;
+            return Ok(None);
+        };
         let session_id = sqlx::query_scalar(
             "INSERT INTO admin_sessions(account_id,token_hash,created_at,last_seen_at,expires_at)
-             VALUES($1,$2,$3,$3,$4) RETURNING id"
-        ).bind(account_id).bind(session_hash).bind(now).bind(expires_at)
-         .fetch_one(&mut *tx).await?;
+             VALUES($1,$2,$3,$3,$4) RETURNING id",
+        )
+        .bind(account_id)
+        .bind(session_hash)
+        .bind(now)
+        .bind(expires_at)
+        .fetch_one(&mut *tx)
+        .await?;
         sqlx::query("UPDATE admin_accounts SET last_used_at=$2 WHERE id=$1")
-            .bind(account_id).bind(now).execute(&mut *tx).await?;
+            .bind(account_id)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(Some(session_id))
     }
 
-    pub async fn authenticate_admin_session(&self, token_hash: &str, now: i64) -> Result<Option<serde_json::Value>> {
+    pub async fn authenticate_admin_session(
+        &self,
+        token_hash: &str,
+        now: i64,
+    ) -> Result<Option<serde_json::Value>> {
         let row = sqlx::query(
             "UPDATE admin_sessions s SET last_seen_at=$2
              FROM admin_accounts a
              WHERE s.account_id=a.id AND s.token_hash=$1 AND s.revoked_at IS NULL
                AND s.expires_at>$2 AND a.active=TRUE
-             RETURNING a.id AS account_id,a.username,a.role"
-        ).bind(token_hash).bind(now).fetch_optional(&self.pool).await?;
-        row.map(|row| Ok(serde_json::json!({
-            "account_id": row.try_get::<i64,_>("account_id")?,
-            "username": row.try_get::<String,_>("username")?,
-            "role": row.try_get::<String,_>("role")?
-        }))).transpose()
+             RETURNING a.id AS account_id,a.username,a.role",
+        )
+        .bind(token_hash)
+        .bind(now)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(|row| {
+            Ok(serde_json::json!({
+                "account_id": row.try_get::<i64,_>("account_id")?,
+                "username": row.try_get::<String,_>("username")?,
+                "role": row.try_get::<String,_>("role")?
+            }))
+        })
+        .transpose()
     }
 
     pub async fn admin_sessions(&self) -> Result<Vec<serde_json::Value>> {
@@ -700,34 +760,48 @@ impl Storage {
              FROM admin_sessions s JOIN admin_accounts a ON a.id=s.account_id
              ORDER BY s.id DESC LIMIT 200"
         ).fetch_all(&self.pool).await?;
-        rows.into_iter().map(|row| {
-            let revoked_at: Option<i64> = row.try_get("revoked_at")?;
-            let expires_at: i64 = row.try_get("expires_at")?;
-            Ok(serde_json::json!({
-                "id": row.try_get::<i64,_>("id")?,
-                "account_id": row.try_get::<i64,_>("account_id")?,
-                "username": row.try_get::<String,_>("username")?,
-                "role": row.try_get::<String,_>("role")?,
-                "created_at": row.try_get::<i64,_>("created_at")?,
-                "last_seen_at": row.try_get::<i64,_>("last_seen_at")?,
-                "expires_at": expires_at,
-                "revoked_at": revoked_at,
-                "active": revoked_at.is_none() && expires_at > crate::engine::unix_now()
-            }))
-        }).collect()
+        rows.into_iter()
+            .map(|row| {
+                let revoked_at: Option<i64> = row.try_get("revoked_at")?;
+                let expires_at: i64 = row.try_get("expires_at")?;
+                Ok(serde_json::json!({
+                    "id": row.try_get::<i64,_>("id")?,
+                    "account_id": row.try_get::<i64,_>("account_id")?,
+                    "username": row.try_get::<String,_>("username")?,
+                    "role": row.try_get::<String,_>("role")?,
+                    "created_at": row.try_get::<i64,_>("created_at")?,
+                    "last_seen_at": row.try_get::<i64,_>("last_seen_at")?,
+                    "expires_at": expires_at,
+                    "revoked_at": revoked_at,
+                    "active": revoked_at.is_none() && expires_at > crate::engine::unix_now()
+                }))
+            })
+            .collect()
     }
 
     pub async fn revoke_admin_session_token(&self, token_hash: &str, now: i64) -> Result<bool> {
         let changed = sqlx::query(
-            "UPDATE admin_sessions SET revoked_at=$2 WHERE token_hash=$1 AND revoked_at IS NULL"
-        ).bind(token_hash).bind(now).execute(&self.pool).await?.rows_affected() > 0;
+            "UPDATE admin_sessions SET revoked_at=$2 WHERE token_hash=$1 AND revoked_at IS NULL",
+        )
+        .bind(token_hash)
+        .bind(now)
+        .execute(&self.pool)
+        .await?
+        .rows_affected()
+            > 0;
         Ok(changed)
     }
 
     pub async fn revoke_admin_session(&self, id: i64, now: i64) -> Result<bool> {
         let changed = sqlx::query(
-            "UPDATE admin_sessions SET revoked_at=$2 WHERE id=$1 AND revoked_at IS NULL"
-        ).bind(id).bind(now).execute(&self.pool).await?.rows_affected() > 0;
+            "UPDATE admin_sessions SET revoked_at=$2 WHERE id=$1 AND revoked_at IS NULL",
+        )
+        .bind(id)
+        .bind(now)
+        .execute(&self.pool)
+        .await?
+        .rows_affected()
+            > 0;
         Ok(changed)
     }
 
@@ -750,12 +824,19 @@ impl Storage {
              WHERE NOT EXISTS (
                  SELECT 1 FROM service_events
                  WHERE source=$2 AND message=$3 AND created_at >= $4 - 60
-             ) RETURNING id"
-        ).bind(level).bind(source).bind(message).bind(now)
-         .fetch_optional(&self.pool).await?;
+             ) RETURNING id",
+        )
+        .bind(level)
+        .bind(source)
+        .bind(message)
+        .bind(now)
+        .fetch_optional(&self.pool)
+        .await?;
         if id.is_some() {
             sqlx::query("DELETE FROM service_events WHERE created_at < $1")
-                .bind(now.saturating_sub(30 * 86_400)).execute(&self.pool).await?;
+                .bind(now.saturating_sub(30 * 86_400))
+                .execute(&self.pool)
+                .await?;
         }
         Ok(())
     }
@@ -764,31 +845,42 @@ impl Storage {
         let rows = sqlx::query(
             "SELECT id,level,source,message,created_at FROM service_events ORDER BY id DESC LIMIT $1"
         ).bind(limit.clamp(1, 200)).fetch_all(&self.pool).await?;
-        rows.into_iter().map(|row| Ok(serde_json::json!({
-            "id": row.try_get::<i64,_>("id")?,
-            "level": row.try_get::<String,_>("level")?,
-            "source": row.try_get::<String,_>("source")?,
-            "message": row.try_get::<String,_>("message")?,
-            "created_at": row.try_get::<i64,_>("created_at")?
-        }))).collect()
+        rows.into_iter()
+            .map(|row| {
+                Ok(serde_json::json!({
+                    "id": row.try_get::<i64,_>("id")?,
+                    "level": row.try_get::<String,_>("level")?,
+                    "source": row.try_get::<String,_>("source")?,
+                    "message": row.try_get::<String,_>("message")?,
+                    "created_at": row.try_get::<i64,_>("created_at")?
+                }))
+            })
+            .collect()
     }
 
     pub async fn admin_queue_items(&self, limit: i64) -> Result<Vec<serde_json::Value>> {
         let rows = sqlx::query(
             "SELECT url,host,depth,priority,scheduled_at,attempts,last_error,claimed_at,kind
-             FROM crawl_queue ORDER BY priority DESC, scheduled_at ASC, url ASC LIMIT $1"
-        ).bind(limit.clamp(1, 200)).fetch_all(&self.pool).await?;
-        rows.into_iter().map(|row| Ok(serde_json::json!({
-            "url": row.try_get::<String,_>("url")?,
-            "host": row.try_get::<String,_>("host")?,
-            "depth": row.try_get::<i32,_>("depth")?,
-            "priority": row.try_get::<f64,_>("priority")?,
-            "scheduled_at": row.try_get::<i64,_>("scheduled_at")?,
-            "attempts": row.try_get::<i32,_>("attempts")?,
-            "last_error": row.try_get::<Option<String>,_>("last_error")?,
-            "claimed_at": row.try_get::<Option<i64>,_>("claimed_at")?,
-            "kind": row.try_get::<String,_>("kind")?
-        }))).collect()
+             FROM crawl_queue ORDER BY priority DESC, scheduled_at ASC, url ASC LIMIT $1",
+        )
+        .bind(limit.clamp(1, 200))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(serde_json::json!({
+                    "url": row.try_get::<String,_>("url")?,
+                    "host": row.try_get::<String,_>("host")?,
+                    "depth": row.try_get::<i32,_>("depth")?,
+                    "priority": row.try_get::<f64,_>("priority")?,
+                    "scheduled_at": row.try_get::<i64,_>("scheduled_at")?,
+                    "attempts": row.try_get::<i32,_>("attempts")?,
+                    "last_error": row.try_get::<Option<String>,_>("last_error")?,
+                    "claimed_at": row.try_get::<Option<i64>,_>("claimed_at")?,
+                    "kind": row.try_get::<String,_>("kind")?
+                }))
+            })
+            .collect()
     }
 
     /// Enable crawler automatically once on first install, without overriding later manual stops.
@@ -1106,20 +1198,33 @@ mod integration_tests {
 
         let login_token = "a".repeat(64);
         let login_hash = crate::admin::token_digest(&login_token);
-        let account_id = storage.create_admin_account("ops-test", "admin", &login_hash, 105).await?;
+        let account_id = storage
+            .create_admin_account("ops-test", "admin", &login_hash, 105)
+            .await?;
         let session_token = "b".repeat(64);
         let session_hash = crate::admin::token_digest(&session_token);
-        let session_id = storage.create_admin_session("ops-test", &login_hash, &session_hash, 106, 106 + 43_200).await?
+        let session_id = storage
+            .create_admin_session("ops-test", &login_hash, &session_hash, 106, 106 + 43_200)
+            .await?
             .expect("valid account credentials should create a session");
-        let principal = storage.authenticate_admin_session(&session_hash, 107).await?
+        let principal = storage
+            .authenticate_admin_session(&session_hash, 107)
+            .await?
             .expect("new session should authenticate");
         assert_eq!(principal["role"], "admin");
         assert!(storage.revoke_admin_session(session_id, 108).await?);
-        assert!(storage.authenticate_admin_session(&session_hash, 109).await?.is_none());
+        assert!(
+            storage
+                .authenticate_admin_session(&session_hash, 109)
+                .await?
+                .is_none()
+        );
         assert!(storage.revoke_admin_account(account_id, 110).await?);
         let accounts = storage.admin_accounts().await?;
         assert_eq!(accounts[0]["active"], serde_json::Value::Bool(false));
-        storage.record_service_event("error", "integration", "synthetic failure", 111).await?;
+        storage
+            .record_service_event("error", "integration", "synthetic failure", 111)
+            .await?;
         assert_eq!(storage.admin_service_events(10).await?.len(), 1);
 
         let first_lock = storage
