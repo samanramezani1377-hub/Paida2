@@ -339,6 +339,7 @@ impl SearchIndex {
                 .unwrap_or(0.0) as f32;
             // Restore Paida 1's exact-phrase bonuses on title, trusted anchors
             // and body. Text is already normalized identically at index time.
+            let body = field_string(fields, "body_preview");
             let title_index = index_text(&field_string(fields, "title_display"));
             let description_index = field_string(fields, "description");
             let anchor_index = field_string(fields, "anchor");
@@ -430,7 +431,6 @@ impl SearchIndex {
                 freshness_multiplier,
             }
             .score();
-            let body = field_string(fields, "body_preview");
             let host = field_string(fields, "host");
             let title = field_string(fields, "title_display");
             let searchable_fields = [
@@ -842,7 +842,7 @@ fn make_snippet(body: &str, query: &str) -> String {
         .and_then(|word| body.find(word))
         .unwrap_or(0);
     let chars = body.chars().collect::<Vec<_>>();
-    let match_char = normalized_body[..match_byte].chars().count();
+    let match_char = body[..match_byte].chars().count();
     let mut start = match_char.saturating_sub(100);
     while start > 0 && !chars[start].is_whitespace() {
         start -= 1;
