@@ -114,10 +114,9 @@ fn read_cgroup_memory_available() -> Option<u64> {
     if let (Ok(limit), Ok(current)) = (
         fs::read_to_string("/sys/fs/cgroup/memory.max"),
         fs::read_to_string("/sys/fs/cgroup/memory.current"),
-    ) {
-        if let Some(available) = available_below_cgroup_limit(&limit, &current) {
-            return Some(available);
-        }
+    ) && let Some(available) = available_below_cgroup_limit(&limit, &current)
+    {
+        return Some(available);
     }
 
     let limit = fs::read_to_string("/sys/fs/cgroup/memory/memory.limit_in_bytes").ok()?;
