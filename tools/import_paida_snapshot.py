@@ -143,6 +143,9 @@ def import_main_database(pg, path: Path, batch_size: int):
         "robots": ("robots", {"origin": "origin", "host": "host", "body": "body", "fetched_at": "fetched_at"}),
         "index_rebuild": ("index_rebuild", {"id": "id", "target_version": "target_version",
                                              "completed_version": "completed_version"}),
+        "index_tombstones": ("index_tombstones", {"url": "url", "created_at": "created_at"}),
+        "news_backfill": ("news_backfill", {"id": "id", "cursor_rowid": "cursor_rowid",
+                                             "max_rowid": "max_rowid", "complete": "complete"}),
         "site_spam": ("site_spam", {"host": "host", "checked": "checked", "bad": "bad"}),
         "site_ratings": ("site_ratings", {"host": "host", "spam": "spam", "quality": "quality",
                                           "pages": "pages", "trust": "trust", "distrust": "distrust",
@@ -256,6 +259,8 @@ def import_media_database(pg, path: Path, manifest_path: Path, batch_size: int):
         "meta": ("media_source_meta", ["key", "value"]),
         "producer_state": ("media_producer_state", ["producer", "last_version"]),
         "imports": ("media_import_history", ["producer", "version", "checksum", "imported_at", "records"]),
+        "changes": ("media_pending_image_changes", ["id", "producer", "record_json"]),
+        "video_changes": ("media_pending_video_changes", ["id", "producer", "record_json"]),
     }
     existing = table_names(source)
     for source_table, (dest_table, dest_cols) in mappings.items():
@@ -362,9 +367,11 @@ def main():
             for table in (
                 "spam_page_reviews", "spam_site_reviews", "spam_audit_summary",
                 "media_manifest_image_changes", "media_manifest_video_changes", "media_manifest",
+                "media_pending_image_changes", "media_pending_video_changes",
                 "media_import_history", "media_producer_state", "media_source_meta",
                 "media_videos", "media_images", "media_crawl_pages",
-                "site_ratings", "site_spam", "index_rebuild", "robots", "redirect_hops",
+                "source_table_counts", "site_ratings", "site_spam", "news_backfill",
+                "index_tombstones", "index_rebuild", "robots", "redirect_hops",
                 "sitemap_runs", "turns", "foreign_hosts", "trusted_hosts",
                 "anchor_observations", "anchors", "host_links", "hosts", "pages",
             ):

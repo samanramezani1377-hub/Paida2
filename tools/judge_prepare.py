@@ -63,7 +63,7 @@ def feed_one(vespa_url, doc_id, document):
 
 
 def page_document(row, body, embedding):
-    url, host, title, description, published_at, fetched_at, quality, spam, simhash, authority = row
+    url, host, title, description, _body_z, published_at, fetched_at, quality, spam, simhash, authority = row
     title = title or ""
     description = description or ""
     fields = {

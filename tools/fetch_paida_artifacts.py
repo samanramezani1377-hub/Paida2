@@ -169,9 +169,9 @@ def main():
           f"MemAvailable={available_kb/1024**2:.1f} GiB")
     if free < min_free or available_kb < 48 * 1024 * 1024:
         raise RuntimeError(
-            "The import requires a dedicated Linux x64 runner with at least 24 GiB available RAM "
-            "and sufficient free SSD (normally 150 GiB). Standard GitHub-hosted Ubuntu runners "
-            "have only 14 GiB SSD and cannot hold this source dataset plus PostgreSQL/Vespa."
+            "The import requires a dedicated Linux x64 runner with at least 48 GiB available RAM "
+            "and at least 150 GiB free SSD. Standard GitHub-hosted Ubuntu runners have 14 GiB SSD "
+            "and cannot hold this source dataset plus PostgreSQL/Vespa."
         )
     if args.plan_only:
         print(json.dumps(plan, ensure_ascii=False, indent=2))

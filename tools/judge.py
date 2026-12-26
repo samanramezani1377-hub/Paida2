@@ -194,11 +194,15 @@ def key(query, text):
 
 
 def score_all(results):
-    previous = Path("previous/scores.json")
+    previous_candidates = (
+        Path("previous/scores.json"),
+        Path("previous/judged/scores.json"),
+    )
     checkpoint = OUT / "scores.json"
     cache = {}
-    if previous.exists():
-        cache.update(json.loads(previous.read_text(encoding="utf-8")))
+    for previous in previous_candidates:
+        if previous.exists():
+            cache.update(json.loads(previous.read_text(encoding="utf-8")))
     if checkpoint.exists():
         cache.update(json.loads(checkpoint.read_text(encoding="utf-8")))
 
@@ -297,7 +301,14 @@ def main():
     groups = defaultdict(list)
     for r in results:
         groups[r["category"]].append(r)
-    summary = [measure(results), freshness_audit(results)[0]]
+    snapshot_path = Path("report/snapshot.json")
+    snapshot = json.loads(snapshot_path.read_text(encoding="utf-8")) if snapshot_path.exists() else {}
+    summary = [
+        f"snapshot: {snapshot.get('snapshot_id', 'unknown')}",
+        "retrieval: Vespa hybrid BM25 + HNSW; top five only",
+        measure(results),
+        freshness_audit(results)[0],
+    ]
     spam_hits = sum(is_spam_url(h["url"]) for r in results for h in r["hits"])
     summary.append(f"spam domains in top {TOP}: {spam_hits}")
     summary += [f"{name}: {measure(rows)}" for name, rows in groups.items()]
@@ -309,8 +320,12 @@ def main():
         for name, rows in groups.items() if any(r.get("time_sensitive") for r in rows)
     ]
 
-    old = Path("previous/judged.json")
-    if old.exists():
+    old_candidates = (
+        Path("previous/judged.json"),
+        Path("previous/judged/judged.json"),
+    )
+    old = next((path for path in old_candidates if path.exists()), None)
+    if old:
         before = json.loads(old.read_text(encoding="utf-8"))
         both = [r for r in results if r["query"] in before]
         was = [before[r["query"]] for r in both]

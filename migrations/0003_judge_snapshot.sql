@@ -113,6 +113,16 @@ CREATE TABLE IF NOT EXISTS judge_snapshot.index_rebuild (
     target_version TEXT,
     completed_version TEXT
 );
+CREATE TABLE IF NOT EXISTS judge_snapshot.index_tombstones (
+    url TEXT PRIMARY KEY,
+    created_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS judge_snapshot.news_backfill (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    cursor_rowid BIGINT NOT NULL DEFAULT 0,
+    max_rowid BIGINT NOT NULL DEFAULT 0,
+    complete BOOLEAN NOT NULL DEFAULT FALSE
+);
 CREATE TABLE IF NOT EXISTS judge_snapshot.site_spam (
     host TEXT PRIMARY KEY,
     checked BIGINT NOT NULL,
@@ -166,6 +176,16 @@ CREATE INDEX IF NOT EXISTS judge_media_videos_page_idx ON judge_snapshot.media_v
 CREATE TABLE IF NOT EXISTS judge_snapshot.media_source_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS judge_snapshot.media_pending_image_changes (
+    id BIGINT PRIMARY KEY,
+    producer TEXT NOT NULL,
+    record_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS judge_snapshot.media_pending_video_changes (
+    id BIGINT PRIMARY KEY,
+    producer TEXT NOT NULL,
+    record_json TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS judge_snapshot.media_producer_state (
     producer TEXT PRIMARY KEY,
