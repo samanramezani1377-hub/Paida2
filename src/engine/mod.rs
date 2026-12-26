@@ -188,6 +188,18 @@ impl Engine {
         let process_rss_kib = std::fs::read_to_string("/proc/self/status").ok()
             .and_then(|contents| contents.lines().find(|line| line.starts_with("VmRSS:")).map(str::to_owned))
             .and_then(|line| line.split_whitespace().nth(1).and_then(|v| v.parse::<u64>().ok()));
+        let disk_usage = std::process::Command::new("df")
+            .args(["-B1", "--output=size,used,avail"])
+            .arg(&self.data_dir)
+            .output().ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .and_then(|contents| contents.lines().nth(1).map(str::to_owned))
+            .and_then(|line| {
+                let values = line.split_whitespace().take(3)
+                    .map(str::parse::<u64>).collect::<std::result::Result<Vec<_>,_>>().ok()?;
+                (values.len() == 3).then_some(values)
+            });
         let load_average = std::fs::read_to_string("/proc/loadavg").ok().and_then(|contents| {
             let values = contents.split_whitespace().take(3)
                 .map(str::parse::<f64>).collect::<std::result::Result<Vec<_>,_>>().ok()?;
@@ -197,6 +209,9 @@ impl Engine {
             "memory_total_bytes": total_kib.map(|v| v.saturating_mul(1024)),
             "memory_available_bytes": available_kib.map(|v| v.saturating_mul(1024)),
             "process_rss_bytes": process_rss_kib.map(|v| v.saturating_mul(1024)),
+            "disk_total_bytes": disk_usage.as_ref().map(|v| v[0]),
+            "disk_used_bytes": disk_usage.as_ref().map(|v| v[1]),
+            "disk_available_bytes": disk_usage.as_ref().map(|v| v[2]),
             "load_average_1_5_15": load_average,
             "platform": if cfg!(target_os = "linux") { "linux" } else { std::env::consts::OS }
         })
