@@ -242,7 +242,7 @@ impl Engine {
     fn backup_file_path(&self, name: &str) -> Result<PathBuf> {
         anyhow::ensure!(
             name.starts_with("paida-") && name.ends_with(".dump")
-                && !name.contains('/') && !name.contains('\\\\') && !name.contains(".."),
+                && !name.contains('/') && !name.contains('\\') && !name.contains(".."),
             "invalid backup file name"
         );
         let path = self.data_dir.join("backup").join(name);
