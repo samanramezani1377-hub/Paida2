@@ -1,0 +1,311 @@
+name: Build Main Search Index
+on:
+  # Building the primary search index is expensive and strictly manual.
+  workflow_dispatch:
+    inputs:
+      runner_label:
+        description: Self-hosted Linux x64 runner with ample RAM and persistent SSD
+        required: true
+        default: paida-large-disk
+        type: string
+      index_store:
+        description: Persistent directory for resumable main-index builds
+        required: true
+        default: /srv/paida2/main-search-indexes
+        type: string
+      database_run_id:
+        description: Optional Import Snapshot run ID; blank selects the latest available handoff
+        required: false
+        default: ""
+        type: string
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: paida2-main-search-index
+  cancel-in-progress: false
+jobs:
+  index:
+    runs-on: ${{ inputs.runner_label }}
+    timeout-minutes: 350
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_USER: paida
+          POSTGRES_PASSWORD: paida_snapshot_temp_only
+          POSTGRES_DB: paida2_search_index
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U paida -d paida2_search_index"
+          --health-interval 10s --health-timeout 5s --health-retries 60
+    env:
+      PAIDA_DATABASE_URL: postgresql://paida:paida_snapshot_temp_only@127.0.0.1:5432/paida2_search_index
+      INDEX_STORE: ${{ inputs.index_store }}
+      PGPASSWORD: paida_snapshot_temp_only
+      PAIDA_VESPA_URL: http://127.0.0.1:8080
+      PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve reusable imported source dataset
+        id: database
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_RUN_ID: ${{ inputs.database_run_id }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$REQUESTED_RUN_ID" ]]; then
+            run_id="$REQUESTED_RUN_ID"
+            item=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts" --jq '.artifacts | map(select(.expired==false and (.name | startswith("paida2-judge-database-")))) | sort_by(.created_at) | last')
+          else
+            item=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts | map(select(.expired==false and (.name | startswith("paida2-judge-database-")))) | sort_by(.created_at) | last')
+            run_id=$(jq -r '.workflow_run.id // empty' <<< "$item")
+          fi
+          name=$(jq -r '.name // empty' <<< "$item")
+          [[ -n "$run_id" && -n "$name" ]] || {
+            echo "No reusable imported source-dataset handoff exists. Supply a successful Import run ID or create the handoff first." >&2
+            exit 1
+          }
+          echo "Using source dataset handoff $name from run $run_id"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - name: Download PostgreSQL handoff
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.database.outputs.name }}
+          run-id: ${{ steps.database.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/snapshot
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install indexing dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes zstd zip
+          python3 -m pip install --upgrade pip
+          python3 -m pip install "psycopg[binary]==3.2.*" "zstandard>=0.23,<1" requests
+      - name: Restore source dataset and enforce read-only index-builder access
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/snapshot"
+          cp "$RUNNER_TEMP/snapshot/source-dataset.dump" "$RUNNER_TEMP/snapshot/source-dataset.dump"
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
+            psql -h 127.0.0.1 -U paida -d paida2_search_index -v ON_ERROR_STOP=1 \
+            -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='paida_snapshot_reader') THEN CREATE ROLE paida_snapshot_reader NOLOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF; END \$\$;"
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" \
+            -v "$RUNNER_TEMP/snapshot:/snapshot:ro" postgres:19 \
+            pg_restore -h 127.0.0.1 -U paida -d paida2_search_index --exit-on-error --no-owner --no-acl \
+            /snapshot/source-dataset.dump
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
+            psql -h 127.0.0.1 -U paida -d paida2_search_index -v ON_ERROR_STOP=1 \
+            -c "GRANT USAGE ON SCHEMA judge_snapshot TO paida_snapshot_reader; GRANT SELECT ON ALL TABLES IN SCHEMA judge_snapshot TO paida_snapshot_reader; ALTER ROLE paida_snapshot_reader SET default_transaction_read_only=on;"
+          password=$(python3 tools/create_search_index_reader.py)
+          echo "::add-mask::$password"
+          echo "PAIDA_DATABASE_URL=postgresql://paida_judge_reader:$password@127.0.0.1:5432/paida2_judge" >> "$GITHUB_ENV"
+          PAIDA_DATABASE_URL="postgresql://paida_judge_reader:$password@127.0.0.1:5432/paida2_judge" python3 tools/verify_search_index_reader.py
+      - name: Start Vespa and E5 inference
+        run: |
+          set -Eeuo pipefail
+          diagnostics() {
+            rc=$?
+            echo "::group::Container and runner diagnostics (exit $rc)"
+            free -h || true
+            df -h "$RUNNER_TEMP" || true
+            docker ps -a --no-trunc || true
+            for name in paida2-main-vespa paida2-main-embeddings; do
+              echo "===== $name inspect ====="
+              docker inspect "$name" --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}} started={{.State.StartedAt}} finished={{.State.FinishedAt}}' 2>&1 || true
+              echo "===== $name logs ====="
+              docker logs --timestamps "$name" 2>&1 | tail -n 500 || true
+            done
+            echo "::endgroup::"
+            return "$rc"
+          }
+          trap diagnostics ERR
+          echo "Runner resources before service startup:"
+          free -h
+          df -h "$RUNNER_TEMP"
+          snapshot_id=$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")
+          persistent_dir="$INDEX_STORE/$snapshot_id"
+          mkdir -p "$persistent_dir/vespa-var" "$INDEX_STORE/embedding-cache"
+          echo "Using persistent index state at $persistent_dir"
+          # Vespa runs as UID/GID 1000. Keep its data and the build checkpoint
+          # on the persistent self-hosted runner so an interrupted build resumes.
+          sudo chown -R 1000:1000 "$persistent_dir/vespa-var"
+          sudo chmod 0755 "$persistent_dir/vespa-var"
+          docker run -d --name paida2-main-vespa --hostname vespa --privileged \
+            --ulimit nofile=65535:65535 -p 8080:8080 -p 19071:19071 \
+            -v "$INDEX_STORE/$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")/vespa-var:/opt/vespa/var" vespaengine/vespa:8.763.13
+          docker run -d --name paida2-main-embeddings -p 8081:80 \
+            -v "$RUNNER_TEMP/embedding-cache:/data" \
+            ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
+            --model-id intfloat/multilingual-e5-small --max-client-batch-size 32
+          # Keep a lightweight resource timeline throughout service startup and indexing.
+          nohup bash -c 'while true; do
+            echo "===== $(date -u +%FT%TZ) ====="
+            free -h
+            df -h "$RUNNER_TEMP" || true
+            docker stats --no-stream paida2-main-vespa paida2-main-embeddings 2>&1 || true
+            sleep 15
+          done' > "$RUNNER_TEMP/resource-monitor.log" 2>&1 < /dev/null &
+          echo $! > "$RUNNER_TEMP/resource-monitor.pid"
+          config=0; embed=0
+          # Vespa's serving endpoint does not become healthy until its application
+          # package is deployed. Wait only for configserver and E5 here; the next step
+          # deploys the application and then verifies serving health.
+          for attempt in $(seq 1 120); do
+            config=0; embed=0
+            curl -fsS --max-time 5 http://127.0.0.1:19071/state/v1/health >/dev/null && config=1 || true
+            curl -fsS --max-time 5 http://127.0.0.1:8081/health >/dev/null && embed=1 || true
+            if [[ "$config" == 1 && "$embed" == 1 ]]; then
+              echo "Vespa configserver and E5 embedding endpoints are healthy; serving will be checked after application deployment."
+              docker stats --no-stream paida2-main-vespa paida2-main-embeddings || true
+              trap - ERR
+              exit 0
+            fi
+            for name in paida2-main-vespa paida2-main-embeddings; do
+              state=$(docker inspect "$name" --format '{{.State.Status}}' 2>/dev/null || echo missing)
+              if [[ "$state" != "running" ]]; then
+                echo "Container $name entered state $state before becoming healthy."
+                docker logs --timestamps "$name" 2>&1 | tail -n 500 || true
+                docker inspect "$name" --format '{{json .State}}' || true
+                exit 1
+              fi
+            done
+            if (( attempt % 6 == 0 )); then
+              echo "Waiting for Vespa configserver and E5: attempt=$attempt/120 config=$config E5=$embed"
+              free -h
+            fi
+            sleep 10
+          done
+          echo "Timed out waiting for Vespa configserver/E5 endpoints after 20 minutes."
+          exit 1
+      - name: Deploy primary Paida2 Vespa application
+        run: |
+          set -euo pipefail
+          (cd deploy/vespa-main-search && zip -qr "$RUNNER_TEMP/app.zip" .)
+          deploy_status=$(curl --silent --show-error --retry 5 --retry-delay 5 \
+            -o "$RUNNER_TEMP/vespa-deploy-response.json" \
+            -w '%{http_code}' -X POST -H "Content-Type: application/zip" \
+            --data-binary @"$RUNNER_TEMP/app.zip" \
+            http://127.0.0.1:19071/application/v2/tenant/default/prepareandactivate)
+          echo "Vespa application deployment HTTP status: $deploy_status"
+          cat "$RUNNER_TEMP/vespa-deploy-response.json"
+          [[ "$deploy_status" =~ ^2 ]] || {
+            echo "Vespa rejected the primary search application package (HTTP $deploy_status)." >&2
+            exit 1
+          }
+          for attempt in $(seq 1 180); do
+            serving_status=$(curl --silent --show-error --max-time 5 \
+              -o "$RUNNER_TEMP/vespa-serving-health.json" \
+              -w '%{http_code}' http://127.0.0.1:8080/state/v1/health || true)
+            if [[ "$serving_status" == "200" ]]; then
+              echo "Vespa serving endpoint is healthy after application deployment."
+              cat "$RUNNER_TEMP/vespa-serving-health.json"
+              exit 0
+            fi
+            if (( attempt % 6 == 0 )); then
+              echo "Waiting for Vespa serving health: attempt=$attempt/180 HTTP=$serving_status"
+              docker logs --tail 80 paida2-main-vespa 2>&1 || true
+            fi
+            sleep 10
+          done
+          echo "Vespa serving endpoint did not become healthy after application deployment." >&2
+          cat "$RUNNER_TEMP/vespa-serving-health.json" 2>/dev/null || true
+          exit 1
+      - name: Build primary page, image and video search index
+        run: |
+          python3 tools/build_main_search_index.py --database-url "$PAIDA_DATABASE_URL" \
+            --vespa-url "$PAIDA_VESPA_URL" --embedding-url "$PAIDA_EMBEDDING_URL" \
+            --state-file "$INDEX_STORE/$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")/index-state.json" \
+            --output "$RUNNER_TEMP/snapshot/index-manifest.json"
+      - name: Archive and checksum the immutable main search-index bundle
+        id: final
+        run: |
+          set -euo pipefail
+          docker stop --time 180 paida2-main-vespa
+          tar --zstd -cf "$RUNNER_TEMP/snapshot/vespa-index.tar.zst" -C "$INDEX_STORE/$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")/vespa-var" .
+          tar --zstd -tf "$RUNNER_TEMP/snapshot/vespa-index.tar.zst" >/dev/null
+          cd "$RUNNER_TEMP/snapshot"
+          sha256sum source-dataset.dump vespa-index.tar.zst index-manifest.json source-artifacts.json extracted-manifest.json > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          snapshot_id=$(cat snapshot-id.txt)
+          echo "id=$snapshot_id" >> "$GITHUB_OUTPUT"
+      - name: Publish the primary search-index bundle for Paida2 runtime and manual Judge evaluation
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-main-search-index-${{ steps.final.outputs.id }}
+          path: ${{ runner.temp }}/snapshot
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - name: Collect failure diagnostics
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set +e
+          if [[ "$JOB_STATUS" == "success" ]]; then
+            echo "Job succeeded; failure diagnostics are not needed."
+            exit 0
+          fi
+          out="$RUNNER_TEMP/paida2-failure-diagnostics"
+          mkdir -p "$out/container-logs"
+          {
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "run_attempt=$GITHUB_RUN_ATTEMPT"
+            echo "event=$GITHUB_EVENT_NAME"
+            echo "ref=$GITHUB_REF"
+            echo "sha=$GITHUB_SHA"
+            echo "job_status=$JOB_STATUS"
+            echo "captured_at=$(date -u +%FT%TZ)"
+          } > "$out/run-metadata.txt"
+          free -h > "$out/memory.txt" 2>&1
+          df -h > "$out/disk.txt" 2>&1
+          uname -a > "$out/runner.txt" 2>&1
+          (docker version; docker info) > "$out/docker-info.txt" 2>&1
+          docker ps -a --no-trunc > "$out/docker-ps.txt" 2>&1
+          docker stats --no-stream > "$out/docker-stats.txt" 2>&1
+          for name in paida2-main-vespa paida2-main-embeddings; do
+            docker inspect "$name" --format 'name={{.Name}} status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}} started={{.State.StartedAt}} finished={{.State.FinishedAt}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' > "$out/$name-inspect.txt" 2>&1
+            docker logs --timestamps --details --tail 3000 "$name" > "$out/container-logs/$name.log" 2>&1
+          done
+          for endpoint in 'vespa-config|http://127.0.0.1:19071/state/v1/health' 'vespa-serving|http://127.0.0.1:8080/state/v1/health' 'e5|http://127.0.0.1:8081/health'; do
+            label="${endpoint%%|*}"; url="${endpoint#*|}"
+            curl -sS --max-time 10 -D "$out/$label-headers.txt" -o "$out/$label-body.txt" -w 'http_code=%{http_code}\ntime_total=%{time_total}\n' "$url" > "$out/$label-curl.txt" 2>&1 || true
+          done
+          cp "$RUNNER_TEMP/resource-monitor.log" "$out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/vespa-deploy-response.json" "$out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/vespa-serving-health.json" "$out/" 2>/dev/null || true
+          (journalctl -u docker --no-pager -n 1000 || true) > "$out/docker-journal.txt" 2>&1
+          (dmesg -T 2>/dev/null | tail -n 1000 || true) > "$out/kernel-messages.txt"
+          if [[ -d "$RUNNER_TEMP/snapshot" ]]; then
+            find "$RUNNER_TEMP/snapshot" -maxdepth 2 -type f -printf '%p %s bytes\\n' > "$out/snapshot-files.txt" 2>&1
+            for f in index-manifest.json snapshot-id.txt; do
+              [[ ! -f "$RUNNER_TEMP/snapshot/$f" ]] || cp "$RUNNER_TEMP/snapshot/$f" "$out/"
+            done
+            cp "$INDEX_STORE/$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")/index-state.json" "$out/" 2>/dev/null || true
+          fi
+          echo "Failure diagnostics collected at $out"
+      - name: Upload failure diagnostics
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-main-search-index-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/paida2-failure-diagnostics/
+          if-no-files-found: warn
+          compression-level: 6
+          retention-days: 14
+      - name: Delete consumed database handoff
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${{ steps.database.outputs.run_id }}/artifacts" --jq '.artifacts[] | select(.name=="${{ steps.database.outputs.name }}") | .id' | head -n1)
+          if [[ -n "$id" ]]; then gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; fi
+      - name: Stop temporary inference services
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/resource-monitor.pid" ]]; then kill "$(cat "$RUNNER_TEMP/resource-monitor.pid")" 2>/dev/null || true; fi
+          docker rm -f paida2-main-embeddings paida2-main-vespa >/dev/null 2>&1 || true
