@@ -49,6 +49,7 @@ class MainSearchIndexSignalTests(unittest.TestCase):
         self.assertEqual(doc["authority_multiplier"], legacy_authority_multiplier(4))
         self.assertIn("لینک", doc["anchor"])
         self.assertEqual(doc["availability"], "healthy")
+        self.assertEqual(doc["body_preview"], "متن فارسی برای تست")
         self.assertEqual(doc["spam_score_version"], 3)
         self.assertEqual(doc["spam_signals_version"], 2)
         self.assertIn("example", doc["domain"])
