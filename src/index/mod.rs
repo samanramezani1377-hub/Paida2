@@ -22,6 +22,7 @@ pub struct SearchHit {
     pub host: String,
     pub title: String,
     pub description: String,
+    pub snippet: String,
     pub published_at: Option<i64>,
     pub score: f32,
 }
@@ -296,6 +297,7 @@ impl SearchIndex {
                 availability: 1.0,
             }
             .score();
+            let body = field_string(fields, "body");
             ranked.push((
                 score,
                 SearchHit {
@@ -303,6 +305,7 @@ impl SearchIndex {
                     host: field_string(fields, "host"),
                     title: field_string(fields, "title_display"),
                     description: field_string(fields, "description_display"),
+                    snippet: make_snippet(&body, raw_query),
                     published_at,
                     score,
                 },
@@ -568,6 +571,41 @@ fn response_children(value: &Value) -> &[Value] {
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or(&[])
+}
+
+fn make_snippet(body: &str, query: &str) -> String {
+    let body = body.trim();
+    if body.is_empty() {
+        return String::new();
+    }
+
+    let normalized_query = index_text(query).to_lowercase();
+    let normalized_body = body.to_lowercase();
+    let match_byte = normalized_query
+        .split_whitespace()
+        .filter(|term| term.chars().count() >= 2)
+        .filter_map(|term| normalized_body.find(term))
+        .min()
+        .unwrap_or(0);
+    let chars = body.chars().collect::<Vec<_>>();
+    let match_char = body[..match_byte].chars().count();
+    let mut start = match_char.saturating_sub(100);
+    while start > 0 && !chars[start].is_whitespace() {
+        start -= 1;
+    }
+    let mut end = (start + 260).min(chars.len());
+    while end < chars.len() && !chars[end].is_whitespace() {
+        end += 1;
+    }
+    let mut snippet = chars[start..end].iter().collect::<String>();
+    snippet = snippet.trim().to_owned();
+    if start > 0 {
+        snippet.insert(0, '…');
+    }
+    if end < chars.len() {
+        snippet.push('…');
+    }
+    snippet
 }
 
 fn field_string(fields: &Value, name: &str) -> String {
