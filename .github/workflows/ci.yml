@@ -1,0 +1,69 @@
+name: CI
+on:
+  push:
+    branches: [claude]
+permissions:
+  contents: read
+concurrency:
+  group: claude-ci
+  cancel-in-progress: true
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt && rustup default stable
+      - run: cargo fmt --all -- --check
+
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Shell syntax
+        run: for f in deploy/*.sh; do bash -n "$f"; done
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: cargo test --locked
+
+  live:
+    # A short real crawl. Everything stays in the runner's temp directory and
+    # nothing is uploaded or committed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --release
+      - name: Synthetic benchmark
+        run: target/release/paida --data "$RUNNER_TEMP/bench" bench --pages 20000 --queries 200
+      - name: Engine, search, backup, restore and migrate
+        env:
+          PAIDA_ADMIN_ALLOWED_CIDRS: 127.0.0.1/32
+          PAIDA_CRAWL_MINUTES: "2"
+          PAIDA_BACKUP_DIR: ${{ runner.temp }}/backup
+        run: |
+          set -euo pipefail
+          bin=target/release/paida
+          data="$RUNNER_TEMP/data"
+          echo 'ci-only-password-123' | "$bin" --data "$data" admin-init ci --password-stdin
+          touch "$data/engine.on"
+          "$bin" --data "$data" serve --addr 127.0.0.1:8080 >"$RUNNER_TEMP/serve.log" 2>&1 &
+          pid=$!
+          trap 'kill $pid 2>/dev/null || true; tail -n 100 "$RUNNER_TEMP/serve.log"' EXIT
+          sleep 240
+          curl -fsS http://127.0.0.1:8080/health
+          curl -fsS --get --data-urlencode 'q=ایران' http://127.0.0.1:8080/search >/dev/null
+          curl -fsS http://127.0.0.1:8080/admin >/dev/null
+          if grep -E 'engine cycle failed|panicked|daily backup failed' "$RUNNER_TEMP/serve.log"; then
+            exit 1
+          fi
+          kill "$pid"; wait "$pid" || true
+          "$bin" --data "$data" backup
+          "$bin" --data "$data" restore
+          "$bin" --data "$RUNNER_TEMP/migrated" migrate --from "$data"

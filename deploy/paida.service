@@ -1,0 +1,22 @@
+[Unit]
+Description=Paida2 search engine
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=paida
+Group=paida
+Environment=PAIDA_ADDR=127.0.0.1:8080
+Environment=PAIDA_BACKUP_DIR=/var/lib/paida2/backup
+EnvironmentFile=-/etc/paida2/paida.env
+ExecStart=/usr/local/bin/paida2 --data /var/lib/paida2/data serve --addr ${PAIDA_ADDR}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/paida2
+
+[Install]
+WantedBy=multi-user.target

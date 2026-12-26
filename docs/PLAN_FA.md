@@ -1,5 +1,7 @@
 # طرح ساخت Paida2
 
+> این طرح اولیه است. وضعیت واقعی در [STATUS_FA.md](STATUS_FA.md) است. در شاخه `claude` فقط یک workflow (CI) وجود دارد و Release ساخته نمی‌شود.
+
 ## نقش و هدف
 
 تو مهندس ارشد Rust و موتور جست‌وجو هستی. موتور Paida را در ریپوی `samanramezani1377-hub/Paida2` از نو و یکدست بساز. منبع کار، ریپوی `samanramezani1377-hub/Paida` است: منطق سالم آن را منتقل کن و ساختار وصله‌ای‌اش را نیاور. نقشه انتقال در [SOURCE_MAP_FA.md](SOURCE_MAP_FA.md) است. اولویت‌ها به ترتیب:

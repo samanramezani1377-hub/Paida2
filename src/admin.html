@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مدیریت پایدا</title>
+<style>
+:root{color-scheme:light;--bg:#f5f6f8;--card:#fff;--text:#17202a;--line:#d8dde3;--accent:#0b6bcb;--danger:#b42318}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111418;--card:#1b2026;--text:#e8ecf0;--line:#333a43;--accent:#4ea1f3;--danger:#f97066}}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:16px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:12px}
+input,button{font:inherit;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+input{display:block;width:100%;box-sizing:border-box;margin-bottom:8px}
+button{cursor:pointer}
+button.main{width:100%;background:var(--accent);color:var(--card);border:0;font-size:1.2rem}
+button.danger{color:var(--danger)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:0}
+dd{margin:0;text-align:left;direction:ltr;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+<section id="login">
+<h2>ورود</h2>
+<input id="user" placeholder="نام کاربری" autocomplete="username">
+<input id="pass" type="password" placeholder="رمز عبور" autocomplete="current-password">
+<button class="main" id="enter">ورود</button>
+</section>
+<div id="panel" hidden>
+<section><button class="main" id="engine">…</button></section>
+<section><h3>وضعیت</h3><dl id="status"></dl></section>
+<section><h3>بک‌آپ</h3>
+<button id="backup">بک‌آپ الان</button>
+<button id="restore" class="danger">بازیابی بک‌آپ</button></section>
+<section><h3>جست‌وجوهای پرتکرار</h3><dl id="terms"></dl></section>
+<section><h3>تغییر رمز</h3>
+<input id="current" type="password" placeholder="رمز فعلی">
+<input id="next" type="password" placeholder="رمز جدید (حداقل ۱۲ نویسه)">
+<button id="change">تغییر</button> <button id="logout">خروج</button></section>
+</div>
+<p id="message" role="status"></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let csrf='',enabled=false,timer=0;
+async function token(){csrf=(await (await fetch('/admin/api/csrf')).json()).csrfToken}
+async function api(path,method='GET',body){
+  const r=await fetch('/admin/api/'+path,{method,headers:{'content-type':'application/json','x-paida-csrf':csrf},body:body&&JSON.stringify(body)});
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok){if(r.status===401)show(false);throw new Error(data.error||('خطا '+r.status))}
+  return data;
+}
+function say(text){$('message').textContent=text}
+function show(on){$('panel').hidden=!on;$('login').hidden=on;clearInterval(timer);if(on){refresh();terms();timer=setInterval(refresh,5000)}}
+function rows(list,pairs){list.replaceChildren(...pairs.flatMap(([k,v])=>{const a=document.createElement('dt'),b=document.createElement('dd');a.textContent=k;b.textContent=v??'—';return [a,b]}))}
+async function refresh(){
+  try{
+    const s=await api('status'),e=s.engine;enabled=e.enabled;
+    $('engine').textContent=enabled?'توقف موتور':'شروع موتور';
+    rows($('status'),[['مرحله',e.phase],['صفحه‌ها',e.pages],['URLهای شناخته‌شده',e.knownUrls],['URL در دور آخر',e.urlsLastCycle],['زمان دور آخر (ثانیه)',e.lastCycleSecs],['در صف اسپم',e.spamPending],['آخرین بک‌آپ',e.lastBackup?new Date(e.lastBackup*1000).toLocaleString('fa-IR'):null],['خطای موتور',e.lastError],['خطای بک‌آپ',e.backupError],['جست‌وجو p95 (ms)',s.searchP95Ms],['نسخه',s.version]]);
+  }catch(err){say(err.message)}
+}
+async function terms(){
+  try{const t=await api('search-terms?limit=10');rows($('terms'),t.items.map(i=>[i.query,i.searches]))}catch(err){say(err.message)}
+}
+function on(id,action){$(id).onclick=async()=>{$(id).disabled=true;say('');try{await action()}catch(err){say(err.message)}$(id).disabled=false}}
+on('enter',async()=>{await token();await api('login','POST',{username:$('user').value,password:$('pass').value});$('pass').value='';show(true)});
+on('engine',async()=>{await api('engine','POST',{enabled:!enabled});await refresh()});
+on('backup',async()=>{say('در حال ساخت بک‌آپ…');await api('backup','POST');say('بک‌آپ ساخته شد');await refresh()});
+on('restore',async()=>{if(!confirm('داده فعلی با بک‌آپ جایگزین شود؟ سرویس دوباره اجرا می‌شود.'))return;await api('restore','POST');say('بازیابی شروع شد')});
+on('change',async()=>{await api('password','PUT',{current_password:$('current').value,new_password:$('next').value});say('رمز تغییر کرد')});
+on('logout',async()=>{await api('logout','POST');show(false)});
+token().then(()=>api('me')).then(()=>show(true)).catch(()=>show(false));
+</script>
+</body>
+</html>

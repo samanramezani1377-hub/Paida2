@@ -1,26 +1,27 @@
 # Repository instructions for AI agents and automation
 
-Read `docs/PLAN_FA.md` and `docs/SOURCE_MAP_FA.md` before any work.
+## Who may work on the `claude` branch
 
-## Branches and pull requests
+**Only Claude may work on this branch.** Every other agent, bot or automation
+must not commit to it, merge into it, rebase it, delete it or change its
+settings. The owner is the only exception.
 
-- Do not create a branch or Pull Request unless the owner explicitly asks for it in the current conversation. Work on `main`.
+## Rules
+
+- Without a direct command from the owner, do not create a workflow, branch or
+  Pull Request. There is exactly one workflow: `.github/workflows/ci.yml`.
+- The owner asked for this `claude` branch directly. Work of this line stays on
+  it; do not change `main` from here.
 - Never force-push or rewrite history.
-- Do not merge or close a Pull Request unless the owner explicitly asks.
-
-## Testing
-
-- Do not run tests locally. Commit and push; GitHub Actions tests. Do not wait for results; the owner says when to check them.
-- Do not publish a Release while CI is not green.
-
-## Source repository
-
-- `samanramezani1377-hub/Paida` is read-only from here: no commits, tags, releases, workflow changes or deletions.
+- CI never commits, publishes or uploads data.
+- Do not run tests or builds locally; commit, push and let CI check.
 
 ## Data
 
-- The real crawl data must never be lost. Never write to, delete or replace the `paida-data` or `paida-images-v*` artifacts.
-- Migration opens its source read-only.
-- Never mix synthetic test data with real data.
+- The real Paida data must never be lost. Never write to, delete or replace the
+  `paida-data` or `paida-images-v*` artifacts of `samanramezani1377-hub/Paida`.
+- That repository is read-only from here.
+- Migration opens its source read-only and verifies every table.
+- One data directory and one backup. A failed backup never removes the good one.
 - Ask the owner before any destructive step or server switch.
 - Never commit tokens, passwords or data files.
