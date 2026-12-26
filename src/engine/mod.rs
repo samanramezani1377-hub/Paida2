@@ -99,6 +99,39 @@ impl Engine {
         Ok((hits, answer))
     }
 
+    pub async fn search_with_answer_on_site(
+        &self,
+        query: &str,
+        site: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(Vec<SearchHit>, Option<DirectAnswer>)> {
+        let hits = self.index.search_on_site(query, site, offset, limit).await?;
+        let answer = if offset == 0 {
+            self.answer_from_hits(query, &hits).await
+        } else {
+            None
+        };
+        Ok((hits, answer))
+    }
+
+    pub async fn search_news_with_answer_on_site(
+        &self,
+        query: &str,
+        site: &str,
+        offset: usize,
+        limit: usize,
+        now: i64,
+    ) -> Result<(Vec<SearchHit>, Option<DirectAnswer>)> {
+        let hits = self.index.search_news_on_site(query, site, offset, limit, now).await?;
+        let answer = if offset == 0 {
+            self.answer_from_hits(query, &hits).await
+        } else {
+            None
+        };
+        Ok((hits, answer))
+    }
+
     pub async fn search_news_with_answer(
         &self,
         query: &str,
