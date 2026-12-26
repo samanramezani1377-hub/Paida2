@@ -708,6 +708,13 @@ impl Storage {
         }).collect()
     }
 
+    pub async fn revoke_admin_session_token(&self, token_hash: &str, now: i64) -> Result<bool> {
+        let changed = sqlx::query(
+            "UPDATE admin_sessions SET revoked_at=$2 WHERE token_hash=$1 AND revoked_at IS NULL"
+        ).bind(token_hash).bind(now).execute(&self.pool).await?.rows_affected() > 0;
+        Ok(changed)
+    }
+
     pub async fn revoke_admin_session(&self, id: i64, now: i64) -> Result<bool> {
         let changed = sqlx::query(
             "UPDATE admin_sessions SET revoked_at=$2 WHERE id=$1 AND revoked_at IS NULL"
