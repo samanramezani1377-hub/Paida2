@@ -1117,7 +1117,8 @@ mod integration_tests {
         assert!(storage.revoke_admin_session(session_id, 108).await?);
         assert!(storage.authenticate_admin_session(&session_hash, 109).await?.is_none());
         assert!(storage.revoke_admin_account(account_id, 110).await?);
-        assert!(storage.admin_accounts().await?[0]["active"] == false);
+        let accounts = storage.admin_accounts().await?;
+        assert_eq!(accounts[0]["active"], serde_json::Value::Bool(false));
         storage.record_service_event("error", "integration", "synthetic failure", 111).await?;
         assert_eq!(storage.admin_service_events(10).await?.len(), 1);
 
