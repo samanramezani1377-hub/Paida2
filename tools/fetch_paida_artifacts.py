@@ -161,13 +161,13 @@ def main():
               f"commit={run['head_sha']}")
     required = sum(int(a["size_in_bytes"]) for a in artifacts.values())
     free = shutil.disk_usage(args.output_dir.parent if args.output_dir.parent.exists() else Path(".")).free
-    min_free = max(90 * 1024**3, int(5.5 * required))
+    min_free = max(150 * 1024**3, int(8.0 * required))
     meminfo = Path("/proc/meminfo").read_text()
     available_kb = int(re.search(r"MemAvailable:\s+(\d+)", meminfo).group(1))
     print(f"Capacity check: free_disk={free/1024**3:.1f} GiB, "
           f"required_free>={min_free/1024**3:.1f} GiB, "
           f"MemAvailable={available_kb/1024**2:.1f} GiB")
-    if free < min_free or available_kb < 24 * 1024 * 1024:
+    if free < min_free or available_kb < 48 * 1024 * 1024:
         raise RuntimeError(
             "The import requires a dedicated Linux x64 runner with at least 24 GiB available RAM "
             "and sufficient free SSD (normally 150 GiB). Standard GitHub-hosted Ubuntu runners "
