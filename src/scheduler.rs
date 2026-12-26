@@ -1,0 +1,188 @@
+use std::{
+    fs,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+
+const MIB: u64 = 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct AdaptiveBudget {
+    pub cpu_cores: usize,
+    pub load_1m: Option<f64>,
+    pub memory_available_bytes: Option<u64>,
+    pub active_searches: usize,
+    pub crawl_concurrency: usize,
+    pub index_batch_size: usize,
+}
+
+pub struct ResourceGovernor {
+    active_searches: Arc<AtomicUsize>,
+    cpu_cores: usize,
+}
+
+pub struct SearchLoadGuard {
+    active_searches: Arc<AtomicUsize>,
+}
+
+impl Default for ResourceGovernor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ResourceGovernor {
+    pub fn new() -> Self {
+        Self {
+            active_searches: Arc::new(AtomicUsize::new(0)),
+            cpu_cores: std::thread::available_parallelism()
+                .map(usize::from)
+                .unwrap_or(2)
+                .max(1),
+        }
+    }
+
+    pub fn search_guard(self: &Arc<Self>) -> SearchLoadGuard {
+        self.active_searches.fetch_add(1, Ordering::Relaxed);
+        SearchLoadGuard {
+            active_searches: Arc::clone(&self.active_searches),
+        }
+    }
+
+    pub fn budget(&self) -> AdaptiveBudget {
+        let active_searches = self.active_searches.load(Ordering::Relaxed);
+        let memory_available_bytes = read_memory_available();
+        let load_1m = read_load_average();
+        derive_budget(
+            self.cpu_cores,
+            load_1m,
+            memory_available_bytes,
+            active_searches,
+        )
+    }
+}
+
+impl Drop for SearchLoadGuard {
+    fn drop(&mut self) {
+        self.active_searches.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+fn read_memory_available() -> Option<u64> {
+    let contents = fs::read_to_string("/proc/meminfo").ok()?;
+    contents.lines().find_map(|line| {
+        let value = line.strip_prefix("MemAvailable:")?;
+        value
+            .split_whitespace()
+            .next()?
+            .parse::<u64>()
+            .ok()
+            .map(|kib| kib.saturating_mul(1024))
+    })
+}
+
+fn read_load_average() -> Option<f64> {
+    fs::read_to_string("/proc/loadavg")
+        .ok()?
+        .split_whitespace()
+        .next()?
+        .parse::<f64>()
+        .ok()
+}
+
+fn derive_budget(
+    cpu_cores: usize,
+    load_1m: Option<f64>,
+    memory_available_bytes: Option<u64>,
+    active_searches: usize,
+) -> AdaptiveBudget {
+    let cores = cpu_cores.max(1);
+    let mut crawl = (cores.saturating_mul(4)).clamp(2, 64);
+    let mut index_batch = (cores.saturating_mul(32)).clamp(32, 512);
+
+    if let Some(available) = memory_available_bytes {
+        let memory_workers = (available / (192 * MIB)).clamp(1, 64) as usize;
+        let memory_batch = (available / (8 * MIB)).clamp(8, 512) as usize;
+        crawl = crawl.min(memory_workers);
+        index_batch = index_batch.min(memory_batch);
+        if available < 384 * MIB {
+            crawl = 1;
+            index_batch = 8;
+        }
+    } else {
+        crawl = crawl.min(cores.saturating_mul(2).max(1));
+        index_batch = index_batch.min(cores.saturating_mul(16).max(16));
+    }
+
+    if let Some(load) = load_1m.filter(|value| value.is_finite() && *value >= 0.0) {
+        if load >= cores as f64 * 1.5 {
+            crawl = (crawl / 3).max(1);
+            index_batch = (index_batch / 3).max(8);
+        } else if load >= cores as f64 * 0.9 {
+            crawl = (crawl / 2).max(1);
+            index_batch = (index_batch / 2).max(8);
+        }
+    }
+
+    match active_searches {
+        1..=2 => {
+            crawl = (crawl * 3 / 4).max(1);
+            index_batch = (index_batch * 3 / 4).max(8);
+        }
+        3..=5 => {
+            crawl = (crawl / 2).max(1);
+            index_batch = (index_batch / 2).max(8);
+        }
+        6.. => {
+            crawl = (crawl / 4).max(1);
+            index_batch = (index_batch / 4).max(8);
+        }
+        _ => {}
+    }
+
+    AdaptiveBudget {
+        cpu_cores: cores,
+        load_1m,
+        memory_available_bytes,
+        active_searches,
+        crawl_concurrency: crawl.clamp(1, 64),
+        index_batch_size: index_batch.clamp(8, 512),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_resources_allow_parallel_background_work() {
+        let budget = derive_budget(8, Some(0.5), Some(8 * 1024 * MIB), 0);
+        assert!(budget.crawl_concurrency >= 16);
+        assert!(budget.index_batch_size >= 128);
+    }
+
+    #[test]
+    fn search_pressure_reduces_background_work() {
+        let idle = derive_budget(8, Some(0.2), Some(8 * 1024 * MIB), 0);
+        let busy = derive_budget(8, Some(0.2), Some(8 * 1024 * MIB), 8);
+        assert!(busy.crawl_concurrency < idle.crawl_concurrency);
+        assert!(busy.index_batch_size < idle.index_batch_size);
+        assert!(busy.crawl_concurrency >= 1);
+    }
+
+    #[test]
+    fn low_memory_forces_a_small_safe_budget() {
+        let budget = derive_budget(32, Some(0.1), Some(256 * MIB), 0);
+        assert_eq!(budget.crawl_concurrency, 1);
+        assert_eq!(budget.index_batch_size, 8);
+    }
+
+    #[test]
+    fn heavy_cpu_load_reduces_background_work() {
+        let idle = derive_budget(4, Some(0.1), Some(4 * 1024 * MIB), 0);
+        let loaded = derive_budget(4, Some(8.0), Some(4 * 1024 * MIB), 0);
+        assert!(loaded.crawl_concurrency < idle.crawl_concurrency);
+    }
+}
