@@ -286,7 +286,6 @@ impl SearchIndex {
         let today = now / 86_400;
         let about_subject = asks_about_spam_subject(raw_query);
         let mut seen = Vec::<u64>::new();
-        let mut seen_titles = HashSet::new();
         let mut ranked = Vec::<(f32, SearchHit)>::new();
         for child in response_children(&value) {
             let fields = child.get("fields").unwrap_or(&Value::Null);
@@ -352,11 +351,6 @@ impl SearchIndex {
             let body = field_string(fields, "body");
             let host = field_string(fields, "host");
             let title = field_string(fields, "title_display");
-            let site = host.strip_prefix("www.").unwrap_or(&host).to_owned();
-            let title_key = title.trim().to_owned();
-            if !title_key.is_empty() && !seen_titles.insert((site, title_key)) {
-                continue;
-            }
             ranked.push((
                 score,
                 SearchHit {
@@ -376,12 +370,23 @@ impl SearchIndex {
                 .total_cmp(&left.0)
                 .then_with(|| left.1.url.cmp(&right.1.url))
         });
+        // Keep the best-ranked title when one site has duplicate listings.
+        let mut seen_titles = HashSet::new();
+        let mut deduplicated = Vec::with_capacity(ranked.len());
+        for item in ranked {
+            let site = item.1.host.strip_prefix("www.").unwrap_or(&item.1.host).to_owned();
+            let title = item.1.title.trim().to_owned();
+            if !title.is_empty() && !seen_titles.insert((site, title)) {
+                continue;
+            }
+            deduplicated.push(item);
+        }
         // Mirror Paida 1's two-results-per-site diversity preference. If
         // other sites cannot fill the requested page, deferred results fill gaps.
         let mut per_site = HashMap::<String, usize>::new();
         let mut preferred = Vec::new();
         let mut deferred = Vec::new();
-        for (score, hit) in ranked {
+        for (score, hit) in deduplicated {
             let site = hit.host.strip_prefix("www.").unwrap_or(&hit.host).to_owned();
             let count = per_site.entry(site).or_default();
             if *count < 2 {
@@ -391,9 +396,8 @@ impl SearchIndex {
                 deferred.push((score, hit));
             }
         }
-        preferred.extend(deferred.into_iter().take(
-            limit.clamp(1, 100).saturating_sub(preferred.len())
-        ));
+        let needed = limit.clamp(1, 100).saturating_sub(preferred.len());
+        preferred.extend(deferred.into_iter().take(needed));
         Ok(preferred.into_iter().take(limit.clamp(1, 100)).map(|(_, hit)| hit).collect())
     }
 
