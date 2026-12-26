@@ -75,7 +75,7 @@ pub fn router(engine: Arc<Engine>) -> Router {
         .route("/admin/queue", get(admin_queue))
         .route("/admin/resources", get(admin_resources))
         .route("/admin/backups", get(admin_backups))
-        .route("/admin/backups/create", post(admin_backup_create))\n        .route("/admin/backups/:name", get(admin_backup_download))\n        .route("/admin/backups/:name/delete", post(admin_backup_delete))
+        .route("/admin/backups/create", post(admin_backup_create))\n        .route("/admin/backups/{name}", get(admin_backup_download))\n        .route("/admin/backups/{name}/delete", post(admin_backup_delete))
         .with_state(ApiState {
             engine,
             search_slots: Arc::new(Semaphore::new(32)),
