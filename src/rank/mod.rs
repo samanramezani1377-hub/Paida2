@@ -290,14 +290,16 @@ mod tests {
             spam_rank_factor: 1.2,
             authority_multiplier: 1.6,
             freshness_multiplier: 1.5,
-        }.score();
+        }
+        .score();
         assert!(clean_relevant > weakly_relevant);
         let boosted = Signals {
             relevance: 0.5,
             spam_rank_factor: 1.0,
             authority_multiplier: 1.5,
             freshness_multiplier: 1.0,
-        }.score();
+        }
+        .score();
         assert!(boosted > 0.5);
     }
 
@@ -307,12 +309,14 @@ mod tests {
             relevance: 0.8,
             spam_rank_factor: 1.0,
             ..Signals::default()
-        }.score();
+        }
+        .score();
         let spam = Signals {
             relevance: 0.8,
             spam_rank_factor: 0.1,
             ..Signals::default()
-        }.score();
+        }
+        .score();
         assert!(spam < clean);
         let bad = Signals {
             relevance: f32::NAN,
