@@ -240,6 +240,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn search_guard_tracks_active_requests_and_releases_on_drop() {
+        let governor = Arc::new(ResourceGovernor::new(Path::new(".")));
+        assert_eq!(governor.budget().active_searches, 0);
+        {
+            let _guard = governor.search_guard();
+            assert_eq!(governor.budget().active_searches, 1);
+            let _second_guard = governor.search_guard();
+            assert_eq!(governor.budget().active_searches, 2);
+        }
+        assert_eq!(governor.budget().active_searches, 0);
+    }
+
+    #[test]
     fn cgroup_memory_available_is_remaining_container_budget() {
         assert_eq!(
             available_below_cgroup_limit("1073741824", "805306368"),
