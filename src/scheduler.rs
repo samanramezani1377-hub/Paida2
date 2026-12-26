@@ -1,9 +1,12 @@
 use std::{
     fs,
+    path::{Path, PathBuf},
+    process::Command,
     sync::{
-        Arc,
+        Arc, Mutex as StdMutex,
         atomic::{AtomicUsize, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -13,6 +16,7 @@ pub struct AdaptiveBudget {
     pub cpu_cores: usize,
     pub load_1m: Option<f64>,
     pub memory_available_bytes: Option<u64>,
+    pub disk_available_bytes: Option<u64>,
     pub active_searches: usize,
     pub crawl_concurrency: usize,
     pub index_batch_size: usize,
@@ -21,6 +25,8 @@ pub struct AdaptiveBudget {
 pub struct ResourceGovernor {
     active_searches: Arc<AtomicUsize>,
     cpu_cores: usize,
+    data_dir: PathBuf,
+    disk_cache: StdMutex<(Instant, Option<u64>)>,
 }
 
 pub struct SearchLoadGuard {
@@ -34,13 +40,15 @@ impl Default for ResourceGovernor {
 }
 
 impl ResourceGovernor {
-    pub fn new() -> Self {
+    pub fn new(data_dir: &Path) -> Self {
         Self {
             active_searches: Arc::new(AtomicUsize::new(0)),
             cpu_cores: std::thread::available_parallelism()
                 .map(usize::from)
                 .unwrap_or(2)
                 .max(1),
+            data_dir: data_dir.to_path_buf(),
+            disk_cache: StdMutex::new((Instant::now(), None)),
         }
     }
 
@@ -54,13 +62,24 @@ impl ResourceGovernor {
     pub fn budget(&self) -> AdaptiveBudget {
         let active_searches = self.active_searches.load(Ordering::Relaxed);
         let memory_available_bytes = read_memory_available();
+        let disk_available_bytes = self.disk_available();
         let load_1m = read_load_average();
         derive_budget(
             self.cpu_cores,
             load_1m,
             memory_available_bytes,
+            disk_available_bytes,
             active_searches,
         )
+    }
+
+    fn disk_available(&self) -> Option<u64> {
+        let mut cache = self.disk_cache.lock().ok()?;
+        if cache.0.elapsed() >= Duration::from_secs(10) || cache.1.is_none() {
+            cache.1 = read_disk_available(&self.data_dir);
+            cache.0 = Instant::now();
+        }
+        cache.1
     }
 }
 
@@ -92,10 +111,29 @@ fn read_load_average() -> Option<f64> {
         .ok()
 }
 
+fn read_disk_available(path: &Path) -> Option<u64> {
+    let output = Command::new("df")
+        .args(["-B1", "--output=avail"])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8(output.stdout)
+        .ok()?
+        .lines()
+        .nth(1)?
+        .trim()
+        .parse()
+        .ok()
+}
+
 fn derive_budget(
     cpu_cores: usize,
     load_1m: Option<f64>,
     memory_available_bytes: Option<u64>,
+    disk_available_bytes: Option<u64>,
     active_searches: usize,
 ) -> AdaptiveBudget {
     let cores = cpu_cores.max(1);
@@ -126,6 +164,16 @@ fn derive_budget(
         }
     }
 
+    if let Some(available) = disk_available_bytes {
+        if available < 1024 * MIB {
+            crawl = 1;
+            index_batch = 8;
+        } else if available < 5 * 1024 * MIB {
+            crawl = (crawl / 2).max(1);
+            index_batch = (index_batch / 2).max(8);
+        }
+    }
+
     match active_searches {
         1..=2 => {
             crawl = (crawl * 3 / 4).max(1);
@@ -146,6 +194,7 @@ fn derive_budget(
         cpu_cores: cores,
         load_1m,
         memory_available_bytes,
+        disk_available_bytes,
         active_searches,
         crawl_concurrency: crawl.clamp(1, 64),
         index_batch_size: index_batch.clamp(8, 512),
@@ -158,15 +207,15 @@ mod tests {
 
     #[test]
     fn idle_resources_allow_parallel_background_work() {
-        let budget = derive_budget(8, Some(0.5), Some(8 * 1024 * MIB), 0);
+        let budget = derive_budget(8, Some(0.5), Some(8 * 1024 * MIB), Some(20 * 1024 * MIB), 0);
         assert!(budget.crawl_concurrency >= 16);
         assert!(budget.index_batch_size >= 128);
     }
 
     #[test]
     fn search_pressure_reduces_background_work() {
-        let idle = derive_budget(8, Some(0.2), Some(8 * 1024 * MIB), 0);
-        let busy = derive_budget(8, Some(0.2), Some(8 * 1024 * MIB), 8);
+        let idle = derive_budget(8, Some(0.2), Some(8 * 1024 * MIB), Some(20 * 1024 * MIB), 0);
+        let busy = derive_budget(8, Some(0.2), Some(8 * 1024 * MIB), Some(20 * 1024 * MIB), 8);
         assert!(busy.crawl_concurrency < idle.crawl_concurrency);
         assert!(busy.index_batch_size < idle.index_batch_size);
         assert!(busy.crawl_concurrency >= 1);
@@ -174,15 +223,24 @@ mod tests {
 
     #[test]
     fn low_memory_forces_a_small_safe_budget() {
-        let budget = derive_budget(32, Some(0.1), Some(256 * MIB), 0);
+        let budget = derive_budget(32, Some(0.1), Some(256 * MIB), Some(20 * 1024 * MIB), 0);
         assert_eq!(budget.crawl_concurrency, 1);
         assert_eq!(budget.index_batch_size, 8);
     }
 
     #[test]
+    fn low_disk_space_reduces_background_work() {
+        let roomy = derive_budget(8, Some(0.1), Some(8 * 1024 * MIB), Some(20 * 1024 * MIB), 0);
+        let low = derive_budget(8, Some(0.1), Some(8 * 1024 * MIB), Some(512 * MIB), 0);
+        assert_eq!(low.crawl_concurrency, 1);
+        assert_eq!(low.index_batch_size, 8);
+        assert!(low.crawl_concurrency < roomy.crawl_concurrency);
+    }
+
+    #[test]
     fn heavy_cpu_load_reduces_background_work() {
-        let idle = derive_budget(4, Some(0.1), Some(4 * 1024 * MIB), 0);
-        let loaded = derive_budget(4, Some(8.0), Some(4 * 1024 * MIB), 0);
+        let idle = derive_budget(4, Some(0.1), Some(4 * 1024 * MIB), Some(20 * 1024 * MIB), 0);
+        let loaded = derive_budget(4, Some(8.0), Some(4 * 1024 * MIB), Some(20 * 1024 * MIB), 0);
         assert!(loaded.crawl_concurrency < idle.crawl_concurrency);
     }
 }
