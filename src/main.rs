@@ -117,7 +117,7 @@ async fn serve(data: &Path, addr: SocketAddr) -> Result<()> {
     admin::validate_setup(data)?;
     let admin_router = admin::router(data.to_path_buf())?;
     let mut router = api::router(data.to_path_buf())?;
-    let _media_index_worker = paida::media_index::start_worker(data.to_path_buf())?;
+    paida::media_index::initialize(data)?;
     start_news_backfill(data.to_path_buf());
     if let Some(admin_addr) = admin::admin_addr()? {
         // The panel gets its own listener (the WireGuard address); the public

@@ -565,7 +565,15 @@ pub fn save_media(c: &Connection, batch: &[PageMedia]) -> Result<()> {
             let same = tx.execute(
                 "UPDATE images SET last_seen=?7 WHERE image_url=?1 AND page_url=?2
                  AND alt=?3 AND title=?4 AND width IS ?5 AND height IS ?6",
-                params![r.image_url, r.page_url, r.alt, r.title, r.width, r.height, r.last_seen],
+                params![
+                    r.image_url,
+                    r.page_url,
+                    r.alt,
+                    r.title,
+                    r.width,
+                    r.height,
+                    r.last_seen
+                ],
             )?;
             if same == 0 {
                 save_record(&tx, r)?;
@@ -575,7 +583,15 @@ pub fn save_media(c: &Connection, batch: &[PageMedia]) -> Result<()> {
             let same = tx.execute(
                 "UPDATE videos SET last_seen=?7 WHERE video_url=?1 AND page_url=?2
                  AND title=?3 AND description=?4 AND thumbnail_url=?5 AND duration=?6",
-                params![r.video_url, r.page_url, r.title, r.description, r.thumbnail_url, r.duration, r.last_seen],
+                params![
+                    r.video_url,
+                    r.page_url,
+                    r.title,
+                    r.description,
+                    r.thumbnail_url,
+                    r.duration,
+                    r.last_seen
+                ],
             )?;
             if same == 0 {
                 save_video_record(&tx, r)?;
@@ -636,7 +652,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let c = open(&base).unwrap();
         let page = Url::parse("https://example.ir/news/1").unwrap();
-        let html = r#"<title>گزارش سفر</title><img src="/a.jpg" alt="عکس سفر" width="640" height="480">"#;
+        let html =
+            r#"<title>گزارش سفر</title><img src="/a.jpg" alt="عکس سفر" width="640" height="480">"#;
         save_media(&c, &[extract_media(&page, html, 100)]).unwrap();
         crate::media_index::initialize(&base).unwrap();
         crate::media_index::process_pending(&base).unwrap();
@@ -644,7 +661,9 @@ mod tests {
         assert_eq!(search(&base, &base, "سفر", 0).unwrap().len(), 1);
         save_media(&c, &[extract_media(&page, html, 200)]).unwrap();
         let dirty: i64 = c
-            .query_row("SELECT COUNT(*) FROM images WHERE index_dirty=1", [], |r| r.get(0))
+            .query_row("SELECT COUNT(*) FROM images WHERE index_dirty=1", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(dirty, 0);
         let _ = std::fs::remove_dir_all(&base);

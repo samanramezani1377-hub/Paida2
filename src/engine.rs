@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::fetch::Fetcher;
 use crate::index::SearchIndex;
 use crate::store::Store;
-use crate::{backup, crawl};
+use crate::{backup, crawl, governor, media_index};
 
 const SEEDS: &str = include_str!("../seeds/seeds.txt");
 const SWITCH_FILE: &str = "engine.on";
@@ -42,6 +42,9 @@ pub struct Status {
     /// Unix time of the last complete backup.
     pub last_backup: Option<u64>,
     pub backup_error: Option<String>,
+    /// Share of full speed the engine may use now; 0 means paused for search.
+    pub speed_percent: u8,
+    pub speed_reason: &'static str,
 }
 
 fn state() -> MutexGuard<'static, Status> {
@@ -75,6 +78,8 @@ pub fn set_enabled(data: &Path, on: bool) -> Result<()> {
 pub fn status(data: &Path) -> Status {
     let mut status = state().clone();
     status.enabled = enabled(data);
+    status.speed_percent = governor::level();
+    status.speed_reason = governor::reason();
     status.last_backup = backup::last_backup(&backup::default_dir(data))
         .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
         .map(|age| age.as_secs());
@@ -99,8 +104,10 @@ pub fn spawn(data: PathBuf, admin_db: PathBuf) -> Result<()> {
         .worker_threads((cores() / 2).max(1))
         .thread_name("paida-engine")
         .enable_all()
+        .on_thread_start(governor::lower_priority)
         .build()
         .context("engine runtime")?;
+    governor::start(STOP.clone()).context("resource governor")?;
     std::thread::Builder::new()
         .name("paida-engine-main".into())
         .spawn(move || run(&runtime, &data, &admin_db))
@@ -117,6 +124,7 @@ struct Memory {
 }
 
 fn run(runtime: &tokio::runtime::Runtime, data: &Path, admin_db: &Path) {
+    governor::lower_priority();
     let mut memory = Memory::default();
     loop {
         backup_if_due(data, admin_db, &mut memory);
@@ -172,6 +180,7 @@ fn backup_if_due(data: &Path, admin_db: &Path, memory: &mut Memory) {
         return;
     }
     phase("backup");
+    governor::pause_point();
     match backup::backup(data, admin_db, &dir) {
         Ok(()) => {
             memory.backup_failed = None;
@@ -187,6 +196,7 @@ fn backup_if_due(data: &Path, admin_db: &Path, memory: &mut Memory) {
 
 /// One round of the whole pipeline. Returns the number of URLs attempted.
 fn cycle(runtime: &tokio::runtime::Runtime, data: &Path, memory: &mut Memory) -> Result<u64> {
+    governor::pause_point();
     let store = Store::open(data)?;
     if !memory.seeded {
         phase("seeding");
@@ -227,9 +237,19 @@ fn cycle(runtime: &tokio::runtime::Runtime, data: &Path, memory: &mut Memory) ->
     let changed = SearchIndex::open_current(data, &store)?.update(&store)?;
     state().index_changes += changed as u64;
 
+    phase("media");
+    loop {
+        governor::pause_point();
+        let (images, videos) = media_index::process_pending(data)?;
+        if (images == 0 && videos == 0) || STOP.load(Ordering::Relaxed) {
+            break;
+        }
+    }
+
     phase("spam");
     let end = Instant::now() + SPAM_BUDGET;
     while Instant::now() < end && !STOP.load(Ordering::Relaxed) {
+        governor::pause_point();
         if store.scan_spam(2_000)? == 0 {
             break;
         }

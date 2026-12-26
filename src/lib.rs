@@ -8,6 +8,7 @@ pub mod eval;
 pub mod extract;
 pub mod fetch;
 pub mod fresh;
+pub mod governor;
 pub mod graph;
 pub mod images;
 pub mod index;

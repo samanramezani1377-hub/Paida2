@@ -24,11 +24,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Shell syntax
         run: for f in deploy/*.sh; do bash -n "$f"; done
+      # Errors are repeated as annotations, so they can be read through the API.
       - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: bash deploy/ci-run.sh cargo clippy --locked --all-targets -- -D warnings
       - name: Tests
         if: ${{ !cancelled() }}
-        run: cargo test --locked
+        run: bash deploy/ci-run.sh cargo test --locked
 
   live:
     # A short real crawl. Everything stays in the runner's temp directory and
@@ -55,15 +56,33 @@ jobs:
           touch "$data/engine.on"
           "$bin" --data "$data" serve --addr 127.0.0.1:8080 >"$RUNNER_TEMP/serve.log" 2>&1 &
           pid=$!
-          trap 'kill $pid 2>/dev/null || true; tail -n 100 "$RUNNER_TEMP/serve.log"' EXIT
+          report() {
+            rc=$?
+            kill "$pid" 2>/dev/null || true
+            tail -n 100 "$RUNNER_TEMP/serve.log"
+            if [[ $rc -ne 0 ]]; then
+              text=$( { echo "stage: $stage (exit $rc)"; grep -nE 'failed|panicked|[Ee]rror' "$RUNNER_TEMP/serve.log" | head -n 15; tail -n 20 "$RUNNER_TEMP/serve.log"; } | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}' )
+              echo "::error title=live check::$text"
+            fi
+          }
+          stage=start
+          trap report EXIT
+          stage=running
           sleep 240
+          stage=health
           curl -fsS http://127.0.0.1:8080/health
+          stage=search
           curl -fsS --get --data-urlencode 'q=ایران' http://127.0.0.1:8080/search >/dev/null
+          stage=admin
           curl -fsS http://127.0.0.1:8080/admin >/dev/null
+          stage=engine-log
           if grep -E 'engine cycle failed|panicked|daily backup failed' "$RUNNER_TEMP/serve.log"; then
             exit 1
           fi
           kill "$pid"; wait "$pid" || true
-          "$bin" --data "$data" backup
-          "$bin" --data "$data" restore
-          "$bin" --data "$RUNNER_TEMP/migrated" migrate --from "$data"
+          stage=backup
+          "$bin" --data "$data" backup 2>&1 | tee -a "$RUNNER_TEMP/serve.log"
+          stage=restore
+          "$bin" --data "$data" restore 2>&1 | tee -a "$RUNNER_TEMP/serve.log"
+          stage=migrate
+          "$bin" --data "$RUNNER_TEMP/migrated" migrate --from "$data" 2>&1 | tee -a "$RUNNER_TEMP/serve.log"

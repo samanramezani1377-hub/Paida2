@@ -287,25 +287,6 @@ pub fn process_pending(data: &Path) -> Result<(usize, usize)> {
 }
 
 /// Start a retrying worker; searches keep reading the latest committed index.
-pub fn start_worker(search_data: PathBuf) -> Result<tokio::task::JoinHandle<()>> {
-    let data = crate::images::default_data_root(&search_data);
-    initialize(&data)?;
-    Ok(tokio::spawn(async move {
-        loop {
-            let path = data.clone();
-            match tokio::task::spawn_blocking(move || process_pending(&path)).await {
-                Ok(Ok((images, videos))) if images > 0 || videos > 0 => {
-                    eprintln!("media index worker indexed {images} images and {videos} videos");
-                }
-                Ok(Ok(_)) => {}
-                Ok(Err(error)) => eprintln!("media index worker paused; retrying: {error:#}"),
-                Err(error) => eprintln!("media index worker task failed; retrying: {error}"),
-            }
-            tokio::time::sleep(Duration::from_secs(2)).await;
-        }
-    }))
-}
-
 struct VideoFields {
     key: tantivy::schema::Field,
     video_url: tantivy::schema::Field,

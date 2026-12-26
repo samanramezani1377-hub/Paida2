@@ -37,9 +37,7 @@ fn read_only(db: &Path) -> Result<Connection> {
 
 fn fingerprint(c: &Connection) -> Result<BTreeMap<String, Table>> {
     let names: Vec<String> = c
-        .prepare(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
-        )?
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut tables = BTreeMap::new();
@@ -180,9 +178,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         let (old, new, copies) = (base.join("old"), base.join("new"), base.join("copies"));
         let store = Store::open(&old).unwrap();
-        store
-            .add_seed("example.ir", "https://example.ir/")
-            .unwrap();
+        store.add_seed("example.ir", "https://example.ir/").unwrap();
         let text = "گزارش سفر به شیراز و دیدن حافظیه".to_string();
         store
             .save_page(

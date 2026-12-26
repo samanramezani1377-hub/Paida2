@@ -316,6 +316,16 @@ async fn home() -> impl IntoResponse {
     )
 }
 
+/// Tells the governor about running searches and how long they take.
+async fn measure(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let _search = matches!(
+        request.uri().path(),
+        "/search" | "/images" | "/videos" | "/news"
+    )
+    .then(crate::governor::search_started);
+    next.run(request).await
+}
+
 pub fn router(data: PathBuf) -> anyhow::Result<Router> {
     let images_data = crate::images::default_data_root(&data);
     crate::media_index::initialize(&images_data)?;
@@ -348,6 +358,7 @@ pub fn router(data: PathBuf) -> anyhow::Result<Router> {
         .route("/images", get(image_search))
         .route("/videos", get(video_search))
         .route("/news", get(news_search))
+        .layer(axum::middleware::from_fn(measure))
         .with_state(app))
 }
 

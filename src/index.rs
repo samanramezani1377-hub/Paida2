@@ -310,7 +310,10 @@ impl SearchIndex {
             if batch.is_empty() {
                 break;
             }
-            for (url, doc) in &batch {
+            for (i, (url, doc)) in batch.iter().enumerate() {
+                if i % 200 == 0 {
+                    crate::governor::pause_point();
+                }
                 writer.delete_term(Term::from_field_text(self.f.url, url));
                 if let Some(d) = doc {
                     let mut document = doc!(

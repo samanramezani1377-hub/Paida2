@@ -58,7 +58,7 @@ async function refresh(){
   try{
     const s=await api('status'),e=s.engine;enabled=e.enabled;
     $('engine').textContent=enabled?'توقف موتور':'شروع موتور';
-    rows($('status'),[['مرحله',e.phase],['صفحه‌ها',e.pages],['URLهای شناخته‌شده',e.knownUrls],['URL در دور آخر',e.urlsLastCycle],['زمان دور آخر (ثانیه)',e.lastCycleSecs],['در صف اسپم',e.spamPending],['آخرین بک‌آپ',e.lastBackup?new Date(e.lastBackup*1000).toLocaleString('fa-IR'):null],['خطای موتور',e.lastError],['خطای بک‌آپ',e.backupError],['جست‌وجو p95 (ms)',s.searchP95Ms],['نسخه',s.version]]);
+    rows($('status'),[['مرحله',e.phase],['سرعت موتور',e.speedPercent===0?'توقف موقت':e.speedPercent+'%'],['دلیل کاهش',e.speedReason||null],['صفحه‌ها',e.pages],['URLهای شناخته‌شده',e.knownUrls],['URL در دور آخر',e.urlsLastCycle],['زمان دور آخر (ثانیه)',e.lastCycleSecs],['در صف اسپم',e.spamPending],['آخرین بک‌آپ',e.lastBackup?new Date(e.lastBackup*1000).toLocaleString('fa-IR'):null],['خطای موتور',e.lastError],['خطای بک‌آپ',e.backupError],['جست‌وجو p95 (ms)',s.searchP95Ms],['نسخه',s.version]]);
   }catch(err){say(err.message)}
 }
 async function terms(){

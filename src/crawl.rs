@@ -14,6 +14,7 @@ use url::Url;
 
 use crate::extract::{Page, decode, extract, normalize_url};
 use crate::fetch::{Fetcher, Response};
+use crate::governor;
 use crate::images;
 use crate::lang;
 use crate::priority::{self, Line};
@@ -400,6 +401,7 @@ async fn crawl_host(
     };
     let mut failures = 0;
     for (url, depth, revisit) in jobs {
+        governor::pause_point_async().await;
         run.attempted += 1;
         if revisit {
             run.attempted_revisits += 1;
@@ -792,7 +794,10 @@ pub async fn crawl(store: &Store, fetcher: &Fetcher, opts: &Options) -> Result<u
     let stop_at = opts.deadline.map(|d| started + d);
     let over = || {
         stop_at.is_some_and(|t| std::time::Instant::now() >= t)
-            || opts.stop.as_ref().is_some_and(|s| s.load(Ordering::Relaxed))
+            || opts
+                .stop
+                .as_ref()
+                .is_some_and(|s| s.load(Ordering::Relaxed))
     };
     let mut sitemap_turn = true;
     let mut last_disk_check = Instant::now();
@@ -834,7 +839,7 @@ pub async fn crawl(store: &Store, fetcher: &Fetcher, opts: &Options) -> Result<u
         };
         // A site is busy while its sitemap is read, so it sees one request at a time.
         for _ in 0..pending.len() {
-            if tasks.len() >= opts.concurrency
+            if tasks.len() >= governor::allowed(opts.concurrency)
                 || reading >= sitemap_limit
                 || reserved >= opts.max_pages
                 || over()
@@ -876,7 +881,10 @@ pub async fn crawl(store: &Store, fetcher: &Fetcher, opts: &Options) -> Result<u
         // continues to enforce its quality/volume weight.
         let mut held = Vec::new();
         let mut held_new = Vec::new();
-        while tasks.len() < opts.concurrency && reserved < opts.max_pages && !over() {
+        while tasks.len() < governor::allowed(opts.concurrency)
+            && reserved < opts.max_pages
+            && !over()
+        {
             let choice = next_queue(
                 !line.is_empty(),
                 !new_line.is_empty(),
