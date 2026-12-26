@@ -538,13 +538,18 @@ def main():
             "spam_model": "Paida1 spam::rank_factor v3 (imported page/site scores)",
             "ranking_signals": ["page_spam", "site_spam", "page_quality", "site_quality",
                 "trusted", "spam_signals", "inbound_sites", "authority_multiplier",
-                "availability", "anchor_text", "domain"],
+                "availability", "anchor_text", "domain", "surface_forms"],
             "ranking_config": {
                 "lexical_field_weights": {
                     "title": 3.0, "description": 1.5, "body": 1.0,
                     "anchor": 2.0, "domain": 1.5, "domain_exact": 12.0,
                 },
                 "exact_phrase_bonuses": {"title": 4.0, "anchor": 3.0, "body": 2.0},
+                "surface_form_multiplier": 1.5,
+                "surface_field_weights": {
+                    "title": 4.5, "description": 2.25, "body": 1.5,
+                    "anchor": 3.0, "domain": 2.25,
+                },
                 "semantic_vector_weight": 2.0,
                 "authority_multiplier": "min(1 + 0.15 * ln(1 + inbound_sites), 1.6)",
                 "spam_rank_factor": "(1 - 0.9 * page_spam^2) * (1 - 0.5 * site_spam) * (1 + 0.2 * (page_quality - 0.5) + 0.2 * (site_quality - 0.5))",
