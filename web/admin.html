@@ -765,6 +765,7 @@
           startPolling();
         } catch (error) {
           state.token = "";
+          try { sessionStorage.removeItem("paida-admin-token"); } catch (_) {}
           showLogin(error.message || "اتصال به پنل برقرار نشد.");
         } finally {
           $("loginButton").disabled = false;
