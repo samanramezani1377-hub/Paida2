@@ -383,7 +383,9 @@ def run_media(conn, session, vespa_url, embedding_url, state_path, state):
                     CASE WHEN mc.host LIKE 'www.%' THEN substring(mc.host from 5)
                          ELSE 'www.' || COALESCE(mc.host,'') END)),
         COALESCE(h.availability,'unchecked'),h.checked_at,encode(pg.signals,'hex'),
-        (SELECT COUNT(DISTINCT hl.source) FROM judge_snapshot.host_links hl
+        (SELECT COUNT(DISTINCT CASE WHEN hl.source LIKE 'www.%'
+             THEN substring(hl.source from 5) ELSE hl.source END)
+         FROM judge_snapshot.host_links hl
          WHERE hl.target IN (COALESCE(mc.host,''),
              CASE WHEN mc.host LIKE 'www.%' THEN substring(mc.host from 5)
                   ELSE 'www.' || COALESCE(mc.host,'') END)
