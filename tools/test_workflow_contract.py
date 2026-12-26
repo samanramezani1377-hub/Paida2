@@ -21,9 +21,24 @@ def workflow_triggers(path):
 
 
 class WorkflowSafetyContractTests(unittest.TestCase):
-    def test_expensive_judge_index_is_manual_only(self):
-        triggers = workflow_triggers(ROOT / ".github/workflows/build-judge-index.yml")
+    def test_primary_search_index_build_is_manual_only(self):
+        path = ROOT / ".github/workflows/build-main-search-index.yml"
+        triggers = workflow_triggers(path)
         self.assertEqual(triggers, {"workflow_dispatch"})
+        workflow = path.read_text(encoding="utf-8")
+        self.assertIn("tools/build_main_search_index.py", workflow)
+        self.assertIn("deploy/vespa-main-search", workflow)
+        self.assertIn("paida2-main-search-index-", workflow)
+        self.assertIn("INDEX_STORE", workflow)
+        self.assertNotIn("runs-on: ubuntu-latest", workflow)
+
+    def test_judge_is_a_manual_consumer_of_the_primary_index(self):
+        path = ROOT / ".github/workflows/judge.yml"
+        triggers = workflow_triggers(path)
+        self.assertEqual(triggers, {"workflow_dispatch"})
+        workflow = path.read_text(encoding="utf-8")
+        self.assertIn("paida2-main-search-index-", workflow)
+        self.assertIn("source-dataset.dump", workflow)
 
     def test_ci_is_separate_and_runs_on_code_changes(self):
         triggers = workflow_triggers(ROOT / ".github/workflows/ci.yml")
