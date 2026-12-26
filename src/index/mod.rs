@@ -197,7 +197,8 @@ impl SearchIndex {
         offset: usize,
         limit: usize,
     ) -> Result<Vec<SearchHit>> {
-        self.search_pages(raw_query, offset, limit, false, 0, None).await
+        self.search_pages(raw_query, offset, limit, false, 0, None)
+            .await
     }
 
     pub async fn search_on_site(
@@ -207,7 +208,8 @@ impl SearchIndex {
         offset: usize,
         limit: usize,
     ) -> Result<Vec<SearchHit>> {
-        self.search_pages(raw_query, offset, limit, false, 0, Some(site)).await
+        self.search_pages(raw_query, offset, limit, false, 0, Some(site))
+            .await
     }
 
     pub async fn search_news_on_site(
@@ -218,7 +220,8 @@ impl SearchIndex {
         limit: usize,
         now: i64,
     ) -> Result<Vec<SearchHit>> {
-        self.search_pages(raw_query, offset, limit, true, now, Some(site)).await
+        self.search_pages(raw_query, offset, limit, true, now, Some(site))
+            .await
     }
 
     pub async fn search_news(
@@ -228,7 +231,8 @@ impl SearchIndex {
         limit: usize,
         now: i64,
     ) -> Result<Vec<SearchHit>> {
-        self.search_pages(raw_query, offset, limit, true, now, None).await
+        self.search_pages(raw_query, offset, limit, true, now, None)
+            .await
     }
 
     async fn search_pages(
@@ -692,7 +696,11 @@ mod tests {
 
     #[test]
     fn snippets_center_on_query_terms_and_stay_bounded() {
-        let body = format!("{} عبارت هدف در این بخش قرار دارد {}", "متن ".repeat(80), "پایان ".repeat(80));
+        let body = format!(
+            "{} عبارت هدف در این بخش قرار دارد {}",
+            "متن ".repeat(80),
+            "پایان ".repeat(80)
+        );
         let snippet = make_snippet(&body, "عبارت هدف");
         assert!(snippet.contains("عبارت هدف"));
         assert!(snippet.starts_with('…'));

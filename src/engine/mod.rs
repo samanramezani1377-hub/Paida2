@@ -106,7 +106,10 @@ impl Engine {
         offset: usize,
         limit: usize,
     ) -> Result<(Vec<SearchHit>, Option<DirectAnswer>)> {
-        let hits = self.index.search_on_site(query, site, offset, limit).await?;
+        let hits = self
+            .index
+            .search_on_site(query, site, offset, limit)
+            .await?;
         let answer = if offset == 0 {
             self.answer_from_hits(query, &hits).await
         } else {
@@ -123,7 +126,10 @@ impl Engine {
         limit: usize,
         now: i64,
     ) -> Result<(Vec<SearchHit>, Option<DirectAnswer>)> {
-        let hits = self.index.search_news_on_site(query, site, offset, limit, now).await?;
+        let hits = self
+            .index
+            .search_news_on_site(query, site, offset, limit, now)
+            .await?;
         let answer = if offset == 0 {
             self.answer_from_hits(query, &hits).await
         } else {

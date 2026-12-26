@@ -73,13 +73,13 @@ fn normalize_site_filter(raw: Option<&str>) -> Result<Option<String>, String> {
         .to_ascii_lowercase();
     if host.is_empty()
         || host.parse::<IpAddr>().is_ok()
-        || !host
-            .split('.')
-            .all(|label| !label.is_empty()
+        || !host.split('.').all(|label| {
+            !label.is_empty()
                 && label.len() <= 63
                 && !label.starts_with('-')
                 && !label.ends_with('-')
-                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
     {
         return Err("site must be a DNS hostname, not an IP address".into());
     }
@@ -218,22 +218,24 @@ async fn search(
     let site = normalize_site_filter(params.site.as_deref())
         .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
     let search_result = if let Some(site) = site.as_deref() {
-        state.engine.search_with_answer_on_site(&query, site, offset, limit).await
+        state
+            .engine
+            .search_with_answer_on_site(&query, site, offset, limit)
+            .await
     } else {
         state.engine.search_with_answer(&query, offset, limit).await
     };
-    let (results, direct_answer) =
-        match search_result {
-            Ok(value) => value,
-            Err(error) => {
-                let _ = state
-                    .engine
-                    .storage
-                    .record_service_event("error", "web-search", &error.to_string(), unix_now())
-                    .await;
-                return Err((StatusCode::BAD_GATEWAY, error.to_string()));
-            }
-        };
+    let (results, direct_answer) = match search_result {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = state
+                .engine
+                .storage
+                .record_service_event("error", "web-search", &error.to_string(), unix_now())
+                .await;
+            return Err((StatusCode::BAD_GATEWAY, error.to_string()));
+        }
+    };
     let _ = state
         .engine
         .storage
@@ -279,11 +281,15 @@ async fn news_search(
     let site = normalize_site_filter(params.site.as_deref())
         .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
     let search_result = if let Some(site) = site.as_deref() {
-        state.engine.search_news_with_answer_on_site(
-            &query, site, offset, limit, crate::engine::unix_now()
-        ).await
+        state
+            .engine
+            .search_news_with_answer_on_site(&query, site, offset, limit, crate::engine::unix_now())
+            .await
     } else {
-        state.engine.search_news_with_answer(&query, offset, limit, crate::engine::unix_now()).await
+        state
+            .engine
+            .search_news_with_answer(&query, offset, limit, crate::engine::unix_now())
+            .await
     };
     let (results, direct_answer) = match search_result {
         Ok(value) => value,
@@ -891,7 +897,6 @@ async fn admin_stop(State(state): State<ApiState>, headers: HeaderMap) -> Respon
         Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
     }
 }
-
 
 #[cfg(test)]
 mod site_filter_tests {
