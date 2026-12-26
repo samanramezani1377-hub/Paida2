@@ -61,7 +61,9 @@ fn normalize_site_filter(raw: Option<&str>) -> Result<Option<String>, String> {
     }
     .trim_end_matches('/');
     if authority.is_empty()
-        || authority.chars().any(|c| matches!(c, '/' | '?' | '#' | '@' | ':'))
+        || authority
+            .chars()
+            .any(|c| matches!(c, '/' | '?' | '#' | '@' | ':'))
     {
         return Err("site accepts a hostname only, without port, path or credentials".into());
     }
@@ -74,13 +76,13 @@ fn normalize_site_filter(raw: Option<&str>) -> Result<Option<String>, String> {
         .to_ascii_lowercase();
     if host.is_empty()
         || host.parse::<IpAddr>().is_ok()
-        || !host
-            .split('.')
-            .all(|label| !label.is_empty()
+        || !host.split('.').all(|label| {
+            !label.is_empty()
                 && label.len() <= 63
                 && !label.starts_with('-')
                 && !label.ends_with('-')
-                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
     {
         return Err("site must be a DNS hostname, not an IP address".into());
     }
