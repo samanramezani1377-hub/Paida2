@@ -5,10 +5,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    process::persian::index_text,
+    process::persian::{index_text, query_terms},
     rank::{
         Signals, analyze_content, asks_about_spam_subject,
-        duplicates::fingerprint as duplicate_fingerprint, freshness_score, hamming_distance,
+        duplicates::fingerprint as duplicate_fingerprint, freshness, hamming_distance,
         legacy_spam_rank_factor,
     },
     storage::{PendingMedia, PendingPage, Storage},
@@ -280,6 +280,9 @@ impl SearchIndex {
             request["site_regex"] = json!(format!(r".*\.{}$", site.replace('.', r"\.")));
         }
         let value = self.query(request).await?;
+        let time_sensitive = freshness::is_time_sensitive(&query_terms(raw_query));
+        let today = now / 86_400;
+        let about_subject = asks_about_spam_subject(raw_query);
         let mut seen = Vec::<u64>::new();
         let mut ranked = Vec::<(f32, SearchHit)>::new();
         for child in response_children(&value) {
@@ -321,17 +324,19 @@ impl SearchIndex {
             let spam_factor = legacy_spam_rank_factor(
                 fields.get("host").and_then(Value::as_str).unwrap_or_default(),
                 page_spam, page_spam_scored, site_spam, quality, site_quality,
-                trusted, asks_about_spam_subject(raw_query),
+                trusted, about_subject,
             );
             let authority_multiplier = fields.get("authority_multiplier")
                 .and_then(Value::as_f64).unwrap_or(1.0) as f32;
-            let freshness_multiplier = if news_only {
-                match published_at {
-                    Some(published) if published <= now => {
-                        0.5 + freshness_score(now, Some(published), 14.0)
-                    }
-                    _ => 1.0,
-                }
+            let freshness_multiplier = if news_only || time_sensitive {
+                let title = field_string(fields, "title_display");
+                // The imported Paida 1 published_at field is Unix seconds; its
+                // legacy freshness scorer uses whole days since the epoch.
+                freshness::factor(
+                    &title,
+                    published_at.map(|timestamp| timestamp / 86_400),
+                    today,
+                )
             } else {
                 1.0
             };
