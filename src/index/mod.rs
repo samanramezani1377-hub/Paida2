@@ -9,9 +9,9 @@ use sha2::{Digest, Sha256};
 use crate::{
     process::persian::{index_text, query_terms},
     rank::{
-        Signals, analyze_content, asks_about_spam_subject,
+        LegacySpamSignals, Signals, analyze_content, asks_about_spam_subject,
         duplicates::fingerprint as duplicate_fingerprint, freshness, hamming_distance,
-        legacy_spam_rank_factor, LegacySpamSignals,
+        legacy_spam_rank_factor,
     },
     storage::{PendingMedia, PendingPage, Storage},
 };
