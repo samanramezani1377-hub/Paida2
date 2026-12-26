@@ -884,7 +884,7 @@ mod integration_tests {
                 canonical_url: Some(page_url.clone()),
                 title: "Synthetic Paida2 page updated".into(),
                 description: "Synthetic integration fixture".into(),
-                body: "این متن آزمایشی به‌روزرسانی شده و باید دوباره ایندکس شود.".into(),
+                body: "آ".repeat(16_100),
                 language: "fa".into(),
                 content_hash: "synthetic-hash-v2".into(),
                 published_at: Some(now),
@@ -892,6 +892,14 @@ mod integration_tests {
                 http_status: 200,
             })
             .await?;
+        let answer_context = storage
+            .answer_pages(&[page_url.clone(), format!("{base}missing")])
+            .await?;
+        assert_eq!(answer_context.len(), 1, "only selected stored pages are returned");
+        assert_eq!(answer_context[0].title, "Synthetic Paida2 page updated");
+        assert_eq!(answer_context[0].body.chars().count(), 16_000);
+        assert_eq!(answer_context[0].body, "آ".repeat(16_000));
+
         storage.mark_indexed(&page_snapshot_v1, now).await?;
         let page_snapshot_v2 = storage.pending_pages(10).await?;
         assert_eq!(
