@@ -20,7 +20,7 @@ QUERY_WORKERS = 12
 EMBED_WORKERS = 4
 EMBED_BATCH = 32
 EXCERPT_WORKERS = 4
-VARIANTS = (
+VESPA_VARIANTS = (
     "bm25_only",
     "bm25_pagerank",
     "hybrid_no_pagerank",
@@ -31,6 +31,8 @@ VARIANTS = (
     "hybrid_full_no_authority",
     "hybrid_full",
 )
+SITE_CAP = 2
+VARIANTS = VESPA_VARIANTS + ("hybrid_full_site_cap2",)
 _thread_local = threading.local()
 
 
@@ -209,7 +211,7 @@ def main():
     manifest_bytes = args.index_manifest.read_bytes()
     manifest_hash = hashlib.sha256(manifest_bytes).hexdigest()
     manifest = json.loads(manifest_bytes)
-    missing_profiles = sorted(set(VARIANTS) - set(manifest.get("ranking_profiles", [])))
+    missing_profiles = sorted(set(VESPA_VARIANTS) - set(manifest.get("ranking_profiles", [])))
     if manifest.get("judge_schema_version") != 2 or missing_profiles:
         raise RuntimeError(
             f"index bundle does not contain Judge schema v2 profiles: {missing_profiles}"
@@ -372,9 +374,21 @@ def main():
 def retrieve_one(vespa_url, row, vector):
     started = time.monotonic()
     variants = {}
-    for variant in VARIANTS:
+    for variant in VESPA_VARIANTS:
         hits, elapsed = search_variant(vespa_url, row["query"], vector, variant)
         variants[variant] = {"hits": hits, "retrieval_ms": round(elapsed, 2)}
+    diverse, host_counts = [], {}
+    for hit in variants["hybrid_full"]["hits"]:
+        host = (hit.get("host") or "").lower().removeprefix("www.")
+        if host_counts.get(host, 0) >= SITE_CAP:
+            continue
+        host_counts[host] = host_counts.get(host, 0) + 1
+        diverse.append(hit)
+    variants["hybrid_full_site_cap2"] = {
+        "hits": diverse,
+        "retrieval_ms": variants["hybrid_full"]["retrieval_ms"],
+        "postprocess": {"per_host_limit": SITE_CAP, "source_variant": "hybrid_full"},
+    }
     return {"variants": variants, "retrieval_ms": round((time.monotonic() - started) * 1000, 2)}
 
 
