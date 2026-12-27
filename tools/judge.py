@@ -190,7 +190,8 @@ import time
 VARIANTS = (
     "bm25_only", "bm25_pagerank", "hybrid_no_pagerank",
     "hybrid_full_no_pagerank", "hybrid_full_no_spam",
-    "hybrid_full_no_quality", "hybrid_full_no_trust", "hybrid_full",
+    "hybrid_full_no_quality", "hybrid_full_no_trust",
+    "hybrid_full_no_authority", "hybrid_full",
 )
 TOP_K = 50
 METRIC_K = 10
