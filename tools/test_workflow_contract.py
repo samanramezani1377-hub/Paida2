@@ -41,7 +41,8 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("actions/upload-artifact@v4", workflow)
         self.assertIn("cancelled()", workflow)
         self.assertIn("continue-on-error: true", workflow)
-        self.assertNotIn("size <= 6442450944", workflow)
+        vespa_checkpoint = workflow.split("Measure reusable Vespa checkpoint size", 1)[1].split("Measure reusable PostgreSQL checkpoint size", 1)[0]
+        self.assertNotIn("6442450944", vespa_checkpoint)
         self.assertFalse((ROOT / ".github/workflows/build-judge-index.yml").exists())
         builder = (ROOT / "tools/build_main_search_index.py").read_text(encoding="utf-8")
         self.assertIn("request_graceful_shutdown", builder)
