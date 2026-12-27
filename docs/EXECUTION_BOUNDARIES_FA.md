@@ -58,7 +58,7 @@ GitHub Actions جایگزین موتور دائمی VPS نیست. بعد از ت
 - .github/workflows/ci.yml: CI کد و تست‌های خودکار.
 - .github/workflows/import-judge-snapshot.yml: آماده‌سازی دستی Source handoff؛ امکان reuse کردن Artifact قبلی در صورت ثابت بودن IDهای منبع و refresh صریح.
 - .github/workflows/import-judge-database.yml: تبدیل/import منبع به PostgreSQL snapshot و انتشار Artifact دیتابیس؛ trigger دستی یا زنجیره‌ای پس از موفقیت Prepare.
-- .github/workflows/paida2-main-index.yml: ساخت دستی Index کامل با PostgreSQL، Vespa و TEI روی ubuntu-latest و انتشار Bundle با retention برابر ۹۰ روز.
+- .github/workflows/build-main-search-index.yml: ساخت دستی Index کامل با PostgreSQL، Vespa و TEI روی ubuntu-latest و انتشار Bundle با retention برابر ۹۰ روز.
 - .github/workflows/judge.yml: اجرای دستی Judge روی runner مشخص‌شده.
 - .github/workflows/release.yml: ساخت و انتشار باینری Linux از tag.
 
