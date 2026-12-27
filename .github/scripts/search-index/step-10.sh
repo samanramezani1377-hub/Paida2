@@ -18,3 +18,41 @@ if [[ "$has_state" == false && "$has_vespa" == false ]]; then
   mkdir -p "$vespa_dir"
 elif [[ "$has_state" == true && "$has_vespa" == true ]]; then
   PYTHONPATH=tools python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+import build_main_search_index as builder
+
+state_path = Path(os.environ["RUNNER_TEMP"]) / "index-state.json"
+expected_snapshot = os.environ["SNAPSHOT_ID"]
+raw = json.loads(state_path.read_text(encoding="utf-8"))
+state = builder.read_state(state_path, expected_snapshot)
+pages = int(state.get("pages_processed", 0))
+images = int(state.get("images_processed", 0))
+videos = int(state.get("videos_processed", 0))
+total = pages + images + videos
+if total <= 0:
+    raise SystemExit(
+        "Restored checkpoint contains no confirmed indexed documents; "
+        "refusing to resume an empty or unconfirmed checkpoint."
+    )
+if pages > 0 and not state.get("pages_last_url"):
+    raise SystemExit("Checkpoint page progress is missing its resume cursor.")
+for kind, count in (("images", images), ("videos", videos)):
+    cursor = state.get(f"{kind}_last_key")
+    if count > 0 and not (isinstance(cursor, list) and len(cursor) == 2 and all(cursor)):
+        raise SystemExit(f"Checkpoint {kind} progress is missing its composite cursor.")
+print(
+    "Verified resumable checkpoint:",
+    f"snapshot_id={expected_snapshot}",
+    f"build_fingerprint={raw.get('build_fingerprint')}",
+    f"pages={pages}",
+    f"images={images}",
+    f"videos={videos}",
+    f"checkpoint_sequence={state.get('checkpoint_sequence', 'legacy')}",
+)
+PY
+else
+  echo "::error::Checkpoint is incomplete: state file and Vespa data must either both exist or both be absent. Refusing to combine partial state with a fresh index."
+  exit 1
+fi
