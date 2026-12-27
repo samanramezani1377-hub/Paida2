@@ -53,6 +53,13 @@ impl ResourceGovernor {
         }
     }
 
+    /// Background embedding yields while user-facing searches are active.
+    pub async fn wait_for_search_idle(&self) {
+        while self.active_searches.load(Ordering::Acquire) > 0 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
     pub fn budget(&self) -> AdaptiveBudget {
         let active_searches = self.active_searches.load(Ordering::Relaxed);
         let memory_available_bytes = read_memory_available();
