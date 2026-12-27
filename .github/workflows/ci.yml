@@ -81,6 +81,9 @@ jobs:
           psql "$PAIDA_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
             "SELECT to_regclass('judge_snapshot.host_links'), to_regclass('judge_snapshot.trusted_hosts'), to_regclass('judge_snapshot.site_ratings')" \
             | grep -q 'judge_snapshot.host_links'
+          psql "$PAIDA_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT to_regclass('judge_snapshot.judge_anchor_observations_target_seen_idx'), to_regclass('judge_snapshot.judge_host_links_target_seen_idx')" \
+            | grep -q 'judge_anchor_observations_target_seen_idx'
 
       - name: Test PageRank against real PostgreSQL and compute projection
         run: python3 -m unittest discover -s tools -p 'test_host_pagerank.py' -v
