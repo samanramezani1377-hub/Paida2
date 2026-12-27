@@ -105,6 +105,12 @@ schema paida {
         field spam_rank_factor type float {
             indexing: attribute | summary
         }
+        field spam_penalty_factor type float {
+            indexing: attribute | summary
+        }
+        field quality_factor type float {
+            indexing: attribute | summary
+        }
         field page_spam type float {
             indexing: attribute | summary
         }
@@ -230,8 +236,8 @@ schema paida {
                                 + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
                                 + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
                                 + bm25(domain_surface) * 2.25
-                                + closeness(field, embedding) * 2.0) * spam_rank_factor
-                + quality * 0.25 + if(attribute(trusted), 0.25, 0.0)
+                                + closeness(field, embedding) * 2.0) * spam_penalty_factor * quality_factor
+                + if(attribute(trusted), 0.25, 0.0)
                 - attribute(site_distrust) * 0.002 + authority * 0.25
         }
     }
@@ -245,7 +251,7 @@ schema paida {
                                 + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
                                 + bm25(domain_surface) * 2.25
                                 + closeness(field, embedding) * 2.0 + pagerank * 2.0)
-                + quality * 0.25 + if(attribute(trusted), 0.25, 0.0)
+                + if(attribute(trusted), 0.25, 0.0)
                 - attribute(site_distrust) * 0.002 + authority * 0.25
         }
     }
@@ -258,7 +264,7 @@ schema paida {
                                 + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
                                 + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
                                 + bm25(domain_surface) * 2.25
-                                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * spam_rank_factor
+                                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * spam_penalty_factor * quality_factor
                 + if(attribute(trusted), 0.25, 0.0)
                 - attribute(site_distrust) * 0.002 + authority * 0.25
         }
@@ -272,8 +278,8 @@ schema paida {
                                 + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
                                 + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
                                 + bm25(domain_surface) * 2.25
-                                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * spam_rank_factor
-                + quality * 0.25 + authority * 0.25
+                                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * spam_penalty_factor * quality_factor
+                + authority * 0.25
         }
     }
     rank-profile hybrid_full_no_authority inherits default {
@@ -285,8 +291,8 @@ schema paida {
                 + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
                 + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
                 + bm25(domain_surface) * 2.25
-                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * spam_rank_factor
-                + quality * 0.25 + if(attribute(trusted), 0.25, 0.0)
+                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * spam_penalty_factor * quality_factor
+                + if(attribute(trusted), 0.25, 0.0)
                 - attribute(site_distrust) * 0.002
         }
     }
@@ -299,8 +305,8 @@ schema paida {
                                 + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
                                 + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
                                 + bm25(domain_surface) * 2.25
-                                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * spam_rank_factor
-                + quality * 0.25 + if(attribute(trusted), 0.25, 0.0)
+                                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * spam_penalty_factor * quality_factor
+                + if(attribute(trusted), 0.25, 0.0)
                 - attribute(site_distrust) * 0.002 + authority * 0.25
         }
     }
