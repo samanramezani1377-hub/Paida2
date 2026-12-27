@@ -46,6 +46,10 @@ jobs:
           test -s "$snapshot"
           snapshot_id=$(cat "$snapshot")
           [[ "$snapshot_id" == paida-main-* ]] || { echo "Unexpected source snapshot ID: $snapshot_id" >&2; exit 1; }
+          docker run --rm -v "$RUNNER_TEMP/source:/source:ro" postgres:19 \
+            pg_restore --list /source/paida2-judge-snapshot.dump > "$RUNNER_TEMP/source/pg-restore-list.txt"
+          test -s "$RUNNER_TEMP/source/pg-restore-list.txt"
+          rm -f "$RUNNER_TEMP/source/pg-restore-list.txt"
           digest=$(sha256sum "$dump" | awk '{print $1}')
           printf '%s  paida2-judge-snapshot.dump\n' "$digest" > "$RUNNER_TEMP/source/source-dataset.sha256"
           echo "snapshot_id=$snapshot_id" >> "$GITHUB_OUTPUT"
