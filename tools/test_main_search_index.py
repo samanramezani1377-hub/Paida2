@@ -70,6 +70,10 @@ class MainSearchIndexSignalTests(unittest.TestCase):
             legacy_spam_rank_factor("example.ir", 90, 80, 40, 30, False),
             spam * quality,
         )
+        trusted_spam, _ = legacy_spam_components(
+            "example.ir", 90, 80, 40, 30, True, trust_override=False
+        )
+        self.assertEqual(spam, trusted_spam)
 
     def test_unscored_known_spam_host_gets_legacy_penalty(self):
         self.assertLess(
