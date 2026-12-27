@@ -673,20 +673,34 @@ impl SearchIndex {
             .collect::<Vec<_>>();
         let mut vectors = Vec::with_capacity(normalized.len());
         for batch in normalized.chunks(MAX_EMBED_BATCH) {
-            if background_work {
-                // Yield between TEI requests whenever an interactive search is active.
-                self.governor.wait_for_search_idle().await;
-            }
-            let response = self
-                .client
-                .post(format!("{}/embed", self.embedding_url))
-                .json(&json!({"inputs": batch, "truncate": true}))
-                .send()
-                .await
-                .context("embedding request failed")?
-                .error_for_status()
-                .context("embedding service rejected the request")?;
-            let value: Value = response.json().await?;
+            // Background work owns the TEI admission slot for one batch only.
+            // Interactive work waits only for that in-flight batch, never for queued
+            // or future index batches; search requests can still run concurrently.
+            let value: Value = if background_work {
+                let _permit = self.governor.acquire_background_embedding().await;
+                self.client
+                    .post(format!("{}/embed", self.embedding_url))
+                    .json(&json!({"inputs": batch, "truncate": true}))
+                    .send()
+                    .await
+                    .context("embedding request failed")?
+                    .error_for_status()
+                    .context("embedding service rejected the request")?
+                    .json()
+                    .await?
+            } else {
+                self.governor.wait_for_background_embedding_idle().await;
+                self.client
+                    .post(format!("{}/embed", self.embedding_url))
+                    .json(&json!({"inputs": batch, "truncate": true}))
+                    .send()
+                    .await
+                    .context("embedding request failed")?
+                    .error_for_status()
+                    .context("embedding service rejected the request")?
+                    .json()
+                    .await?
+            };
             let batch_vectors = value
                 .as_array()
                 .context("embedding response must be an array")?;
