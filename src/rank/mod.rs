@@ -143,7 +143,7 @@ fn finite_multiplier(value: f32, default: f32, max: f32) -> f32 {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ContentAnalysis {
     pub quality: f32,
     pub spam_risk: f32,
