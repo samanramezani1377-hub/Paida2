@@ -151,6 +151,8 @@ pub struct ContentAnalysis {
     pub token_count: usize,
     pub unique_token_ratio: f32,
     pub link_density: f32,
+    /// Stable, explainable signal IDs: 1=short, 2=repetition, 3=link-heavy, 4=title stuffing.
+    pub signals: Vec<i32>,
 }
 
 /// Lightweight deterministic content features. These are candidate ranking signals,
@@ -201,6 +203,19 @@ pub fn analyze_content(title: &str, body: &str, outgoing_links: usize) -> Conten
     let spam_risk =
         (short_content_risk * 0.25 + repetition_risk * 0.35 + link_risk * 0.30 + title_risk * 0.10)
             .clamp(0.0, 1.0);
+    let mut signals = Vec::new();
+    if words.len() < 12 {
+        signals.push(1);
+    }
+    if repeated_ratio > 0.25 {
+        signals.push(2);
+    }
+    if link_density > 0.04 {
+        signals.push(3);
+    }
+    if title_repetition > 0.10 {
+        signals.push(4);
+    }
 
     ContentAnalysis {
         quality,
@@ -209,6 +224,7 @@ pub fn analyze_content(title: &str, body: &str, outgoing_links: usize) -> Conten
         token_count: words.len(),
         unique_token_ratio: unique_ratio,
         link_density,
+        signals,
     }
 }
 
