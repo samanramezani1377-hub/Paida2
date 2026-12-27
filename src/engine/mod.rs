@@ -52,9 +52,8 @@ impl Engine {
         let storage = Arc::new(Storage::open(database_url).await?);
         storage.initialize_crawler_autostart(unix_now()).await?;
         let governor = Arc::new(ResourceGovernor::new(data_dir));
-        let index = Arc::new(
-            SearchIndex::open(vespa_url, embedding_url, Arc::clone(&governor)).await?,
-        );
+        let index =
+            Arc::new(SearchIndex::open(vespa_url, embedding_url, Arc::clone(&governor)).await?);
 
         // A fresh or externally rebuilt Vespa cluster is only a projection. Replaying
         // PostgreSQL's indexed_at outbox is safe because document IDs and PUTs are idempotent.
