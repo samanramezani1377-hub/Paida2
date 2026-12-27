@@ -790,6 +790,19 @@ def main():
         if spam_page_reviews == 0 and spam_site_reviews == 0:
             raise RuntimeError("Spam Scan audit has no page or site review records")
 
+        source_document_counts = conn.execute("""
+            SELECT
+              (SELECT COUNT(*) FROM judge_snapshot.pages
+               WHERE body_z IS NOT NULL AND octet_length(body_z)>0),
+              (SELECT COUNT(*) FROM judge_snapshot.media_images),
+              (SELECT COUNT(*) FROM judge_snapshot.media_videos)
+        """).fetchone()
+        source_document_counts = {
+            "pages": int(source_document_counts[0]),
+            "images": int(source_document_counts[1]),
+            "videos": int(source_document_counts[2]),
+        }
+
         state = read_state(args.state_file, snapshot[0])
         if state.get("build_fingerprint") != INDEX_BUILD_FINGERPRINT:
             # read_state has already established that this older fingerprint is explicitly compatible.
@@ -840,6 +853,10 @@ def main():
             return 130
         manifest = {
             "snapshot_id": snapshot[0],
+            "build_status": "complete",
+            "all_phases_completed": True,
+            "final_checkpoint_sequence": int(state.get("checkpoint_sequence", 0)),
+            "source_document_counts": source_document_counts,
             "index_kind": "paida2-main-search",
             "index_build_fingerprint": INDEX_BUILD_FINGERPRINT,
             "index_format_version": 1,
@@ -943,6 +960,12 @@ def main():
                 "videos": metrics["video_batches"],
             },
         }
+        actual_document_counts = {"pages": pages, "images": images, "videos": videos}
+        if actual_document_counts != source_document_counts:
+            raise RuntimeError(
+                f"indexed document counts {actual_document_counts} do not cover the full "
+                f"source snapshot counts {source_document_counts}"
+            )
         if manifest["vespa_page_count"] != pages:
             raise RuntimeError(
                 f"Vespa page document count ({manifest['vespa_page_count']}) "
