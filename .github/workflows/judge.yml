@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   judge:
-    name: Judge search quality (Vespa retrieval, content relevance only)
+    name: Judge search quality (parallel retrieval, automatic relevance and ranking ablations)
     runs-on: ${{ inputs.runner_label }}
     timeout-minutes: 350
     services:
@@ -215,28 +215,48 @@ jobs:
           github-token: ${{ github.token }}
           path: previous
 
-      - name: Retrieve Vespa top-five results for every evaluation query
+      - name: Restore snapshot-scoped Judge score cache
         run: |
+          set -euo pipefail
+          cache_dir="$SNAPSHOT_STORE/judge-cache/${{ steps.snapshot.outputs.id }}"
+          mkdir -p "$cache_dir"
+          if [[ -s "$cache_dir/scores.json" ]]; then
+            mkdir -p previous
+            cp "$cache_dir/scores.json" previous/scores.json
+            echo "Restored persistent CrossEncoder score cache."
+          fi
+
+      - name: Retrieve all Judge variants in parallel
+        env:
+          EXPECTED_SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+        run: |
+          set -euo pipefail
           python3 tools/judge_search.py \
             --database-url "$JUDGE_DATABASE_URL" \
             --vespa-url "$PAIDA_VESPA_URL" \
             --embedding-url "$PAIDA_EMBEDDING_URL" \
+            --expected-snapshot-id "$EXPECTED_SNAPSHOT_ID" \
+            --checkpoint "$SNAPSHOT_STORE/judge-cache/$EXPECTED_SNAPSHOT_ID/retrieval-checkpoint.json" \
             --queries queries/judge.tsv
 
-      - name: Judge document content and generate quality report
+      - name: Judge every candidate and generate complete metrics
         env:
           OMP_NUM_THREADS: "1"
           MKL_NUM_THREADS: "1"
           OPENBLAS_NUM_THREADS: "1"
-        run: python3 tools/judge.py
+        run: |
+          set -euo pipefail
+          python3 tools/judge.py
+          cp judged/scores.json "$SNAPSHOT_STORE/judge-cache/${{ steps.snapshot.outputs.id }}/scores.json"
 
       - name: Upload judged report and resumable content scores
         uses: actions/upload-artifact@v4
         with:
-          name: paida2-judged-report
+          name: paida2-judged-report-${{ steps.snapshot.outputs.id }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             judged/judged.md
             judged/summary.md
+            judged/metrics.json
             judged/scores.json
             judged/judged.json
             judged/snapshot.json
