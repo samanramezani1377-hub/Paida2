@@ -395,7 +395,7 @@ jobs:
             echo "PostgreSQL cache skipped: checkpoint is absent or larger than 6 GiB."
           fi
       - name: Save reusable PostgreSQL snapshot state
-        if: always() && steps.pg-checkpoint.outputs.cacheable == 'true'
+        if: always() && steps.pg-checkpoint.outputs.cacheable == 'true' && steps.snapshot.outputs.id != ''
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/postgres-data
