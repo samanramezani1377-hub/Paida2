@@ -490,12 +490,9 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
             FROM judge_snapshot.host_links hl
             WHERE hl.last_seen >= EXTRACT(EPOCH FROM NOW())::bigint - 15552000
               AND (
-                    EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th
-                           WHERE th.host IN (hl.source,
-                             CASE WHEN left(hl.source,4)='www.' THEN substring(hl.source from 5) ELSE hl.source END))
+                    EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th WHERE th.host=hl.source)
                     OR EXISTS(SELECT 1 FROM judge_snapshot.site_ratings sr
-                              WHERE sr.host=CASE WHEN left(hl.source,4)='www.' THEN substring(hl.source from 5) ELSE hl.source END
-                                AND sr.spam < 25)
+                              WHERE sr.host=hl.source AND sr.spam < 25)
                   )
               AND regexp_replace(lower(hl.source),
                     '(specialis|socialis|commercialis|officialis|financialis|artificialis|racialis|provincialis)',
@@ -750,9 +747,7 @@ def run_media(conn, vespa_app, embedding_url, state_path, state, metrics, pagera
             FROM judge_snapshot.host_links hl
             WHERE hl.last_seen >= EXTRACT(EPOCH FROM NOW())::bigint - 15552000
               AND (
-                    EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th
-                           WHERE th.host IN (hl.source,
-                             CASE WHEN left(hl.source,4)='www.' THEN substring(hl.source from 5) ELSE hl.source END))
+                    EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th WHERE th.host=hl.source)
                     OR EXISTS(SELECT 1 FROM judge_snapshot.site_ratings sr2
                               WHERE sr2.host=CASE WHEN left(hl.source,4)='www.' THEN substring(hl.source from 5) ELSE hl.source END
                                 AND sr2.spam < 25)
