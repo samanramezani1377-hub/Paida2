@@ -28,7 +28,7 @@ from build_host_pagerank import normalize_host
 from judge_text import index_stem_text, surface_text
 
 DIMENSION = 384
-INDEX_BUILD_FINGERPRINT = "paida2-main-v4-e5-small-384-host-pagerank-judge-ablation-vespa-8.763.13"
+INDEX_BUILD_FINGERPRINT = "paida2-main-v5-e5-small-384-adaptive-feed-host-pagerank-judge-ablation-vespa-8.763.13"
 
 
 def runner_resource_profile():
@@ -725,6 +725,15 @@ def main():
                    "feed_http_seconds": 0.0, "feed_retries": 0,
                    "pages_seconds": 0.0, "image_seconds": 0.0, "video_seconds": 0.0,
                    "pages_batches": 0, "image_batches": 0, "video_batches": 0}
+        print(
+            "Build profile: "
+            f"cpu={RESOURCE_PROFILE['cpu_count']} "
+            f"memory_available_gib={RESOURCE_PROFILE['memory_available_bytes'] / 1024**3:.1f} "
+            f"disk_free_gib={RESOURCE_PROFILE['disk_free_bytes'] / 1024**3:.1f} "
+            f"batch={BATCH_SIZE} feed_workers={FEED_WORKERS} "
+            f"embedding_workers={EMBED_WORKERS}",
+            flush=True,
+        )
         phase_started = time.monotonic()
         pages = run_pages(
             conn, session, args.vespa_url, args.embedding_url,
