@@ -26,6 +26,7 @@ class MainSearchIndexSignalTests(unittest.TestCase):
         self.assertEqual(profile["batch_size"], 48)
         self.assertEqual(profile["feed_workers"], 12)
         self.assertEqual(profile["embedding_workers"], 3)
+        self.assertIn("disk_free_bytes", profile)
         with patch.dict(os.environ, {
             "PAIDA_INDEX_BATCH_SIZE": "999",
             "PAIDA_INDEX_FEED_WORKERS": "999",
