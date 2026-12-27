@@ -194,6 +194,7 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("report/results.json"))
     parser.add_argument("--snapshot-output", type=Path, default=Path("report/snapshot.json"))
     parser.add_argument("--checkpoint", type=Path, default=Path("report/retrieval-checkpoint.json"))
+    parser.add_argument("--excerpt-cache", type=Path, default=Path("report/excerpts-cache.json"))
     parser.add_argument("--index-manifest", type=Path, required=True)
     parser.add_argument("--database-url", default=os.environ.get("JUDGE_DATABASE_URL"))
     parser.add_argument("--vespa-url", default=os.environ.get("PAIDA_VESPA_URL", "http://127.0.0.1:8080"))
@@ -318,8 +319,17 @@ def main():
             for hit in row["variants"][variant]["hits"]
         ]
         excerpt_started = time.monotonic()
-        excerpts = fetch_excerpts(args.database_url, all_urls)
+        excerpts = {}
+        if args.excerpt_cache.exists():
+            try:
+                excerpts = json.loads(args.excerpt_cache.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                excerpts = {}
+        missing_excerpt_urls = [url for url in set(all_urls) if url not in excerpts]
+        fetched_excerpts = fetch_excerpts(args.database_url, missing_excerpt_urls)
+        excerpts.update(fetched_excerpts)
         excerpt_seconds = time.monotonic() - excerpt_started
+        atomic_json(args.excerpt_cache, excerpts)
         snapshot_data = {
             "snapshot_id": snapshot_id,
             "source_artifacts": snapshot[1],
@@ -336,6 +346,7 @@ def main():
             "unique_candidate_urls": len(set(all_urls)),
             "resumed_query_count": len(queries) - len(missing_rows),
             "excerpt_count": len(excerpts),
+            "excerpt_cache_reused_count": len(all_urls) - len(missing_excerpt_urls),
             "stage_timings_seconds": {
                 "embedding": round(embedding_seconds, 2),
                 "parallel_retrieval": round(retrieval_seconds, 2),
