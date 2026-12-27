@@ -182,185 +182,330 @@ def freshness_audit(rows):
     return lines
 
 
+
+import os
+import math
+
+VARIANTS = (
+    "bm25_only", "bm25_pagerank", "hybrid_no_pagerank",
+    "hybrid_full_no_pagerank", "hybrid_full_no_spam",
+    "hybrid_full_no_quality", "hybrid_full_no_trust", "hybrid_full",
+)
+TOP_K = 50
+METRIC_K = 10
+
+
 def passages(hit):
-    """The title alone, and with the start of the text. The better score wins,
-    so menus at the top of a page cannot hide a title that answers."""
-    return hit["title"], f"{hit['title']}\n{hit.get('excerpt', '')}"
+    title = hit.get("title", "")
+    return title, "\n".join((title, hit.get("description", ""), hit.get("excerpt", "")))
 
 
 def key(query, text):
-    joined = "\0".join((MODEL, query, text))
-    return hashlib.sha1(joined.encode("utf-8")).hexdigest()
+    return hashlib.sha1("\0".join((MODEL, query, text)).encode("utf-8")).hexdigest()
 
 
 def score_all(results):
-    previous_candidates = (
-        Path("previous/scores.json"),
-        Path("previous/judged/scores.json"),
-    )
-    checkpoint = OUT / "scores.json"
     cache = {}
-    for previous in previous_candidates:
+    for previous in (Path("previous/scores.json"), Path("previous/judged/scores.json")):
         if previous.exists():
-            cache.update(json.loads(previous.read_text(encoding="utf-8")))
+            try:
+                cache.update(json.loads(previous.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                pass
+    checkpoint = OUT / "scores.json"
     if checkpoint.exists():
-        cache.update(json.loads(checkpoint.read_text(encoding="utf-8")))
+        try:
+            cache.update(json.loads(checkpoint.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            pass
+    wanted = {}
+    for row in results:
+        for variant in VARIANTS:
+            for hit in row["variants"][variant]["hits"]:
+                for passage in passages(hit):
+                    cache_key = key(row["query"], passage)
+                    wanted[cache_key] = (row["query"], passage)
+    todo = [item for item in wanted if item not in cache]
+    workers = max(2, min(4, (os.cpu_count() or 4) // 2))
+    print(f"Judge pairs={len(wanted)} cached={len(wanted)-len(todo)} pending={len(todo)} workers={workers}",
+          flush=True)
 
-    wanted = {
-        key(r["query"], text): (r["query"], text)
-        for r in results
-        for h in r["hits"]
-        for text in passages(h)
-    }
-    todo = [k for k in wanted if k not in cache]
-    print(
-        f"{len(wanted)} pairs, {len(todo)} not judged before; "
-        "workers=2, batch_size=32, max_in_flight=64",
-        flush=True,
-    )
-
-    def save_checkpoint():
+    def save():
         checkpoint.parent.mkdir(parents=True, exist_ok=True)
-        temporary = checkpoint.with_suffix(".json.tmp")
-        temporary.write_text(
-            json.dumps(cache, ensure_ascii=False, separators=(",", ":")),
-            encoding="utf-8",
-        )
-        temporary.replace(checkpoint)
+        temp = checkpoint.with_suffix(".json.tmp")
+        temp.write_text(json.dumps(cache, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        temp.replace(checkpoint)
 
     if todo:
         import torch
         from sentence_transformers import CrossEncoder
-
-        # Two CPU workers; one intra-op thread per worker avoids CPU oversubscription.
         torch.set_num_threads(1)
         model = CrossEncoder(MODEL, max_length=256, device="cpu")
-        pool = model.start_multi_process_pool(target_devices=["cpu", "cpu"])
+        pool = model.start_multi_process_pool(target_devices=["cpu"] * workers)
         try:
-            # Each wave feeds one 32-item chunk to each worker. The completed
-            # 64-item wave is checkpointed before any further work begins.
-            for start in range(0, len(todo), 64):
-                batch = todo[start : start + 64]
-                scores = model.predict(
-                    [wanted[k] for k in batch],
-                    batch_size=32,
-                    pool=pool,
-                    chunk_size=32,
-                    show_progress_bar=False,
+            wave = workers * 64
+            for start in range(0, len(todo), wave):
+                batch = todo[start:start + wave]
+                predicted = model.predict(
+                    [wanted[item] for item in batch], batch_size=64, pool=pool,
+                    chunk_size=64, show_progress_bar=False,
                 )
-                cache.update({k: round(float(s), 4) for k, s in zip(batch, scores)})
-                save_checkpoint()
-                print(
-                    f"checkpoint saved: {min(start + len(batch), len(todo))}/{len(todo)}",
-                    flush=True,
-                )
+                cache.update({item: round(float(score), 5) for item, score in zip(batch, predicted)})
+                save()
+                print(f"model checkpoint {min(start+len(batch),len(todo))}/{len(todo)}", flush=True)
         finally:
             model.stop_multi_process_pool(pool)
     else:
-        save_checkpoint()
-
-    return {k: cache[k] for k in wanted}
-
-def measure(rows):  # CrossEncoder judged top-five relevance; no accepted-domain search metric.
-    n = max(len(rows), 1)
-    any_relevant = sum(1 for r in rows if r["first"])
-    mrr = sum(1 / r["first"] for r in rows if r["first"]) / n
-    p5 = sum(sum(s >= RELEVANT for s in r["scores"][:5]) / 5 for r in rows) / n
-    top1 = sum(1 for r in rows if r["scores"] and r["scores"][0] >= RELEVANT)
-    return (f"relevant in top {TOP} {any_relevant}/{len(rows)}, first result relevant "
-            f"{top1}/{len(rows)}, share of top 5 relevant {p5:.2f}, MRR {mrr:.3f}")
+        save()
+    return {item: cache[item] for item in wanted}
 
 
+def hit_relevance(query, hit, scores):
+    if is_spam_url(hit.get("url", "")):
+        return 0.0
+    return max(scores[key(query, passage)] for passage in passages(hit))
 
-def block(r):
-    lines = [r["query"]]
-    lines += [
-        f"  {s:.2f} {h['title'][:70]} | {h['url'][:110]}"
-        for h, s in zip(r["hits"], r["scores"])
-    ] or ["  no results"]
-    return "\n".join(lines)
+
+def grade(score):
+    if score < 0.25:
+        return 0
+    if score < RELEVANT:
+        return 1
+    if score < 0.75:
+        return 2
+    return 3
+
+
+def dcg(values):
+    return sum((2 ** value - 1) / math.log2(index + 2) for index, value in enumerate(values))
+
+
+def query_variant_metrics(row, variant, scores, union_relevant):
+    hits = row["variants"][variant]["hits"]
+    ranked, seen = [], set()
+    for hit in hits:
+        if hit["url"] in seen:
+            continue
+        seen.add(hit["url"])
+        relevance = hit_relevance(row["query"], hit, scores)
+        ranked.append((hit, relevance, grade(relevance)))
+    top10 = ranked[:METRIC_K]
+    first = next((i for i, (_, score, _) in enumerate(top10, 1) if score >= RELEVANT), None)
+    relevant10 = sum(score >= RELEVANT for _, score, _ in top10)
+    relevant50 = sum(score >= RELEVANT for _, score, _ in ranked[:TOP_K])
+    ideal = sorted((grade_value for _, grade_value in union_relevant), reverse=True)[:METRIC_K]
+    actual = [grade_value for _, _, grade_value in top10]
+    ideal_dcg = dcg(ideal)
+    return {
+        "hits": ranked, "first_relevant_rank": first,
+        "precision_at_10": relevant10 / METRIC_K,
+        "mrr_at_10": 1 / first if first else 0.0,
+        "ndcg_at_10": dcg(actual) / ideal_dcg if ideal_dcg else 0.0,
+        "recall_at_50_candidate_pool": relevant50 / max(len(union_relevant), 1),
+        "relevant_in_top_10": relevant10, "relevant_in_top_50": relevant50,
+        "retrieval_ms": row["variants"][variant]["retrieval_ms"],
+    }
+
+
+def evaluate(results, scores):
+    by_variant = {variant: [] for variant in VARIANTS}
+    enriched = []
+    for row in results:
+        union = {}
+        for variant in VARIANTS:
+            for hit in row["variants"][variant]["hits"]:
+                union[hit["url"]] = max(
+                    union.get(hit["url"], 0.0), hit_relevance(row["query"], hit, scores)
+                )
+        relevant_pool = [(url, grade(score)) for url, score in union.items() if score >= RELEVANT]
+        variant_results = {}
+        for variant in VARIANTS:
+            measured = query_variant_metrics(row, variant, scores, relevant_pool)
+            by_variant[variant].append(measured)
+            variant_results[variant] = measured
+        enriched.append({
+            "category": row["category"], "query": row["query"],
+            "union_candidate_count": len(union),
+            "union_relevant_candidate_count": len(relevant_pool),
+            "variants": variant_results,
+        })
+    return by_variant, enriched
+
+
+def aggregate(rows):
+    n = len(rows)
+    avg = lambda name: round(sum(row[name] for row in rows) / max(n, 1), 5)
+    return {
+        "queries": n, "ndcg_at_10": avg("ndcg_at_10"),
+        "mrr_at_10": avg("mrr_at_10"), "precision_at_10": avg("precision_at_10"),
+        "recall_at_50_candidate_pool": avg("recall_at_50_candidate_pool"),
+        "no_result_queries": sum(not row["hits"] for row in rows),
+        "no_relevant_top10": sum(row["relevant_in_top_10"] == 0 for row in rows),
+        "relevant_top10_total": sum(row["relevant_in_top_10"] for row in rows),
+        "relevant_top50_total": sum(row["relevant_in_top_50"] for row in rows),
+        "mean_retrieval_ms": avg("retrieval_ms"),
+    }
 
 
 def main():
     OUT.mkdir(exist_ok=True)
     results = json.loads(Path("report/results.json").read_text(encoding="utf-8"))
-    # Judge every query in the evaluation set; only the top TOP hits per query.
-    results = [{**r, "hits": r["hits"][:TOP]} for r in results]
-    query_texts = [r["query"] for r in results]
-    if len(query_texts) != len(set(query_texts)):
-        raise ValueError("Duplicate query texts found in report/results.json")
+    snapshot = json.loads(Path("report/snapshot.json").read_text(encoding="utf-8"))
+    if snapshot.get("variants") != list(VARIANTS):
+        raise RuntimeError("retrieval variants do not match evaluator variants")
+    if len(results) != snapshot.get("query_count"):
+        raise RuntimeError("retrieval result count does not match snapshot metadata")
     scores = score_all(results)
-    for r in results:
-        r["scores"] = [
-            0.0 if is_spam_url(h["url"]) else max(scores[key(r["query"], t)] for t in passages(h))
-            for h in r["hits"]
-        ]
-        r["first"] = next((i for i, s in enumerate(r["scores"], 1) if s >= RELEVANT), None)
-        r["time_sensitive"] = is_time_sensitive(r["query"])
-        r["freshness"] = [freshness_evidence(h) for h in r["hits"]]
-    groups = defaultdict(list)
-    for r in results:
-        groups[r["category"]].append(r)
-    snapshot_path = Path("report/snapshot.json")
-    snapshot = json.loads(snapshot_path.read_text(encoding="utf-8")) if snapshot_path.exists() else {}
-    summary = [
-        f"snapshot: {snapshot.get('snapshot_id', 'unknown')}",
-        "retrieval: Vespa hybrid BM25 + HNSW; top five only",
-        measure(results),
-        freshness_audit(results)[0],
+    by_variant, enriched = evaluate(results, scores)
+    overall = {variant: aggregate(by_variant[variant]) for variant in VARIANTS}
+    categories = {}
+    for variant in VARIANTS:
+        categories[variant] = {}
+        for category in sorted({row["category"] for row in enriched}):
+            selected = [row["variants"][variant] for row in enriched if row["category"] == category]
+            categories[variant][category] = aggregate(selected)
+
+    comparisons = (
+        ("BM25 -> BM25 + PageRank", "bm25_only", "bm25_pagerank"),
+        ("Hybrid: add PageRank", "hybrid_no_pagerank", "hybrid_full_no_pagerank"),
+        ("Full: remove PageRank", "hybrid_full_no_pagerank", "hybrid_full"),
+        ("Full: remove spam factor", "hybrid_full_no_spam", "hybrid_full"),
+        ("Full: remove quality", "hybrid_full_no_quality", "hybrid_full"),
+        ("Full: remove trust/distrust", "hybrid_full_no_trust", "hybrid_full"),
+        ("BM25 -> semantic hybrid", "bm25_pagerank", "hybrid_full_no_pagerank"),
+    )
+    ablations = []
+    for label, before, after in comparisons:
+        ablations.append({
+            "comparison": label, "from": before, "to": after,
+            "delta_ndcg_at_10": round(overall[after]["ndcg_at_10"] - overall[before]["ndcg_at_10"], 5),
+            "delta_mrr_at_10": round(overall[after]["mrr_at_10"] - overall[before]["mrr_at_10"], 5),
+            "delta_recall_at_50_candidate_pool": round(
+                overall[after]["recall_at_50_candidate_pool"] -
+                overall[before]["recall_at_50_candidate_pool"], 5),
+        })
+
+    details = []
+    for row in enriched:
+        variants_detail = {}
+        for variant in VARIANTS:
+            measured = row["variants"][variant]
+            variants_detail[variant] = {
+                "metrics": {k: v for k, v in measured.items() if k != "hits"},
+                "top10": [{
+                    "url": hit["url"], "host": hit.get("host"), "title": hit.get("title"),
+                    "automatic_relevance": round(score, 5), "grade": grade_value,
+                    "vespa_score": hit.get("vespa_score"), "signals": hit.get("signals", {}),
+                    "freshness": freshness_evidence(hit),
+                } for hit, score, grade_value in measured["hits"][:METRIC_K]],
+            }
+        details.append({
+            "category": row["category"], "query": row["query"],
+            "union_candidate_count": row["union_candidate_count"],
+            "union_relevant_candidate_count": row["union_relevant_candidate_count"],
+            "variants": variants_detail,
+        })
+
+    weak = [row for row in enriched if row["variants"]["hybrid_full"]["relevant_in_top_10"] == 0]
+    timely = [row for row in enriched if is_time_sensitive(row["query"])]
+    freshness_counts = {state: 0 for state in ("current", "old", "undated", "no_result")}
+    freshness_current_top10 = 0
+    for row in timely:
+        hits = row["variants"]["hybrid_full"]["hits"][:METRIC_K]
+        states = [freshness_evidence(hit) for hit, _, _ in hits]
+        first = states[0]["status"] if states else "no_result"
+        freshness_counts[first] += 1
+        freshness_current_top10 += any(item["status"] == "current" for item in states)
+
+    lines = [
+        f"# Paida2 Judge — snapshot {snapshot.get('snapshot_id')}", "",
+        f"- Queries: **{len(results)}**",
+        f"- Variants: **{len(VARIANTS)}**; top **{TOP_K}** candidates per variant",
+        f"- Automatic judge: {MODEL}; human labels: **none**",
+        "- Recall@50 denominator is the unique relevant candidate pool found across all tested variants, not corpus-wide recall.",
+        "- nDCG/MRR/Recall are automatic-model estimates, not human-ground-truth metrics.", "",
+        "## Overall metrics", "",
+        "| Variant | nDCG@10 | MRR@10 | P@10 | Candidate-pool Recall@50 | No relevant Top 10 | Mean retrieval ms |",
+        "|---|---:|---:|---:|---:|---:|---:|",
     ]
-    spam_hits = sum(is_spam_url(h["url"]) for r in results for h in r["hits"])
-    summary.append(f"spam domains in top {TOP}: {spam_hits}")
-    summary += [f"{name}: {measure(rows)}" for name, rows in groups.items()]
-    summary += [
-        f"freshness {name}: " + ", ".join(
-            f"{state} {sum(1 for r in rows if r.get('time_sensitive') and first_freshness_state(r) == state)}"
-            for state in ("current", "old", "undated", "no_result")
+    for variant in VARIANTS:
+        m = overall[variant]
+        lines.append(
+            f"| {variant} | {m['ndcg_at_10']:.4f} | {m['mrr_at_10']:.4f} | "
+            f"{m['precision_at_10']:.4f} | {m['recall_at_50_candidate_pool']:.4f} | "
+            f"{m['no_relevant_top10']} | {m['mean_retrieval_ms']:.1f} |"
         )
-        for name, rows in groups.items() if any(r.get("time_sensitive") for r in rows)
-    ]
-
-    old_candidates = (
-        Path("previous/judged.json"),
-        Path("previous/judged/judged.json"),
-    )
-    old = next((path for path in old_candidates if path.exists()), None)
-    if old:
-        before = json.loads(old.read_text(encoding="utf-8"))
-        both = [r for r in results if r["query"] in before]
-        was = [before[r["query"]] for r in both]
-        for r in was:
-            r["scores"] = r["scores"][:TOP]
-            r["first"] = next((i for i, s in enumerate(r["scores"], 1) if s >= RELEVANT), None)
-        lost = [r["query"] for r in both if before[r["query"]]["first"] and not r["first"]]
-        gained = [r["query"] for r in both if r["first"] and not before[r["query"]]["first"]]
-        summary += [f"same queries now: {measure(both)}", f"before: {measure(was)}",
-                    "lost: " + ("; ".join(lost) or "none"),
-                    "gained: " + ("; ".join(gained) or "none")]
-
-    weak = [r for r in results if not r["first"]]
-    freshness_lines = freshness_audit(results)
-    report = "## Summary\n\n```\n" + "\n".join(summary) + "\n```\n\n"
-    report += "## Freshness audit (explicit or inferred Jalali date evidence)\n\n```\n"
-    report += "\n".join(freshness_lines) + "\n```\n\n"
-    report += f"## No relevant result ({len(weak)})\n\n```\n"
-    report += "\n".join(block(r) for r in weak) + "\n```\n\n"
-    report += "## Every other query\n\n```\n"
-    report += "\n".join(block(r) for r in results if r["first"]) + "\n```\n"
-    (OUT / "judged.md").write_text(report, encoding="utf-8")
+    lines += ["", "## Ablation deltas (to minus from)", "",
+              "| Comparison | Δ nDCG@10 | Δ MRR@10 | Δ Recall@50 |",
+              "|---|---:|---:|---:|"]
+    for item in ablations:
+        lines.append(
+            f"| {item['comparison']} | {item['delta_ndcg_at_10']:+.4f} | "
+            f"{item['delta_mrr_at_10']:+.4f} | {item['delta_recall_at_50_candidate_pool']:+.4f} |"
+        )
+    lines += ["", "## Per-category metrics", ""]
+    for variant in VARIANTS:
+        lines += [f"### {variant}", "",
+                  "| Category | Queries | nDCG@10 | MRR@10 | P@10 | Recall@50 |",
+                  "|---|---:|---:|---:|---:|---:|"]
+        for category, m in categories[variant].items():
+            lines.append(
+                f"| {category} | {m['queries']} | {m['ndcg_at_10']:.4f} | "
+                f"{m['mrr_at_10']:.4f} | {m['precision_at_10']:.4f} | "
+                f"{m['recall_at_50_candidate_pool']:.4f} |"
+            )
+        lines.append("")
+    lines += ["## Weak queries in hybrid_full", ""]
+    for row in weak:
+        lines.append(
+            f"- {row['query']} ({row['category']}): no model-relevant result in Top 10; "
+            f"union relevant candidates={row['union_relevant_candidate_count']}."
+        )
+    if not weak:
+        lines.append("No query lacked a model-relevant result in the full profile Top 10.")
+    lines += ["", "## Freshness audit — hybrid_full", "",
+              f"- Time-sensitive queries: {len(timely)}",
+              "- First result: " + ", ".join(f"{k}={v}" for k, v in freshness_counts.items()),
+              f"- Top 10 contains current-year evidence: {freshness_current_top10}/{len(timely)}",
+              "", "## Execution", "",
+              f"- Parallel retrieval: {snapshot.get('parallelism', {})}",
+              f"- Unique query/passage pairs scored: {len(scores)}",
+              f"- CrossEncoder CPU workers: {max(2, min(4, (os.cpu_count() or 4)//2))}",
+              "- Query embedding is batched; query retrieval and model inference are parallel.",
+              "- Retrieval and scoring checkpoints are resumable and scoped to the selected snapshot.",
+              "", "## Method and limitations", "",
+              "- Automatic score grading: <0.25=0, 0.25–0.50=1, 0.50–0.75=2, ≥0.75=3; relevant threshold=0.50.",
+              "- Candidate-pool Recall@50 is not full-corpus recall because only the union of tested top-50 lists is known.",
+              "- Freshness is audited separately and is not included in semantic relevance.",
+              "- All rank-profile comparisons require an index built with the current Judge schema profiles.", ""]
+    summary = "\n".join(lines)
+    OUT.mkdir(exist_ok=True)
+    (OUT / "summary.md").write_text(summary, encoding="utf-8")
+    (OUT / "judged.md").write_text(summary, encoding="utf-8")
+    (OUT / "scores.json").write_text(json.dumps(scores, ensure_ascii=False), encoding="utf-8")
+    (OUT / "metrics.json").write_text(json.dumps({
+        "snapshot": snapshot, "overall": overall, "categories": categories,
+        "ablations": ablations, "weak_query_count": len(weak),
+        "weak_queries": [row["query"] for row in weak],
+        "unique_scored_pairs": len(scores), "query_details": details,
+        "freshness": {"time_sensitive_queries": len(timely),
+                      "first_result_states": freshness_counts,
+                      "top10_with_current_year": freshness_current_top10},
+        "methodology": {"automatic_judge": MODEL, "human_labels": False,
+                        "relevance_threshold": RELEVANT, "top_k": TOP_K,
+                        "candidate_pool_recall": True},
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
+    (OUT / "judged.json").write_text(json.dumps(details, ensure_ascii=False), encoding="utf-8")
     (OUT / "snapshot.json").write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-    (OUT / "summary.md").write_text("\n".join(summary) + "\n", encoding="utf-8")
-    (OUT / "scores.json").write_text(json.dumps(scores))
-    (OUT / "judged.json").write_text(
-        json.dumps({r["query"]: {
-            "first": r["first"], "scores": r["scores"], "hits": r["hits"],
-            "time_sensitive": r["time_sensitive"], "freshness": r["freshness"],
-        } for r in results}, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    text = "\n".join(summary)
-    print(text)
-    print("::notice::" + text.replace("%", "%25").replace("\n", "%0A"))
+    print(summary)
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as handle:
+            handle.write(summary + "\n")
+    notice = (f"Judge complete: snapshot={snapshot.get('snapshot_id')}; queries={len(results)}; "
+              f"hybrid_full nDCG@10={overall['hybrid_full']['ndcg_at_10']:.4f}; "
+              f"MRR@10={overall['hybrid_full']['mrr_at_10']:.4f}; weak={len(weak)}")
+    print("::notice::" + notice.replace("%", "%25").replace("\n", "%0A"))
 
 
 if __name__ == "__main__":
