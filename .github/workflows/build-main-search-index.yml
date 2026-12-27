@@ -339,18 +339,48 @@ jobs:
           compression-level: 6
           retention-days: 14
       - name: Stop temporary database and inference services
+        id: cleanup
         if: always()
         run: |
           if [[ -f "$RUNNER_TEMP/resource-monitor.pid" ]]; then kill "$(cat "$RUNNER_TEMP/resource-monitor.pid")" 2>/dev/null || true; fi
           docker stop --time 120 paida2-main-postgres >/dev/null 2>&1 || true
+          pg_state=$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' paida2-main-postgres 2>/dev/null || echo missing)
+          if [[ "$pg_state" == "exited 0 false" ]]; then echo "pg_clean=true" >> "$GITHUB_OUTPUT"; else echo "pg_clean=false" >> "$GITHUB_OUTPUT"; fi
+          docker stop --time 180 paida2-main-vespa >/dev/null 2>&1 || true
+          vespa_state=$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' paida2-main-vespa 2>/dev/null || echo missing)
+          if [[ "$vespa_state" == "exited 0 false" ]]; then echo "vespa_clean=true" >> "$GITHUB_OUTPUT"; else echo "vespa_clean=false" >> "$GITHUB_OUTPUT"; fi
           docker rm -f paida2-main-postgres paida2-main-embeddings paida2-main-vespa >/dev/null 2>&1 || true
+      - name: Measure reusable Vespa checkpoint size
+        if: always()
+        id: index-checkpoint
+        run: |
+          set -euo pipefail
+          size=0
+          if [[ -d "$RUNNER_TEMP/paida2-main-index/vespa-var" ]]; then
+            size=$(du -sb "$RUNNER_TEMP/paida2-main-index/vespa-var" "$RUNNER_TEMP/index-state.json" 2>/dev/null | awk '{sum += $1} END {print sum+0}')
+          fi
+          if [[ "${{ steps.cleanup.outputs.vespa_clean }}" == "true" ]] && (( size > 0 && size <= 6442450944 )) && [[ -s "$RUNNER_TEMP/index-state.json" ]]; then
+            echo "cacheable=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "cacheable=false" >> "$GITHUB_OUTPUT"
+            echo "Vespa cache skipped: shutdown was not clean or checkpoint is absent/over 6 GiB."
+          fi
+      - name: Save reusable Vespa index checkpoint
+        if: always() && steps.index-checkpoint.outputs.cacheable == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/paida2-main-index/vespa-var
+            ${{ runner.temp }}/index-state.json
+          key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', '.github/workflows/build-main-search-index.yml') }}-${{ github.run_id }}
       - name: Measure reusable PostgreSQL checkpoint size
         if: always()
         id: pg-checkpoint
         run: |
           set -euo pipefail
-          size=$(du -sb "$RUNNER_TEMP/postgres-data" 2>/dev/null | awk '{print $1+0}')
-          if (( size > 0 && size <= 6442450944 )) && [[ -s "$RUNNER_TEMP/postgres-data/PG_VERSION" ]]; then
+          size=0
+          if [[ -d "$RUNNER_TEMP/postgres-data" ]]; then size=$(du -sb "$RUNNER_TEMP/postgres-data" | awk '{print $1+0}'); fi
+          if [[ "${{ steps.cleanup.outputs.pg_clean }}" == "true" ]] && (( size > 0 && size <= 6442450944 )) && [[ -s "$RUNNER_TEMP/postgres-data/PG_VERSION" ]]; then
             echo "cacheable=true" >> "$GITHUB_OUTPUT"
           else
             echo "cacheable=false" >> "$GITHUB_OUTPUT"
