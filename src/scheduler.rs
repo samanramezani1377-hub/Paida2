@@ -8,6 +8,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use tokio::sync::Notify;
+};
 
 const MIB: u64 = 1024 * 1024;
 
@@ -24,6 +26,7 @@ pub struct AdaptiveBudget {
 
 pub struct ResourceGovernor {
     active_searches: Arc<AtomicUsize>,
+    search_idle: Arc<Notify>,
     cpu_cores: usize,
     data_dir: PathBuf,
     disk_cache: StdMutex<(Instant, bool, Option<u64>)>,
@@ -31,12 +34,14 @@ pub struct ResourceGovernor {
 
 pub struct SearchLoadGuard {
     active_searches: Arc<AtomicUsize>,
+    search_idle: Arc<Notify>,
 }
 
 impl ResourceGovernor {
     pub fn new(data_dir: &Path) -> Self {
         Self {
             active_searches: Arc::new(AtomicUsize::new(0)),
+            search_idle: Arc::new(Notify::new()),
             cpu_cores: std::thread::available_parallelism()
                 .map(usize::from)
                 .unwrap_or(2)
@@ -47,16 +52,26 @@ impl ResourceGovernor {
     }
 
     pub fn search_guard(self: &Arc<Self>) -> SearchLoadGuard {
-        self.active_searches.fetch_add(1, Ordering::Relaxed);
+        self.active_searches.fetch_add(1, Ordering::AcqRel);
         SearchLoadGuard {
             active_searches: Arc::clone(&self.active_searches),
+            search_idle: Arc::clone(&self.search_idle),
         }
     }
 
-    /// Background embedding yields while user-facing searches are active.
+    /// Background embedding waits without polling while interactive searches are active.
+    /// Register the notification before checking the counter to avoid a lost wake-up.
     pub async fn wait_for_search_idle(&self) {
-        while self.active_searches.load(Ordering::Acquire) > 0 {
-            tokio::time::sleep(Duration::from_millis(25)).await;
+        loop {
+            let notified = self.search_idle.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+
+            if self.active_searches.load(Ordering::Acquire) == 0 {
+                return;
+            }
+
+            notified.await;
         }
     }
 
@@ -87,7 +102,9 @@ impl ResourceGovernor {
 
 impl Drop for SearchLoadGuard {
     fn drop(&mut self) {
-        self.active_searches.fetch_sub(1, Ordering::Relaxed);
+        if self.active_searches.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.search_idle.notify_waiters();
+        }
     }
 }
 
@@ -257,6 +274,24 @@ mod tests {
             assert_eq!(governor.budget().active_searches, 2);
         }
         assert_eq!(governor.budget().active_searches, 0);
+    }
+
+    #[tokio::test]
+    async fn background_wait_is_woken_immediately_when_last_search_finishes() {
+        let governor = Arc::new(ResourceGovernor::new(Path::new(".")));
+        let guard = governor.search_guard();
+        let waiter_governor = Arc::clone(&governor);
+        let waiter = tokio::spawn(async move {
+            waiter_governor.wait_for_search_idle().await;
+        });
+
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+        drop(guard);
+        tokio::time::timeout(Duration::from_millis(100), waiter)
+            .await
+            .expect("background embedding should wake as soon as search load clears")
+            .expect("wait task should not panic");
     }
 
     #[test]
