@@ -535,8 +535,11 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
             print(f"Vespa page feed: {processed:,} cumulative documents ({processed/elapsed:.1f} docs/s this run)", flush=True)
 
     with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
-        while (not exhausted or pending) and not shutdown_requested():
-            while not exhausted and not shutdown_requested() and len(pending) < EMBED_WORKERS + 1:
+        # Once shutdown is requested, stop fetching new source rows but drain every
+        # already-submitted embedding/feed batch. Each completed feed is checkpointed
+        # atomically, so cancellation preserves the maximum confirmed progress.
+        while not exhausted or pending:
+            while not shutdown_requested() and not exhausted and len(pending) < EMBED_WORKERS + 1:
                 queue_next()
             if pending:
                 rows, bodies, future = pending.pop(0)
@@ -637,8 +640,11 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
             print(f"Vespa {kind} feed: {processed:,} cumulative documents ({processed/elapsed:.1f} docs/s this run)", flush=True)
 
     with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
-        while (not exhausted or pending) and not shutdown_requested():
-            while not exhausted and not shutdown_requested() and len(pending) < EMBED_WORKERS + 1:
+        # Once shutdown is requested, stop fetching new source rows but drain every
+        # already-submitted embedding/feed batch. Each completed feed is checkpointed
+        # atomically, so cancellation preserves the maximum confirmed progress.
+        while not exhausted or pending:
+            while not shutdown_requested() and not exhausted and len(pending) < EMBED_WORKERS + 1:
                 queue_next()
             if pending:
                 rows, future = pending.pop(0)
