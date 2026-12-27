@@ -135,7 +135,7 @@ jobs:
           }
           available=set(manifest.get("ranking_profiles",[]))
           missing=sorted(required-available)
-          if manifest.get("judge_schema_version") != 1 or missing:
+          if manifest.get("judge_schema_version") != 2 or missing:
             raise SystemExit(
               "This index predates the Judge ablation schema. Rebuild the primary index "
               f"from current main before running Judge. Missing profiles: {missing}"
