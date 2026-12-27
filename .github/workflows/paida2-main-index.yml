@@ -43,9 +43,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/postgres-data
-          key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.cache_name }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-
+            ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.cache_name }}-
       - name: Restore cached source dump when available
         id: source-cache
         uses: actions/cache/restore@v4
@@ -53,7 +53,7 @@ jobs:
           path: |
             ${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
             ${{ runner.temp }}/snapshot/snapshot-id.txt
-          key: ${{ runner.os }}-paida2-source-${{ steps.database.outputs.name }}
+          key: ${{ runner.os }}-paida2-source-${{ steps.database.outputs.cache_name }}
       - name: Download PostgreSQL handoff only on source-cache miss
         if: steps.source-cache.outputs.cache-hit != 'true'
         uses: actions/download-artifact@v4
@@ -116,10 +116,10 @@ jobs:
           path: |
             ${{ runner.temp }}/paida2-main-index/vespa-var
             ${{ runner.temp }}/index-state.json
-          key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/scripts/search-index/**', '.github/workflows/paida2-main-index.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.cache_name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/scripts/search-index/**', '.github/workflows/paida2-main-index.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/scripts/search-index/**', '.github/workflows/paida2-main-index.yml') }}-
-            ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-
+            ${{ runner.os }}-paida2-index-${{ steps.database.outputs.cache_name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/scripts/search-index/**', '.github/workflows/paida2-main-index.yml') }}-
+            ${{ runner.os }}-paida2-index-${{ steps.database.outputs.cache_name }}-
       - name: Require a compatible resumable Vespa checkpoint or explicit first-build approval
         env:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
@@ -132,7 +132,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/pagerank.json
-          key: ${{ runner.os }}-paida2-pagerank-${{ steps.database.outputs.name }}-${{ steps.snapshot.outputs.id }}-${{ hashFiles('tools/build_host_pagerank.py') }}
+          key: ${{ runner.os }}-paida2-pagerank-${{ steps.database.outputs.cache_name }}-${{ steps.snapshot.outputs.id }}-${{ hashFiles('tools/build_host_pagerank.py') }}
       - name: Build or reuse local host PageRank projection
         run: |
           set -euo pipefail
@@ -277,4 +277,4 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/postgres-data
-          key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.cache_name }}-${{ github.run_id }}-${{ github.run_attempt }}
