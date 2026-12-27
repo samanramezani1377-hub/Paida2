@@ -46,6 +46,10 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("runner_resource_profile", builder)
         self.assertIn("EMBED_WORKERS", builder)
         self.assertIn("phase_timings_seconds", builder)
+        self.assertIn("--pagerank-file", workflow)
+        self.assertIn("tools/build_host_pagerank.py", workflow)
+        self.assertIn("pagerank.json", workflow)
+        self.assertIn("minimum_disk", workflow)
 
     def test_judge_is_a_manual_consumer_of_the_primary_index(self):
         path = ROOT / ".github/workflows/judge.yml"
