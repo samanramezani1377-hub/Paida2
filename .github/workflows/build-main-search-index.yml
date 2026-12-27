@@ -142,7 +142,7 @@ jobs:
             ${{ runner.temp }}/pagerank.json
           key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/workflows/build-main-search-index.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', '.github/workflows/build-main-search-index.yml') }}-
+            ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/workflows/build-main-search-index.yml') }}-
       - name: Build or reuse local host PageRank projection
         run: |
           set -euo pipefail
@@ -294,6 +294,7 @@ jobs:
           python3 tools/build_main_search_index.py --database-url "$PAIDA_DATABASE_URL" \
             --vespa-url "$PAIDA_VESPA_URL" --embedding-url "$PAIDA_EMBEDDING_URL" \
             --state-file "$RUNNER_TEMP/index-state.json" \
+            --pagerank-file "$RUNNER_TEMP/pagerank.json" \
             --output "$RUNNER_TEMP/snapshot/index-manifest.json"
       - name: Archive and checksum the immutable main search-index bundle
         id: final
@@ -419,6 +420,7 @@ jobs:
           path: |
             ${{ runner.temp }}/paida2-main-index/vespa-var
             ${{ runner.temp }}/index-state.json
+            ${{ runner.temp }}/pagerank.json
           key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', '.github/workflows/build-main-search-index.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Measure reusable PostgreSQL checkpoint size
         if: always()
