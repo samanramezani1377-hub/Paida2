@@ -143,7 +143,8 @@ def legacy_authority_multiplier(inbound_sites):
 
 def ranking_fields(host, page_spam, page_quality, site_spam, site_quality,
                    site_trust, site_distrust, site_copied, site_pages,
-                   trusted, availability, checked_at, spam_signals, inbound_sites):
+                   trusted, availability, checked_at, spam_signals, inbound_sites,
+                   pagerank=0.0):
     authority = legacy_authority_multiplier(inbound_sites)
     return {
         "page_spam": float(page_spam or 0.0) / 100.0,
@@ -158,6 +159,7 @@ def ranking_fields(host, page_spam, page_quality, site_spam, site_quality,
         "availability": availability or "unchecked",
         "availability_checked_at": int(checked_at or 0),
         "inbound_sites": int(inbound_sites or 0),
+        "pagerank": min(1.0, max(0.0, float(pagerank or 0.0))),
         "authority": min(1.0, max(0.0, (authority - 1.0) / 0.6)),
         "authority_multiplier": authority,
         "spam_rank_factor": legacy_spam_rank_factor(
@@ -240,7 +242,7 @@ def feed_one(vespa_url, doc_id, document):
     response.raise_for_status()
 
 
-def page_document(row, body, embedding):
+def page_document(row, body, embedding, pagerank=0.0):
     (
         url, host, title, description, _body_z, published_at, fetched_at,
         quality, spam, simhash, site_trust, site_spam, site_quality,
@@ -274,7 +276,7 @@ def page_document(row, body, embedding):
     fields.update(ranking_fields(
         host, spam, quality, site_spam, site_quality, site_trust, site_distrust,
         site_copied, site_pages, trusted, availability, availability_checked_at,
-        spam_signals, inbound_sites,
+        spam_signals, inbound_sites, pagerank,
     ))
     if published_at is not None and int(published_at) > 0:
         fields["published_at"] = int(published_at)
@@ -283,7 +285,7 @@ def page_document(row, body, embedding):
     return {"fields": fields}
 
 
-def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decompressor, metrics):
+def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decompressor, metrics, pagerank_scores):
     last_url = state.get("pages_last_url", "")
     processed = int(state.get("pages_processed", 0))
     cur = conn.cursor(name="main_source_pages")
@@ -355,7 +357,7 @@ def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decomp
         for row, body, vector in zip(rows, bodies, vectors):
             if not body.strip() and not (row[2] or "").strip():
                 continue
-            doc = page_document(row, body, vector)
+            doc = page_document(row, body, vector, pagerank_scores.get(normalize_host(row[1] or urlparse(row[0]).hostname), 0.0))
             feed_futures.append(feed_pool.submit(feed_one, vespa_url, stable_id("page", row[0]), doc))
         feed_started = time.monotonic()
         for future in as_completed(feed_futures):
@@ -384,7 +386,7 @@ def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decomp
     return processed
 
 def media_document(kind, media_url, page_url, host, title, description,
-                   thumbnail_url, width, height, duration, embedding, ranking):
+                   thumbnail_url, width, height, duration, embedding, ranking, pagerank=0.0):
     title, description = title or "", description or ""
     host = host or (urlparse(page_url).hostname or "")
     (page_spam, page_quality, site_spam, site_quality, site_trust,
@@ -408,7 +410,7 @@ def media_document(kind, media_url, page_url, host, title, description,
     fields.update(ranking_fields(
         host, page_spam, page_quality, site_spam, site_quality, site_trust,
         site_distrust, site_copied, site_pages, trusted, availability,
-        checked_at, spam_signals, inbound_sites,
+        checked_at, spam_signals, inbound_sites, pagerank,
     ))
     if width is not None:
         fields["width"] = int(width)
@@ -422,7 +424,7 @@ def media_document(kind, media_url, page_url, host, title, description,
 
 
 def run_media_kind(conn, session, vespa_url, embedding_url, kind,
-                   query, state_path, state, metrics):
+                   query, state_path, state, metrics, pagerank_scores):
     key_name = f"{kind}s_last_key"
     count_name = f"{kind}s_processed"
     last_key = state.get(key_name, ["", ""])
@@ -455,7 +457,8 @@ def run_media_kind(conn, session, vespa_url, embedding_url, kind,
         for row, vector in zip(rows, vectors):
             ranking = tuple(row[9:22])
             doc = media_document(kind, row[0], row[1], row[2], row[3], row[4],
-                                 row[5], row[6], row[7], row[8], vector, ranking)
+                                 row[5], row[6], row[7], row[8], vector, ranking,
+                                 pagerank_scores.get(normalize_host(row[2] or urlparse(row[1]).hostname), 0.0))
             media_key = f"{kind}\n{row[1]}\n{row[0]}"
             feed_futures.append(feed_pool.submit(feed_one, vespa_url, stable_id("media", media_key), doc))
         feed_started = time.monotonic()
@@ -484,7 +487,7 @@ def run_media_kind(conn, session, vespa_url, embedding_url, kind,
     metrics[f"{kind}_seconds"] += time.monotonic() - started
     return processed
 
-def run_media(conn, session, vespa_url, embedding_url, state_path, state, metrics):
+def run_media(conn, session, vespa_url, embedding_url, state_path, state, metrics, pagerank_scores):
     ranking_select = """
         pg.spam_score,COALESCE(pg.quality_score,50),
         COALESCE(sr.spam,0),COALESCE(sr.quality,50),COALESCE(sr.trust,0),
@@ -532,11 +535,11 @@ def run_media(conn, session, vespa_url, embedding_url, state_path, state, metric
     """
     images = run_media_kind(
         conn, session, vespa_url, embedding_url, "image",
-        image_query, state_path, state, metrics,
+        image_query, state_path, state, metrics, pagerank_scores,
     )
     videos = run_media_kind(
         conn, session, vespa_url, embedding_url, "video",
-        video_query, state_path, state, metrics,
+        video_query, state_path, state, metrics, pagerank_scores,
     )
     return images, videos
 
@@ -563,6 +566,7 @@ def main():
     parser.add_argument("--embedding-url", default=os.environ.get("PAIDA_EMBEDDING_URL", "http://127.0.0.1:8081"))
     parser.add_argument("--output", type=Path, default=Path("index-manifest.json"))
     parser.add_argument("--state-file", type=Path, default=Path("index-state.json"))
+    parser.add_argument("--pagerank-file", type=Path, required=True)
     args = parser.parse_args()
     if not args.database_url:
         parser.error("--database-url or PAIDA_DATABASE_URL is required")
@@ -572,6 +576,11 @@ def main():
                      f"{args.embedding_url.rstrip('/')}/health"):
         response = session.get(endpoint, timeout=30)
         response.raise_for_status()
+
+    pagerank_payload = json.loads(args.pagerank_file.read_text(encoding="utf-8"))
+    if pagerank_payload.get("algorithm") != "host-pagerank-v1" or not pagerank_payload.get("scores"):
+        raise RuntimeError("missing or incompatible host PageRank data")
+    pagerank_scores = pagerank_payload["scores"]
 
     with psycopg.connect(args.database_url) as conn:
         conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
@@ -625,13 +634,13 @@ def main():
         phase_started = time.monotonic()
         pages = run_pages(
             conn, session, args.vespa_url, args.embedding_url,
-            args.state_file, state, decompressor, metrics,
+            args.state_file, state, decompressor, metrics, pagerank_scores,
         )
         page_phase_seconds = time.monotonic() - phase_started
         phase_started = time.monotonic()
         images, videos = run_media(
             conn, session, args.vespa_url, args.embedding_url,
-            args.state_file, state, metrics,
+            args.state_file, state, metrics, pagerank_scores,
         )
         media_phase_seconds = time.monotonic() - phase_started
         manifest = {
@@ -657,7 +666,7 @@ def main():
             "site_rating_records": site_rating_count,
             "spam_model": "Paida1 spam::rank_factor v3 (imported page/site scores)",
             "ranking_signals": ["page_spam", "site_spam", "page_quality", "site_quality",
-                "trusted", "spam_signals", "inbound_sites", "authority_multiplier",
+                "trusted", "spam_signals", "inbound_sites", "authority_multiplier", "pagerank",
                 "availability", "anchor_text", "domain", "surface_forms"],
             "spam_signal_codes": {
                 "1": "short_content", "2": "repetition", "3": "link_heavy",
@@ -677,6 +686,7 @@ def main():
                 },
                 "semantic_vector_weight": 2.0,
                 "authority_multiplier": "min(1 + 0.15 * ln(1 + inbound_sites), 1.6)",
+                "pagerank": "host-level PageRank from recent trusted/low-spam source links; normalized by maximum",
                 "spam_rank_factor": "(1 - 0.9 * page_spam^2) * (1 - 0.5 * site_spam) * (1 + 0.2 * (page_quality - 0.5) + 0.2 * (site_quality - 0.5))",
                 "freshness": "Paida1 Jalali-aware tiers; applied only to time-sensitive queries and news",
                 "per_site_result_limit": 2,
