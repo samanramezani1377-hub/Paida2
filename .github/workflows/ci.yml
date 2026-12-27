@@ -171,7 +171,7 @@ jobs:
                 timestamp=$(date -u +%FT%TZ)
                 cpu=$(docker stats --no-stream --format '{{.CPUPerc}}' embeddings 2>/dev/null | tr -d '%' || true)
                 if [[ "$cpu" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-                  printf '%s %s\\n' "$timestamp" "$cpu" >> "$RUNNER_TEMP/embedding-cpu-telemetry/samples.log"
+                  printf '%s %s\n' "$timestamp" "$cpu" >> "$RUNNER_TEMP/embedding-cpu-telemetry/samples.log"
                 fi
                 sleep 1
               done
@@ -199,14 +199,14 @@ jobs:
             awk '
               { value=$2+0; sum+=value; n++; if (n==1 || value>peak) peak=value }
               END {
-                printf "embedding_cpu_average_percent=%.2f\\n", n?sum/n:0
-                printf "embedding_cpu_peak_percent=%.2f\\n", peak
-                printf "embedding_cpu_samples=%d\\n", n
-                printf "measurement_scope=synthetic_index_build_only\\n"
+                printf "embedding_cpu_average_percent=%.2f\n", n?sum/n:0
+                printf "embedding_cpu_peak_percent=%.2f\n", peak
+                printf "embedding_cpu_samples=%d\n", n
+                printf "measurement_scope=synthetic_index_build_only\n"
               }
             ' "$samples" > "$summary"
           else
-            printf 'embedding_cpu_average_percent=unavailable\\nembedding_cpu_peak_percent=unavailable\\nembedding_cpu_samples=0\\nmeasurement_scope=synthetic_index_build_only\\n' > "$summary"
+            printf 'embedding_cpu_average_percent=unavailable\nembedding_cpu_peak_percent=unavailable\nembedding_cpu_samples=0\nmeasurement_scope=synthetic_index_build_only\n' > "$summary"
           fi
           {
             echo "### Embedding CPU usage (synthetic CI index build)"
