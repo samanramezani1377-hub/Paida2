@@ -74,6 +74,8 @@ CREATE TABLE IF NOT EXISTS judge_snapshot.host_links (
     pair_hash BYTEA NOT NULL PRIMARY KEY
 );
 CREATE INDEX IF NOT EXISTS judge_host_links_target_idx ON judge_snapshot.host_links(target);
+CREATE INDEX IF NOT EXISTS judge_host_links_target_seen_idx
+    ON judge_snapshot.host_links(target, last_seen DESC) INCLUDE (source);
 CREATE TABLE IF NOT EXISTS judge_snapshot.anchors (
     target TEXT NOT NULL,
     source TEXT NOT NULL,
