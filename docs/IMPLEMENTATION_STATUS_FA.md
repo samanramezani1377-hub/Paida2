@@ -19,14 +19,19 @@
 | Date/news | پیاده‌سازی اولیه | Jalali/Gregorian parsing، metadata، JSON-LD، endpoint خبر |
 | API/UI | API async اولیه | وب، خبر، تصویر، ویدئو، health، readiness و کنترل admin |
 | Backup/restore | پیاده‌سازی اولیه PostgreSQL | custom-format dump و restore فقط به دیتابیس خالی Paida2 |
-| Deployment | زیرساخت اولیه | Docker Compose برای PostgreSQL/Vespa/TEI؛ systemd برای app و infrastructure |
+| Deployment | زیرساخت اولیه؛ آفلاین‌پذیری تأییدنشده | Docker Compose برای PostgreSQL/Vespa/TEI؛ systemd برای app و infrastructure؛ installer/updater و دریافت image/model هنوز وابستگی خارجی دارند |
 | GitHub initial builder | بهینه‌سازی اولیه و قابل‌بازیابی | Batch/Worker تطبیقی بر اساس CPU/RAM/disk؛ pipeline محدود Embedding/Feed؛ زمان‌های مرحله‌ای؛ cache منبع، PostgreSQL و Vespa با checkpoint نسخه‌دار؛ فقط ubuntu-latest رایگان |
 | Rank | اتصال end-to-end سیگنال‌های اصلی | content spam/quality، known-spam host، host trust، direct inbound authority، freshness، SimHash/duplicate و site diversity در Page؛ spam/trust/authority، exact URL dedupe و site diversity در Media؛ graph PageRank، diagnostics و evaluation هنوز باز هستند |
 | Eval/Bench | smoke test مصنوعی | تست‌های سیگنال Ranking اضافه شده‌اند؛ هنوز مجموعهٔ Persian query/result برچسب‌خورده، nDCG/MRR/Recall و ablation واقعی وجود ندارد |
 
+## تاب‌آوری قطع اینترنت بین‌الملل
+- الزام معماری و ماتریس پذیرش در `docs/NETWORK_OUTAGE_RESILIENCE_FA.md` ثبت شده است.
+- بررسی فعلی نشان می‌دهد نصب و اجرای آفلاین هنوز اثبات نشده: دانلود Release از GitHub، imageهای Docker و مدل Hugging Face باید از قبل به‌صورت محلی آماده شوند؛ installer/updater آفلاین هنوز پیاده‌سازی نشده‌اند.
+- تا اجرای موفق آزمون قطع کامل اینترنت روی VPS، پروژه نباید آفلاین‌پذیر یا مستقل از اینترنت بین‌الملل اعلام شود.
+
 ## تحویل GitHub به VPS
-- Issue شمارهٔ 4 برای طراحی و تکمیل handoff نسخه‌دار GitHub-to-VPS ثبت شده است.
-- طبق درخواست مالک پروژه، فعلاً فقط Issue نگهداری می‌شود؛ هیچ installer، deploy، اتصال یا تغییر در روش تحویل VPS در این مرحله انجام نمی‌شود.
+- Issue مربوط به طراحی و تکمیل handoff نسخه‌دار GitHub-to-VPS هنوز در GitHub ثبت نشده است؛ این مورد را نباید انجام‌شده تلقی کرد.
+- طبق درخواست مالک پروژه، هیچ installer، deploy، اتصال یا تغییر در روش تحویل VPS در این مرحله انجام نمی‌شود.
 
 ## اعتبارسنجی موردنیاز
 1. **CI آخرین commit:** format، clippy، تست‌های واحد/یکپارچه، Python/workflow contract tests و release build روی SHA `498de456` همگی سبز شده‌اند.
