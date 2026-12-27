@@ -124,6 +124,20 @@ jobs:
             pg_restore -h 127.0.0.1 -U paida -d paida2_search_index --exit-on-error --no-owner --no-acl \
             /snapshot/paida2-judge-snapshot.dump
           echo "PostgreSQL restore elapsed: $((SECONDS-started))s"
+      - name: Ensure high-throughput source lookup indexes
+        run: |
+          set -euo pipefail
+          # Cached/imported snapshots may predate the covering indexes. Create them
+          # idempotently before the read-only index builder starts.
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
+            psql -h 127.0.0.1 -U paida -d paida2_search_index -v ON_ERROR_STOP=1 \
+            -c "CREATE INDEX IF NOT EXISTS judge_anchor_observations_target_seen_idx ON judge_snapshot.anchor_observations(target, last_seen DESC) INCLUDE (source, anchor_text)"
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
+            psql -h 127.0.0.1 -U paida -d paida2_search_index -v ON_ERROR_STOP=1 \
+            -c "CREATE INDEX IF NOT EXISTS judge_host_links_target_seen_idx ON judge_snapshot.host_links(target, last_seen DESC) INCLUDE (source)"
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
+            psql -h 127.0.0.1 -U paida -d paida2_search_index -v ON_ERROR_STOP=1 \
+            -c "ANALYZE judge_snapshot.anchor_observations; ANALYZE judge_snapshot.host_links;"
       - name: Verify restored database and establish read-only builder access
         id: snapshot
         run: |
