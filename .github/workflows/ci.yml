@@ -148,14 +148,16 @@ jobs:
           [[ "$status" == 2* ]]
           wait_for http://127.0.0.1:8080/state/v1/health
           sleep 10
-          python3 tools/vespa_smoke.py 2>&1 | tee "$RUNNER_TEMP/smoke.log"
 
           # The same steps as the manual index build, on synthetic rows.
+          # Keep the index exact-count/resume test clean; query smoke adds its own
+          # temporary page and image only after the index build has been validated.
           docker run -d --name embeddings -p 8081:80 ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
             --model-id intfloat/multilingual-e5-small --max-client-batch-size 128
           wait_for http://127.0.0.1:8081/health
           export PAIDA_DATABASE_URL=postgresql://paida:paida_ci_password@127.0.0.1:5432/paida2_ci
           bash tools/ci_resume_test.sh 2>&1 | tee "$RUNNER_TEMP/smoke.log"
+          python3 tools/vespa_smoke.py 2>&1 | tee -a "$RUNNER_TEMP/smoke.log"
 
       - name: Summarize embedding CPU usage
         if: always()
