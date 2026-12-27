@@ -167,7 +167,7 @@ jobs:
           index_store="$RUNNER_TEMP/paida2-main-index"
           mkdir -p "$index_store/vespa-var" "$RUNNER_TEMP/embedding-cache"
           echo "Using ephemeral standard-runner index state at $index_store"
-          # GitHub-hosted runners are ephemeral; index state stays within this job.
+          # The Vespa container is ephemeral; its snapshot-scoped state is checkpointed in Actions cache.
           sudo chown -R 1000:1000 "$index_store/vespa-var"
           sudo chmod 0755 "$index_store/vespa-var"
           docker run -d --name paida2-main-vespa --hostname vespa --privileged \
