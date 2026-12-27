@@ -256,7 +256,8 @@ def feed_one(vespa_url, doc_id, document):
     url = f"{vespa_url.rstrip('/')}/document/v1/paida/paida/docid/{doc_id}"
     for attempt in range(1, FEED_ATTEMPTS + 1):
         try:
-            response = requests.put(url, json=document, timeout=180)
+            # /document/v1: POST writes a whole document, PUT is a partial update.
+            response = requests.post(url, json=document, timeout=180)
         except (requests.ConnectionError, requests.Timeout):
             if attempt == FEED_ATTEMPTS:
                 raise

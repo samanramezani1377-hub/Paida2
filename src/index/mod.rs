@@ -711,7 +711,7 @@ impl SearchIndex {
                 let vespa_url = vespa_url.clone();
                 async move {
                     let (id, method, document) = match operation {
-                        FeedOperation::Put { id, document } => (id, Method::PUT, Some(document)),
+                        FeedOperation::Put { id, document } => (id, Method::POST, Some(document)),
                         FeedOperation::Delete { id } => (id, Method::DELETE, None),
                     };
                     let url = format!("{vespa_url}/document/v1/paida/paida/docid/{id}");

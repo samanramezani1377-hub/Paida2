@@ -85,7 +85,7 @@ def embed_batch(session, endpoint, texts):
 
 
 def feed_one(vespa_url, doc_id, document):
-    response = requests.put(
+    response = requests.post(
         f"{vespa_url.rstrip('/')}/document/v1/paida/paida/docid/{doc_id}",
         json=document,
         timeout=180,
