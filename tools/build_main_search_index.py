@@ -686,7 +686,7 @@ def main():
                 "trusted", "spam_signals", "inbound_sites", "authority_multiplier", "pagerank",
                 "availability", "anchor_text", "domain", "surface_forms",
                 "spam_penalty_factor", "quality_factor"],
-            "judge_schema_version": 1,
+            "judge_schema_version": 2,
             "ranking_profiles": [
                 "default", "hybrid", "bm25_only", "bm25_pagerank",
                 "hybrid_no_pagerank", "hybrid_full_no_pagerank",
