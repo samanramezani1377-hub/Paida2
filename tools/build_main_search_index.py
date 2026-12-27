@@ -677,7 +677,7 @@ def main():
                 "default", "hybrid", "bm25_only", "bm25_pagerank",
                 "hybrid_no_pagerank", "hybrid_full_no_pagerank",
                 "hybrid_full_no_spam", "hybrid_full_no_quality",
-                "hybrid_full_no_trust", "hybrid_full",
+                "hybrid_full_no_trust", "hybrid_full_no_authority", "hybrid_full",
             ],
             "spam_signal_codes": {
                 "1": "short_content", "2": "repetition", "3": "link_heavy",
