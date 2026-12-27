@@ -140,7 +140,7 @@ jobs:
               "This index predates the Judge ablation schema. Rebuild the primary index "
               f"from current main before running Judge. Missing profiles: {missing}"
             )
-          print("Judge schema v1 verified; all ranking ablation profiles are present.")
+          print("Judge schema v2 verified; all ranking ablation profiles are present.")
           PY
           echo "path=$path" >> "$GITHUB_OUTPUT"
 
@@ -234,7 +234,7 @@ jobs:
             --vespa-url "$PAIDA_VESPA_URL" \
             --embedding-url "$PAIDA_EMBEDDING_URL" \
             --expected-snapshot-id "$EXPECTED_SNAPSHOT_ID" \
-            --index-manifest "\${{ steps.files.outputs.path }}/index-manifest.json" \
+            --index-manifest "${{ steps.files.outputs.path }}/index-manifest.json" \
             --checkpoint "$SNAPSHOT_STORE/judge-cache/$EXPECTED_SNAPSHOT_ID/retrieval-checkpoint.json" \
             --queries queries/judge.tsv
 
