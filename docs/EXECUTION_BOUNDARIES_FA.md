@@ -28,12 +28,12 @@ GitHub Actions جایگزین موتور دائمی VPS نیست. بعد از ت
 
 هدف اصلی این محیط، تمام کردن سریع و قابل‌اعتماد عملیات یک‌باره و تستی است؛ بنابراین نباید محدودیت‌های محافظه‌کارانه VPS را به آن تحمیل کرد.
 
-- Runner متناسب با حجم dump، اندازه Index، مدل embedding و نیاز RAM/SSD انتخاب شود. برای کار سنگین، Runner بزرگ‌تر یا self-hosted ephemeral با ظرفیت مشخص در نظر گرفته شود؛ استفاده از Runner استاندارد فقط وقتی مجاز است که اندازه‌گیری نشان دهد کافی است.
+- Runner در این مرحله عمداً روی ubuntu-latest رایگان ثابت می‌ماند؛ Runner بزرگ‌تر یا self-hosted انتخاب نمی‌شود. به‌جای آن، CPU و RAM واقعی Runner خوانده و Batch، embedding workers و feed workers به‌صورت bounded و تطبیقی انتخاب می‌شوند.
 - تعداد workerهای تبدیل، embedding و feed باید قابل تنظیم و با benchmark انتخاب شود. مقدارها باید از ظرفیت CPU/RAM/disk و سرعت PostgreSQL، TEI و Vespa محاسبه شوند؛ نه اینکه یک عدد ثابت برای همه Runnerها فرض شود.
 - در نبود فشار جست‌وجوی کاربران، concurrency می‌تواند بسیار بالاتر از VPS باشد. این کار باید با queue محدود، backpressure، محدودیت حافظه، batchهای قابل‌کنترل و توقف امن در کمبود دیسک انجام شود.
 - throughput، زمان هر مرحله، peak RAM، CPU، disk I/O، فضای باقی‌مانده، embedding latency، feed latency، retry و تعداد اسناد موفق/ناموفق ثبت شود.
 - شکست یا لغو job نباید Artifact ناقص را به‌عنوان خروجی معتبر منتشر کند. انتشار فقط بعد از validation کامل، checksum و manifest انجام شود.
-- Checkpoint باید در محل قابل‌بازیابی بین اجراها ذخیره شود، یا job باید صریحاً از ابتدا و به‌شکل idempotent شروع شود. فایل RUNNER_TEMP فقط برای همان اجراست و persistence محسوب نمی‌شود.
+- Checkpoint ساخت Index در GitHub Actions با کلیدهای وابسته به snapshot، نسخه schema و builder در Actions cache نگهداری می‌شود. PostgreSQL data directory و Vespa state پس از shutdown تمیز ذخیره می‌شوند؛ cacheهای بزرگ‌تر از سقف ۶ GiB ذخیره نمی‌شوند و در این حالت مسیر download/restore عادی fallback است. فایل RUNNER_TEMP به‌تنهایی persistence محسوب نمی‌شود.
 - CI معمولی باید سریع و مستقل بماند. Import، ساخت Snapshot، ساخت Index اولیه و Judge فقط با trigger دستی/صریح اجرا شوند؛ هیچ Push یا CI عادی نباید ناخواسته عملیات چندساعته و چندگیگابایتی را آغاز کند.
 - Judge همچنان manual-only است؛ نه push، نه pull_request و نه schedule.
 
@@ -62,7 +62,7 @@ GitHub Actions جایگزین موتور دائمی VPS نیست. بعد از ت
 - .github/workflows/judge.yml: اجرای دستی Judge روی runner مشخص‌شده.
 - .github/workflows/release.yml: ساخت و انتشار باینری Linux از tag.
 
-در builder فعلی Index، BATCH_SIZE=32 و FEED_WORKERS=24 ثابت‌اند و TEI با backend نوع CPU اجرا می‌شود. این اعداد فقط مربوط به job ساخت Index در GitHub هستند و نباید به‌عنوان تنظیمات مناسب VPS تفسیر شوند. در workflow فعلی انتخاب Runner بزرگ‌تر به‌صورت ورودی وجود ندارد و job روی ubuntu-latest اجرا می‌شود.
+Builder فعلی منابع cgroup/CPU/RAM را می‌خواند و Batch، تعداد embedding worker و feed worker را در بازه‌های ایمن تعیین می‌کند. embedding batchها با pipeline محدود اجرا می‌شوند تا Embedding batch بعدی هنگام Feed batch قبلی پیش برود. TEI در workflow ظرفیت درخواست تا ۱۲۸ ورودی دارد؛ سقف عملی Batch توسط resource profile builder تعیین می‌شود. job همچنان روی ubuntu-latest رایگان اجرا می‌شود.
 
 ### VPS
 
@@ -82,17 +82,17 @@ GitHub Actions جایگزین موتور دائمی VPS نیست. بعد از ت
 2. **دستور نصب/بازیابی Bundle روی VPS:** در مستندات فعلی نصب، PostgreSQL تازه و Vespa تازه بالا می‌آیند؛ مسیر عملیاتی کامل برای دریافت Bundle، اعتبارسنجی، restore دیتابیس و نصب Vespa index به‌صورت یک عملیات کنترل‌شده باید مشخص و پیاده‌سازی شود.
 3. **فعال‌سازی اتمیک:** Bundle جدید ابتدا در فضای staging نصب و بررسی شود؛ فقط بعد از readiness و تطبیق شمارش اسناد، به نسخه فعال تبدیل شود. شکست باید امکان برگشت به نسخه قبلی را بدهد.
 4. **رفع ابهام منبع حقیقت بعد از bootstrap:** روشن شود کدام داده‌ها از snapshot اولیه وارد PostgreSQL می‌شوند و پس از آن فقط VPS مالک تغییرات زنده است. هیچ Workflow GitHub نباید Snapshot قدیمی را ناخواسته روی داده زنده VPS overwrite کند.
-5. **پایداری handoff:** Artifact دیتابیس فعلی ۳ روز و source handoff سی روز نگهداری می‌شود، درحالی‌که Index bundle نود روز نگهداری می‌شود. سیاست retention باید با چرخه release و نیاز بازیابی هماهنگ شود؛ وابستگی به Artifact منقضی‌شونده حذف شود.
+5. **پایداری handoff:** Artifact دیتابیس به ۹۰ روز افزایش یافته است؛ source handoff و Index bundle نیز باید با همین چرخه بازیابی سازگار بمانند. cacheهای immutable برای dump و PostgreSQL/Index checkpoint استفاده می‌شوند، اما انقضای artifact منبع هنوز باید در زمان انتخاب run کنترل شود.
 
 ### P1 — بهینه‌سازی builder در GitHub Actions
 
-1. افزودن انتخاب Runner/Resource profile برای کارهای دستی سنگین، همراه با preflight ظرفیت RAM و دیسک.
+1. انتخاب Runner بزرگ‌تر عمداً خارج از دامنه است؛ حفظ ubuntu-latest رایگان قطعی است. resource profile تطبیقی برای CPU/RAM واقعی و سقف‌های امن Batch/Worker پیاده‌سازی شده است.
 2. Benchmark کردن ترکیب‌های batch، embedding concurrency و feed concurrency؛ انتخاب سریع‌ترین تنظیمی که بدون OOM، timeout و اشباع disk کار می‌کند.
-3. تفکیک و اندازه‌گیری زمان Download، Restore، scan/query منبع، decompression، embedding، feed، archive و checksum.
-4. Checkpoint قابل‌بازیابی بین Runها یا اجرای مجدد idempotent با سیاست روشن؛ checkpoint محلی Runner به‌عنوان state پایدار تلقی نشود.
+3. زمان‌های embedding/feed و زمان کل page/media build در manifest ثبت می‌شوند؛ مدت Restore نیز در log workflow ثبت می‌شود. اندازه‌گیری مجزای Download، scan/query، archive و checksum هنوز نیازمند تکمیل telemetry است.
+4. Cache بین Runها برای source dump، PostgreSQL data directory و Vespa state اضافه شده است؛ checkpoint فایل Index با snapshot و fingerprint سازگاری کنترل می‌شود. سقف cache برابر ۶ GiB است و برای داده بزرگ‌تر fallback به restore کامل باقی می‌ماند.
 5. انتشار Artifact فقط پس از بررسی دقیق manifest، شمارش منبع و مقصد، وجود هر سه نوع سند page/image/video، checksum و قابلیت بازکردن archive.
 6. نگهداری cache مدل و dependencyها در حدی که زمان دانلود تکراری کم شود؛ cache نباید صحت نسخه مدل یا داده را مبهم کند.
-7. امکان retry مرحله‌ای بدون تکرار Download/Restore مراحل موفق، در صورتی که خروجی آن مراحل immutable و checksum-verified باشد.
+7. download dump و pg_restore در صورت وجود cache معتبر تکرار نمی‌شوند؛ cache از artifact name و snapshot/build fingerprint جداگانه کلید می‌گیرد. cache miss یا اندازه بزرگ‌تر از سقف، به مسیر دانلود و restore کامل برمی‌گردد.
 
 ### P1 — تکمیل governor در VPS
 
