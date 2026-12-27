@@ -500,7 +500,7 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
     def feed_ready(rows, bodies, embedding_future):
         nonlocal processed, last_url
         vectors, embed_elapsed = embedding_future.result()
-        metrics["embedding_seconds"] += embed_elapsed
+        
         feed_documents = []
         for row, body, vector in zip(rows, bodies, vectors):
             if not body.strip() and not (row[2] or "").strip():
@@ -779,7 +779,7 @@ def main():
         state = read_state(args.state_file, snapshot[0])
         decompressor = zstandard.ZstdDecompressor()
         vespa_app = Vespa(url=args.vespa_url)
-        metrics = {"embedding_seconds": 0.0, "embedding_requests": 0,
+        metrics = {"embedding_requests": 0,
                    "embedding_documents": 0, "embedding_request_wall_seconds": 0.0,
                    "embedding_max_request_seconds": 0.0, "feed_seconds": 0.0,
                    "source_query_seconds": 0.0, "source_fetch_seconds": 0.0,
@@ -902,9 +902,8 @@ def main():
                 "source_query": round(metrics["source_query_seconds"], 3),
                 "source_fetch": round(metrics["source_fetch_seconds"], 3),
                 "decompression": round(metrics["decompression_seconds"], 3),
-                # Sum of request durations across workers, not elapsed wall time.
-                "embedding_worker_time_sum": round(metrics["embedding_seconds"], 3),
-                "embedding_request_wall_seconds_sum": round(metrics["embedding_request_wall_seconds"], 3),
+                # Sum of concurrent request durations; not wall-clock phase duration.
+                "embedding_request_duration_sum_seconds": round(metrics["embedding_request_wall_seconds"], 3),
                 "embedding_max_single_request_seconds": round(metrics["embedding_max_request_seconds"], 3),
                 "embedding_requests": metrics["embedding_requests"],
                 "embedding_documents": metrics["embedding_documents"],
@@ -913,11 +912,7 @@ def main():
                 ) if metrics["embedding_requests"] else 0.0,
                 "vespa_feed": round(metrics["feed_seconds"], 3),
                 "vespa_feed_client_wall_seconds": round(metrics["feed_client_wall_seconds"], 3),
-                "embedding_worker_time_sum": round(metrics["embedding_seconds"], 3),
-            "embedding_request_wall_seconds_sum": round(metrics["embedding_request_wall_seconds"], 3),
-            "embedding_requests": metrics["embedding_requests"],
-            "embedding_documents": metrics["embedding_documents"],
-            "vespa_feed_operations": metrics["feed_http_requests"],
+                "vespa_feed_operations": metrics["feed_http_requests"],
                 "vespa_feed_failures": metrics["feed_failures"],
             },
             "batch_counts": {
