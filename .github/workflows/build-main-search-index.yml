@@ -174,11 +174,11 @@ jobs:
           minimum_disk=$((3 * 1024 * 1024 * 1024))
           minimum_memory_kb=$((2 * 1024 * 1024))
           if (( available_bytes < minimum_disk )); then
-            echo "Insufficient disk space before Vespa/indexing: available=\$available_bytes required=\$minimum_disk bytes." >&2
+            echo "Insufficient disk space before Vespa/indexing: available=$available_bytes required=$minimum_disk bytes." >&2
             exit 1
           fi
           if (( available_memory_kb < minimum_memory_kb )); then
-            echo "Insufficient available memory before Vespa/indexing: available=\${available_memory_kb}KiB required=\${minimum_memory_kb}KiB." >&2
+            echo "Insufficient available memory before Vespa/indexing: available=${available_memory_kb}KiB required=${minimum_memory_kb}KiB." >&2
             exit 1
           fi
       - name: Start Vespa and E5 inference
@@ -421,7 +421,7 @@ jobs:
             ${{ runner.temp }}/paida2-main-index/vespa-var
             ${{ runner.temp }}/index-state.json
             ${{ runner.temp }}/pagerank.json
-          key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', '.github/workflows/build-main-search-index.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/workflows/build-main-search-index.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Measure reusable PostgreSQL checkpoint size
         if: always()
         id: pg-checkpoint
