@@ -11,6 +11,8 @@ case "${1:?pack or unpack}" in
       index-state.json
       pagerank.json
       snapshot/source-dataset.dump
+      snapshot/index-state.json
+      snapshot/pagerank.json
       snapshot/snapshot-id.txt
       snapshot/resumable-manifest.json
       snapshot/bundle-metadata.json
