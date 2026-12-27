@@ -83,7 +83,7 @@ jobs:
             | grep -q 'judge_snapshot.host_links'
 
       - name: Test PageRank against real PostgreSQL and compute projection
-        run: python3 -m unittest tools.test_host_pagerank -v
+        run: python3 -m unittest discover -s tools -p 'test_host_pagerank.py' -v
 
       - name: Test Persian Judge and snapshot migration/import
         run: python3 -m unittest discover -s tools -p 'test_*.py'
