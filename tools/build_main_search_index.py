@@ -14,7 +14,7 @@ import os
 import re
 import shutil
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock, local
 from requests.adapters import HTTPAdapter
@@ -316,8 +316,9 @@ def feed_batch(vespa_app, documents, metrics):
 
     def on_result(response, document_id):
         nonlocal completed
-        completed += 1
         status = int(response.status_code)
+        with _METRIC_LOCK:
+            completed += 1
         if not 200 <= status < 300:
             failures.append((document_id, status))
         with _METRIC_LOCK:
@@ -326,7 +327,7 @@ def feed_batch(vespa_app, documents, metrics):
                 metrics["feed_failures"] += 1
 
     operations = [
-        {"id": document_id, "fields": document["fields"]}
+        {"id": document_id, "fields": clean_fields(document)["fields"]}
         for document_id, document in documents
     ]
     vespa_app.feed_async_iterable(
@@ -350,34 +351,6 @@ def feed_batch(vespa_app, documents, metrics):
         raise RuntimeError(
             f"Vespa async feed callback count mismatch: {completed}/{len(operations)}"
         )
-
-
-def feed_one(vespa_url, doc_id, document, metrics=None):
-    document = clean_fields(document)
-    url = f"{vespa_url.rstrip('/')}/document/v1/paida/paida/docid/{doc_id}"
-    for attempt in range(1, FEED_ATTEMPTS + 1):
-        try:
-            # Reuse keep-alive connections; one Session belongs to each worker thread.
-            request_started = time.monotonic()
-            response = worker_session().post(url, json=document, timeout=(10, 180))
-            if metrics is not None:
-                with _METRIC_LOCK:
-                    metrics["feed_http_requests"] += 1
-                    metrics["feed_http_seconds"] += time.monotonic() - request_started
-                    if attempt > 1:
-                        metrics["feed_retries"] += attempt - 1
-        except (requests.ConnectionError, requests.Timeout):
-            if attempt == FEED_ATTEMPTS:
-                raise
-        else:
-            if response.ok:
-                return
-            if response.status_code not in RETRY_STATUSES or attempt == FEED_ATTEMPTS:
-                raise RuntimeError(
-                    f"Vespa rejected document {doc_id}: HTTP {response.status_code}: "
-                    f"{response.text[:2000]}"
-                )
-        time.sleep(min(2 ** attempt, 30))
 
 
 def page_document(row, body, embedding, pagerank=0.0):
@@ -590,7 +563,7 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
         nonlocal processed, last_key
         vectors, embed_elapsed = future.result()
         metrics["embedding_seconds"] += embed_elapsed
-        feed_futures = []
+        feed_documents = []
         for row, vector in zip(rows, vectors):
             ranking = tuple(row[9:22])
             doc = media_document(kind, row[0], row[1], row[2], row[3], row[4],
@@ -612,7 +585,7 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
             elapsed = max(time.monotonic() - started, 0.001)
             print(f"Vespa {kind} feed: {processed:,} cumulative documents ({processed/elapsed:.1f} docs/s this run)", flush=True)
 
-    with ThreadPoolExecutor(max_workers=FEED_WORKERS) as feed_pool, ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
+    with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
         while not exhausted or pending:
             while not exhausted and len(pending) < EMBED_WORKERS + 1:
                 queue_next()
@@ -788,7 +761,7 @@ def main():
         page_phase_seconds = time.monotonic() - phase_started
         phase_started = time.monotonic()
         images, videos = run_media(
-            conn, session, args.vespa_url, args.embedding_url,
+            conn, vespa_app, args.embedding_url,
             args.state_file, state, metrics, pagerank_scores,
         )
         media_phase_seconds = time.monotonic() - phase_started
