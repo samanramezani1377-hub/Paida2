@@ -53,9 +53,20 @@ jobs:
           path: |
             ${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
             ${{ runner.temp }}/snapshot/snapshot-id.txt
+            ${{ runner.temp }}/snapshot/source-dataset.sha256
           key: ${{ runner.os }}-paida2-source-${{ steps.database.outputs.cache_name }}
-      - name: Download PostgreSQL handoff only on source-cache miss
-        if: steps.source-cache.outputs.cache-hit != 'true'
+      - name: Validate source cache has an immutable checksum
+        id: source-cache-validate
+        if: steps.source-cache.outputs.cache-hit == 'true'
+        run: |
+          if [[ -s "$RUNNER_TEMP/snapshot/source-dataset.sha256" ]]; then
+            echo "valid=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "valid=false" >> "$GITHUB_OUTPUT"
+            echo "Old source cache has no checksum sidecar; downloading the canonical source artifact."
+          fi
+      - name: Download PostgreSQL handoff when cache is missing or lacks checksum
+        if: steps.source-cache.outputs.cache-hit != 'true' || steps.source-cache-validate.outputs.valid != 'true'
         uses: actions/download-artifact@v4
         with:
           name: ${{ steps.database.outputs.name }}
