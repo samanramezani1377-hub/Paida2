@@ -72,7 +72,7 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/snapshot
       - name: Verify downloaded PostgreSQL handoff
-        if: steps.pg-cache.outputs.cache-hit != 'true'
+        if: steps.pg-cache.outputs.cache-matched-key == ''
         run: |
           set -euo pipefail
           test -s "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump"
@@ -106,7 +106,7 @@ jobs:
             sleep 2
           done
       - name: Restore imported database only on cache miss
-        if: steps.pg-cache.outputs.cache-hit != 'true'
+        if: steps.pg-cache.outputs.cache-matched-key == ''
         run: |
           set -euo pipefail
           started=$SECONDS
