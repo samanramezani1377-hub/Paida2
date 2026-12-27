@@ -113,6 +113,19 @@ class HostPageRankTests(unittest.TestCase):
                 self.assertNotIn((excluded, targets[3]), rows)
                 self.assertEqual(result["edge_count"], 2)
                 self.assertEqual(result["node_count"], 4)
+                # Keep the shared CI database clean after this integration test.
+                conn.execute(
+                    "DELETE FROM judge_snapshot.host_links WHERE source = ANY(%s)",
+                    ([source for source, _ in fixtures],),
+                )
+                conn.execute(
+                    "DELETE FROM judge_snapshot.trusted_hosts WHERE host = %s",
+                    (trusted,),
+                )
+                conn.execute(
+                    "DELETE FROM judge_snapshot.site_ratings WHERE host = ANY(%s)",
+                    ([low_spam, spammy, excluded],),
+                )
 
     def test_empty_graph_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
