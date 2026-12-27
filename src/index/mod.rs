@@ -759,7 +759,7 @@ fn page_document(page: &PendingPage, embedding: &[f32]) -> Value {
     let host = page.host.as_str();
     let known_spam_host = is_known_spam_host(host);
     let page_spam = if known_spam_host {
-        analysis.spam_risk.max(0.95)
+        analysis.spam_risk.max(0.98)
     } else {
         analysis.spam_risk
     };
@@ -835,7 +835,7 @@ fn media_document(item: &PendingMedia, embedding: &[f32]) -> Value {
     let analysis = analyze_content(&item.page_title, &item.page_body, item.page_outgoing_links);
     let known_spam_host = is_known_spam_host(host);
     let page_spam = if known_spam_host {
-        analysis.spam_risk.max(0.95)
+        analysis.spam_risk.max(0.98)
     } else {
         analysis.spam_risk
     };
