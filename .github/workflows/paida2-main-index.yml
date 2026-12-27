@@ -85,7 +85,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: paida2-source-dataset-${{ steps.database.outputs.source_run_id }}-${{ steps.snapshot.outputs.id }}
-          path: ${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
+          path: |
+            ${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
+            ${{ runner.temp }}/snapshot/snapshot-id.txt
           if-no-files-found: error
           compression-level: 0
           retention-days: 90
