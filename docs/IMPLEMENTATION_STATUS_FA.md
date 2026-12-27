@@ -17,17 +17,23 @@
 | Crawl | async اولیه | SSRF guard، robots، retry، sitemap، page extraction و media metadata |
 | Persian | پیاده‌سازی اولیه | نرمال‌سازی، نیم‌فاصله، ریشه‌یابی محافظه‌کارانه و استثناها |
 | Date/news | پیاده‌سازی اولیه | Jalali/Gregorian parsing، metadata، JSON-LD، endpoint خبر |
-| Rank | جزئی و نیازمند تکمیل | quality/spam، SimHash، duplicate helper و graph helper؛ همه سیگنال‌ها end-to-end تنظیم نشده‌اند |
+
 | API/UI | API async اولیه | وب، خبر، تصویر، ویدئو، health، readiness و کنترل admin |
 | Backup/restore | پیاده‌سازی اولیه PostgreSQL | custom-format dump و restore فقط به دیتابیس خالی Paida2 |
 | Deployment | زیرساخت اولیه | Docker Compose برای PostgreSQL/Vespa/TEI؛ systemd برای app و infrastructure |
-| Eval/Bench | smoke test مصنوعی | فقط analyzer/preprocessing را می‌سنجد؛ benchmark واقعی Vespa/PostgreSQL نیست |
+| GitHub initial builder | بهینه‌سازی اولیه و قابل‌بازیابی | Batch/Worker تطبیقی بر اساس CPU/RAM/disk؛ pipeline محدود Embedding/Feed؛ زمان‌های مرحله‌ای؛ cache منبع، PostgreSQL و Vespa با checkpoint نسخه‌دار؛ فقط ubuntu-latest رایگان |
+| Rank | اتصال end-to-end سیگنال‌های اصلی | content spam/quality، known-spam host، host trust، direct inbound authority، freshness، SimHash/duplicate و site diversity در Page؛ spam/trust/authority، exact URL dedupe و site diversity در Media؛ graph PageRank، diagnostics و evaluation هنوز باز هستند |
+| Eval/Bench | smoke test مصنوعی | تست‌های سیگنال Ranking اضافه شده‌اند؛ هنوز مجموعهٔ Persian query/result برچسب‌خورده، nDCG/MRR/Recall و ablation واقعی وجود ندارد |
+
+## تحویل GitHub به VPS
+- Issue شمارهٔ 4 برای طراحی و تکمیل handoff نسخه‌دار GitHub-to-VPS ثبت شده است.
+- طبق درخواست مالک پروژه، فعلاً فقط Issue نگهداری می‌شود؛ هیچ installer، deploy، اتصال یا تغییر در روش تحویل VPS در این مرحله انجام نمی‌شود.
 
 ## اعتبارسنجی موردنیاز
-1. **CI آخرین commit:** format، clippy، test، release build و smoke test باید روی آخرین SHA سبز شوند.
+1. **CI آخرین commit:** format، clippy، test و release build در SHA قبلی سبز شده‌اند؛ پس از آخرین تغییرات builder/cache، اجرای جدید CI باید آخرین SHA را تأیید کند.
 2. **Vespa واقعی:** deploy application package، feed، delete، BM25/vector/hybrid و readiness باید با سرویس اجراشده تأیید شوند.
 3. **PostgreSQL:** آزمون یکپارچهٔ schema، queue leasing، outbox و backup/restore روی PostgreSQL واقعی.
-4. **Ranking:** authority graph و duplicate suppression باید end-to-end متصل و با ablation سنجیده شوند.
+4. **Ranking:** content spam/quality، host trust، direct inbound authority، freshness و duplicate suppression به مسیر Page/Media وصل شده‌اند؛ PageRank/graph propagation، diagnostics و ablation هنوز باید تکمیل شوند.
 5. **Crawl throughput:** parallelism کنترل‌شده و backpressure نیازمند benchmark است.
 6. **Persian quality:** query set برچسب‌خورده و مستقل برای nDCG/MRR/hit@10 لازم است.
 7. **Reliability:** restart/crash tests، backup/restore عملی و ۷۲ ساعت soak روی VPS لازم است.
