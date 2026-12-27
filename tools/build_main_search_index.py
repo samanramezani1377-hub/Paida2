@@ -672,6 +672,13 @@ def main():
             "ranking_signals": ["page_spam", "site_spam", "page_quality", "site_quality",
                 "trusted", "spam_signals", "inbound_sites", "authority_multiplier", "pagerank",
                 "availability", "anchor_text", "domain", "surface_forms"],
+            "judge_schema_version": 1,
+            "ranking_profiles": [
+                "default", "hybrid", "bm25_only", "bm25_pagerank",
+                "hybrid_no_pagerank", "hybrid_full_no_pagerank",
+                "hybrid_full_no_spam", "hybrid_full_no_quality",
+                "hybrid_full_no_trust", "hybrid_full",
+            ],
             "spam_signal_codes": {
                 "1": "short_content", "2": "repetition", "3": "link_heavy",
                 "4": "title_stuffing", "5": "known_spam_host",
