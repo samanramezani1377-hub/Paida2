@@ -139,9 +139,48 @@ jobs:
           path: |
             ${{ runner.temp }}/paida2-main-index/vespa-var
             ${{ runner.temp }}/index-state.json
-          key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', '.github/workflows/build-main-search-index.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+            ${{ runner.temp }}/pagerank.json
+          key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/workflows/build-main-search-index.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', '.github/workflows/build-main-search-index.yml') }}-
+      - name: Build or reuse local host PageRank projection
+        run: |
+          set -euo pipefail
+          pagerank_file="$RUNNER_TEMP/pagerank.json"
+          if [[ ! -s "$pagerank_file" ]]; then
+            python3 tools/build_host_pagerank.py \
+              --database-url "$PAIDA_DATABASE_URL" \
+              --output "$pagerank_file" \
+              --work-db "$RUNNER_TEMP/pagerank-work.sqlite"
+            rm -f "$RUNNER_TEMP/pagerank-work.sqlite"
+          else
+            echo "Reusing snapshot-scoped PageRank projection from Actions cache."
+          fi
+          python3 - "$pagerank_file" <<'PY'
+          import json,sys
+          data=json.load(open(sys.argv[1],encoding="utf-8"))
+          assert data.get("algorithm") == "host-pagerank-v1"
+          assert int(data.get("node_count",0)) > 0 and int(data.get("edge_count",0)) > 0
+          assert data.get("scores") and all(0.0 <= float(v) <= 1.0 for v in data["scores"].values())
+          print("PageRank verified:", {k:v for k,v in data.items() if k != "scores"})
+          PY
+      - name: Check minimum runner resources before Vespa startup
+        run: |
+          set -euo pipefail
+          free -h
+          df -h / "$RUNNER_TEMP"
+          available_bytes=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -n 1 | tr -d ' ')
+          available_memory_kb=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)
+          minimum_disk=$((3 * 1024 * 1024 * 1024))
+          minimum_memory_kb=$((2 * 1024 * 1024))
+          if (( available_bytes < minimum_disk )); then
+            echo "Insufficient disk space before Vespa/indexing: available=\$available_bytes required=\$minimum_disk bytes." >&2
+            exit 1
+          fi
+          if (( available_memory_kb < minimum_memory_kb )); then
+            echo "Insufficient available memory before Vespa/indexing: available=\${available_memory_kb}KiB required=\${minimum_memory_kb}KiB." >&2
+            exit 1
+          fi
       - name: Start Vespa and E5 inference
         run: |
           set -Eeuo pipefail
