@@ -235,7 +235,7 @@ def embed_batch(endpoint, texts):
     started = time.monotonic()
     response = requests.post(
         f"{endpoint.rstrip('/')}/embed",
-        json={"inputs": [f"passage: {text}" for text in texts]},
+        json={"inputs": [f"passage: {text}" for text in texts], "truncate": True},
         timeout=180,
     )
     response.raise_for_status()
@@ -248,13 +248,27 @@ def embed_batch(endpoint, texts):
     return vectors, time.monotonic() - started
 
 
+RETRY_STATUSES = {429, 500, 502, 503, 504, 507}
+FEED_ATTEMPTS = 6
+
+
 def feed_one(vespa_url, doc_id, document):
-    response = requests.put(
-        f"{vespa_url.rstrip('/')}/document/v1/paida/paida/docid/{doc_id}",
-        json=document,
-        timeout=180,
-    )
-    response.raise_for_status()
+    url = f"{vespa_url.rstrip('/')}/document/v1/paida/paida/docid/{doc_id}"
+    for attempt in range(1, FEED_ATTEMPTS + 1):
+        try:
+            response = requests.put(url, json=document, timeout=180)
+        except (requests.ConnectionError, requests.Timeout):
+            if attempt == FEED_ATTEMPTS:
+                raise
+        else:
+            if response.ok:
+                return
+            if response.status_code not in RETRY_STATUSES or attempt == FEED_ATTEMPTS:
+                raise RuntimeError(
+                    f"Vespa rejected document {doc_id}: HTTP {response.status_code}: "
+                    f"{response.text[:2000]}"
+                )
+        time.sleep(min(2 ** attempt, 30))
 
 
 def page_document(row, body, embedding, pagerank=0.0):
@@ -280,7 +294,7 @@ def page_document(row, body, embedding, pagerank=0.0):
         "body_preview": body[:5_000],
         "anchor": index_stem_text(anchor_text or ""),
         "anchor_surface": surface_text(anchor_text or ""),
-        "language": "fa" if any("\\u0600" <= ch <= "\\u06ff" for ch in body[:2000]) else "und",
+        "language": "fa" if any("\u0600" <= ch <= "\u06ff" for ch in body[:2000]) else "und",
         "fetched_at": int(fetched_at or 0),
         "quality": max(0.0, min(1.0, float(50.0 if quality is None else quality) / 100.0)),
         "spam_risk": max(0.0, min(1.0, float(spam or 0) / 100.0)),
@@ -416,7 +430,7 @@ def media_document(kind, media_url, page_url, host, title, description,
         "description": index_stem_text(description),
         "description_surface": surface_text(description), "description_display": description,
         "body": "", "body_surface": "", "body_preview": "", "anchor": "", "anchor_surface": "",
-        "language": "fa" if any("\\u0600" <= ch <= "\\u06ff" for ch in title + description) else "und",
+        "language": "fa" if any("\u0600" <= ch <= "\u06ff" for ch in title + description) else "und",
         "page_url": page_url, "media_type": kind, "active": True,
         "quality": max(0.0, min(1.0, float(page_quality or 0) / 100.0)),
         "spam_risk": max(0.0, min(1.0, float(page_spam or 0) / 100.0)),

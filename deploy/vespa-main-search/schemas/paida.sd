@@ -186,17 +186,24 @@ schema paida {
         }
     }
 
+    fieldset default {
+        fields: title, title_surface, description, description_surface, body, body_surface, anchor, anchor_surface, domain, domain_surface, domain_exact
+    }
+
     # Paida 1 lexical field weights: title 3, description 1.5, body 1,
     # anchors 2, domain 1.5, exact domain 12. Query-time phrase boosts and
     # freshness are applied by the Paida2 query layer.
     rank-profile default {
+        inputs {
+            query(q_embedding) tensor<float>(x[384])
+        }
         first-phase {
             expression: bm25(title) * 3.0 + bm25(description) * 1.5
                 + bm25(body) + bm25(anchor) * 2.0
                 + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
                 + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
                 + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
-                + bm25(domain_surface) * 2.25 + pagerank * 2.0
+                + bm25(domain_surface) * 2.25 + attribute(pagerank) * 2.0
         }
     }
 
@@ -215,10 +222,9 @@ schema paida {
                             + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
                             + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
                             + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
-                            + bm25(domain_surface) * 2.25 + pagerank * 2.0 }
+                            + bm25(domain_surface) * 2.25 + attribute(pagerank) * 2.0 }
     }
     rank-profile hybrid_no_pagerank inherits default {
-        inputs { query(q_embedding) tensor<float>(x[384]) }
         first-phase { expression: bm25(title) * 3.0 + bm25(description) * 1.5
                             + bm25(body) + bm25(anchor) * 2.0
                             + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
@@ -228,7 +234,6 @@ schema paida {
                             + closeness(field, embedding) * 2.0 }
     }
     rank-profile hybrid_full_no_pagerank inherits default {
-        inputs { query(q_embedding) tensor<float>(x[384]) }
         first-phase {
             expression: (bm25(title) * 3.0 + bm25(description) * 1.5
                                 + bm25(body) + bm25(anchor) * 2.0
@@ -236,13 +241,12 @@ schema paida {
                                 + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
                                 + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
                                 + bm25(domain_surface) * 2.25
-                                + closeness(field, embedding) * 2.0) * spam_penalty_factor * quality_factor
+                                + closeness(field, embedding) * 2.0) * attribute(spam_penalty_factor) * attribute(quality_factor)
                 + if(attribute(trusted), 0.25, 0.0)
-                - attribute(site_distrust) * 0.002 + authority * 0.25
+                - attribute(site_distrust) * 0.002 + attribute(authority) * 0.25
         }
     }
     rank-profile hybrid_full_no_spam inherits default {
-        inputs { query(q_embedding) tensor<float>(x[384]) }
         first-phase {
             expression: (bm25(title) * 3.0 + bm25(description) * 1.5
                                 + bm25(body) + bm25(anchor) * 2.0
@@ -250,13 +254,12 @@ schema paida {
                                 + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
                                 + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
                                 + bm25(domain_surface) * 2.25
-                                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * quality_factor
+                                + closeness(field, embedding) * 2.0 + attribute(pagerank) * 2.0) * attribute(quality_factor)
                 + if(attribute(trusted), 0.25, 0.0)
-                - attribute(site_distrust) * 0.002 + authority * 0.25
+                - attribute(site_distrust) * 0.002 + attribute(authority) * 0.25
         }
     }
     rank-profile hybrid_full_no_quality inherits default {
-        inputs { query(q_embedding) tensor<float>(x[384]) }
         first-phase {
             expression: (bm25(title) * 3.0 + bm25(description) * 1.5
                                 + bm25(body) + bm25(anchor) * 2.0
@@ -264,13 +267,12 @@ schema paida {
                                 + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
                                 + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
                                 + bm25(domain_surface) * 2.25
-                                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * spam_penalty_factor
+                                + closeness(field, embedding) * 2.0 + attribute(pagerank) * 2.0) * attribute(spam_penalty_factor)
                 + if(attribute(trusted), 0.25, 0.0)
-                - attribute(site_distrust) * 0.002 + authority * 0.25
+                - attribute(site_distrust) * 0.002 + attribute(authority) * 0.25
         }
     }
     rank-profile hybrid_full_no_trust inherits default {
-        inputs { query(q_embedding) tensor<float>(x[384]) }
         first-phase {
             expression: (bm25(title) * 3.0 + bm25(description) * 1.5
                                 + bm25(body) + bm25(anchor) * 2.0
@@ -278,12 +280,11 @@ schema paida {
                                 + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
                                 + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
                                 + bm25(domain_surface) * 2.25
-                                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * spam_penalty_factor * quality_factor
-                + authority * 0.25
+                                + closeness(field, embedding) * 2.0 + attribute(pagerank) * 2.0) * attribute(spam_penalty_factor) * attribute(quality_factor)
+                + attribute(authority) * 0.25
         }
     }
     rank-profile hybrid_full_no_authority inherits default {
-        inputs { query(q_embedding) tensor<float>(x[384]) }
         first-phase {
             expression: (bm25(title) * 3.0 + bm25(description) * 1.5
                 + bm25(body) + bm25(anchor) * 2.0
@@ -291,13 +292,12 @@ schema paida {
                 + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
                 + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
                 + bm25(domain_surface) * 2.25
-                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * spam_penalty_factor * quality_factor
+                + closeness(field, embedding) * 2.0 + attribute(pagerank) * 2.0) * attribute(spam_penalty_factor) * attribute(quality_factor)
                 + if(attribute(trusted), 0.25, 0.0)
                 - attribute(site_distrust) * 0.002
         }
     }
     rank-profile hybrid_full inherits default {
-        inputs { query(q_embedding) tensor<float>(x[384]) }
         first-phase {
             expression: (bm25(title) * 3.0 + bm25(description) * 1.5
                                 + bm25(body) + bm25(anchor) * 2.0
@@ -305,23 +305,20 @@ schema paida {
                                 + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
                                 + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
                                 + bm25(domain_surface) * 2.25
-                                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * spam_penalty_factor * quality_factor
+                                + closeness(field, embedding) * 2.0 + attribute(pagerank) * 2.0) * attribute(spam_penalty_factor) * attribute(quality_factor)
                 + if(attribute(trusted), 0.25, 0.0)
-                - attribute(site_distrust) * 0.002 + authority * 0.25
+                - attribute(site_distrust) * 0.002 + attribute(authority) * 0.25
         }
     }
 
     rank-profile hybrid inherits default {
-        inputs {
-            query(q_embedding) tensor<float>(x[384])
-        }
         first-phase {
             expression: bm25(title) * 3.0 + bm25(description) * 1.5
                 + bm25(body) + bm25(anchor) * 2.0
                 + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
                 + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
                 + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
-                + bm25(domain_surface) * 2.25 + pagerank * 2.0
+                + bm25(domain_surface) * 2.25 + attribute(pagerank) * 2.0
                 + closeness(field, embedding) * 2.0
         }
     }

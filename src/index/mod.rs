@@ -262,7 +262,7 @@ impl SearchIndex {
             "doc_type contains \"page\""
         };
         let host_filter = if site_filter.is_some() {
-            " AND (host == @site OR host matches @site_regex)"
+            " AND (host contains @site OR host matches @site_regex)"
         } else {
             ""
         };
@@ -664,7 +664,7 @@ impl SearchIndex {
             let response = self
                 .client
                 .post(format!("{}/embed", self.embedding_url))
-                .json(&json!({"inputs": batch}))
+                .json(&json!({"inputs": batch, "truncate": true}))
                 .send()
                 .await
                 .context("embedding request failed")?
@@ -812,6 +812,7 @@ fn page_document(page: &PendingPage, embedding: &[f32]) -> Value {
         "availability": "unchecked",
         "availability_checked_at": 0,
         "inbound_sites": page.inbound_sites as i64,
+        "pagerank": 0.0,
         "authority": ((authority_multiplier - 1.0) / 0.6).clamp(0.0, 1.0),
         "authority_multiplier": authority_multiplier,
         "spam_rank_factor": spam_factor,
@@ -890,6 +891,7 @@ fn media_document(item: &PendingMedia, embedding: &[f32]) -> Value {
         "availability": "unchecked",
         "availability_checked_at": 0,
         "inbound_sites": item.inbound_sites as i64,
+        "pagerank": 0.0,
         "authority": ((authority_multiplier - 1.0) / 0.6).clamp(0.0, 1.0),
         "authority_multiplier": authority_multiplier,
         "spam_rank_factor": spam_factor,

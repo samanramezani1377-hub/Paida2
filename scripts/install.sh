@@ -19,7 +19,7 @@ done
 docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is required."
 [[ "$(uname -s)" == "Linux" ]] || die "Only Linux is supported."
 [[ "$(uname -m)" == "x86_64" ]] || die "This release currently targets Linux x86_64 only."
-[[ -d "${ROOT_DIR}/deploy/vespa" ]] || die "Run this installer from a Paida2 checkout."
+[[ -d "${ROOT_DIR}/deploy/vespa-main-search" ]] || die "Run this installer from a Paida2 checkout."
 
 if ! id paida >/dev/null 2>&1; then
   useradd --system --home-dir "${DATA_DIR}" --shell /usr/sbin/nologin paida

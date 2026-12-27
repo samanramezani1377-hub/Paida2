@@ -87,3 +87,34 @@ jobs:
 
       - name: Test Persian Judge and snapshot migration/import
         run: python3 -m unittest discover -s tools -p 'test_*.py'
+
+  vespa:
+    name: Vespa application (deploy, feed, query)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Python dependencies
+        run: python3 -m pip install "psycopg[binary]==3.2.*" "zstandard>=0.23,<1" "requests>=2.31,<3"
+      - name: Deploy the real application package and query it
+        run: |
+          set -euo pipefail
+          trap 'docker logs --tail 200 vespa || true' ERR
+          wait_for() {
+            for _ in $(seq 1 90); do
+              curl -fsS --max-time 5 "$1" >/dev/null 2>&1 && return 0
+              sleep 5
+            done
+            echo "Timed out waiting for $1" >&2
+            return 1
+          }
+          docker run -d --name vespa --hostname vespa --privileged --ulimit nofile=65535:65535 -p 8080:8080 -p 19071:19071 vespaengine/vespa:8.763.13
+          wait_for http://127.0.0.1:19071/state/v1/health
+          (cd deploy/vespa-main-search && zip -qr "$RUNNER_TEMP/app.zip" .)
+          status=$(curl -sS -o "$RUNNER_TEMP/deploy.json" -w '%{http_code}' -H "Content-Type: application/zip" \
+            --data-binary @"$RUNNER_TEMP/app.zip" http://127.0.0.1:19071/application/v2/tenant/default/prepareandactivate)
+          cat "$RUNNER_TEMP/deploy.json"
+          [[ "$status" == 2* ]]
+          wait_for http://127.0.0.1:8080/state/v1/health
+          sleep 10
+          python3 tools/vespa_smoke.py

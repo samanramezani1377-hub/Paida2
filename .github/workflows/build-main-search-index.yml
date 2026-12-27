@@ -57,7 +57,7 @@ jobs:
             ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-
       - name: Restore or save immutable source-dump cache
         id: source-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             ${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
@@ -80,6 +80,15 @@ jobs:
           stat -c '%n %s bytes' "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump"
           du -sh "$RUNNER_TEMP/snapshot"
           df -h / "$RUNNER_TEMP"
+      - name: Save source-dump cache
+        if: steps.source-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
+            ${{ runner.temp }}/snapshot/snapshot-id.txt
+          key: ${{ steps.source-cache.outputs.cache-primary-key }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -161,7 +170,7 @@ jobs:
           fi
       - name: Restore reusable host PageRank projection
         id: pagerank-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/pagerank.json
           key: ${{ runner.os }}-paida2-pagerank-${{ steps.database.outputs.name }}-${{ steps.snapshot.outputs.id }}-${{ hashFiles('tools/build_host_pagerank.py') }}
@@ -187,6 +196,13 @@ jobs:
           assert data.get("scores") and all(0.0 <= float(v) <= 1.0 for v in data["scores"].values())
           print("PageRank verified:", {k:v for k,v in data.items() if k != "scores"})
           PY
+      - name: Save host PageRank projection
+        if: steps.pagerank-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/pagerank.json
+          key: ${{ steps.pagerank-cache.outputs.cache-primary-key }}
       - name: Check minimum runner resources before Vespa startup
         run: |
           set -euo pipefail
@@ -385,7 +401,7 @@ jobs:
           (journalctl -u docker --no-pager -n 1000 || true) > "$out/docker-journal.txt" 2>&1
           (dmesg -T 2>/dev/null | tail -n 1000 || true) > "$out/kernel-messages.txt"
           if [[ -d "$RUNNER_TEMP/snapshot" ]]; then
-            find "$RUNNER_TEMP/snapshot" -maxdepth 2 -type f -printf '%p %s bytes\\n' > "$out/snapshot-files.txt" 2>&1
+            find "$RUNNER_TEMP/snapshot" -maxdepth 2 -type f -printf '%p %s bytes\n' > "$out/snapshot-files.txt" 2>&1
             for f in index-manifest.json snapshot-id.txt; do
               [[ ! -f "$RUNNER_TEMP/snapshot/$f" ]] || cp "$RUNNER_TEMP/snapshot/$f" "$out/"
             done
@@ -397,7 +413,7 @@ jobs:
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: paida2-main-search-index-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.run_attempt }}
+          name: paida2-main-search-index-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/paida2-failure-diagnostics/
           if-no-files-found: warn
           compression-level: 6
@@ -428,7 +444,7 @@ jobs:
         run: |
           set -euo pipefail
           size=0
-          if [[ -d "$RUNNER_TEMP/paida2-main-index/vespa-var" ]]; then
+          if [[ -d "$RUNNER_TEMP/paida2-main-index/vespa-var" && -s "$RUNNER_TEMP/index-state.json" ]]; then
             size=$(du -sb "$RUNNER_TEMP/paida2-main-index/vespa-var" "$RUNNER_TEMP/index-state.json" 2>/dev/null | awk '{sum += $1} END {print sum+0}')
           fi
           if [[ "${{ steps.cleanup.outputs.vespa_clean }}" == "true" ]] && (( size > 0 && size <= 6442450944 )) && [[ -s "$RUNNER_TEMP/index-state.json" ]]; then
@@ -452,6 +468,7 @@ jobs:
           set -euo pipefail
           size=0
           if [[ -d "$RUNNER_TEMP/postgres-data" ]]; then size=$(du -sb "$RUNNER_TEMP/postgres-data" | awk '{print $1+0}'); fi
+          echo "PostgreSQL checkpoint: size=$size clean=${{ steps.cleanup.outputs.pg_clean }}"
           if [[ "${{ steps.cleanup.outputs.pg_clean }}" == "true" ]] && (( size > 0 && size <= 6442450944 )) && [[ -s "$RUNNER_TEMP/postgres-data/19/docker/PG_VERSION" ]]; then
             echo "cacheable=true" >> "$GITHUB_OUTPUT"
           else
