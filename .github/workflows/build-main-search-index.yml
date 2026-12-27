@@ -55,9 +55,9 @@ jobs:
           key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-${{ github.run_id }}
           restore-keys: |
             ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-
-      - name: Restore immutable source-dump cache
+      - name: Restore or save immutable source-dump cache
         id: source-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache@v4
         with:
           path: |
             ${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
