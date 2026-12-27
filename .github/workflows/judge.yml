@@ -213,26 +213,6 @@ jobs:
           python3 -m pip install "psycopg[binary]==3.2.*" zstandard requests sentence-transformers
           python3 -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 
-      - name: Restore previous judged report/checkpoint
-        id: previous
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          artifact="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | \
-            jq -c '[.artifacts[] | select(.name=="paida2-judged-report" and .expired==false)] | sort_by(.created_at) | last')"
-          if [[ -n "$artifact" && "$artifact" != "null" ]]; then
-            echo "run_id=$(jq -r '.workflow_run.id' <<<"$artifact")" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Download previous judged scores
-        if: steps.previous.outputs.run_id != ''
-        uses: actions/download-artifact@v4
-        with:
-          name: paida2-judged-report
-          run-id: ${{ steps.previous.outputs.run_id }}
-          github-token: ${{ github.token }}
-          path: previous
-
       - name: Restore snapshot-scoped Judge score cache
         run: |
           set -euo pipefail
