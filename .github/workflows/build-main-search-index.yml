@@ -164,7 +164,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/pagerank.json
-          key: ${{ runner.os }}-paida2-pagerank-${{ steps.database.outputs.name }}-${{ hashFiles('tools/build_host_pagerank.py') }}
+          key: ${{ runner.os }}-paida2-pagerank-${{ steps.database.outputs.name }}-${{ steps.snapshot.outputs.id }}-${{ hashFiles('tools/build_host_pagerank.py') }}
       - name: Build or reuse local host PageRank projection
         run: |
           set -euo pipefail
