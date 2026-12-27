@@ -96,7 +96,7 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("source_is_durable", workflow)
         self.assertIn("cache_name", workflow)
         self.assertLess(workflow.index("Preserve imported source dataset"), workflow.index("Start reusable PostgreSQL snapshot database"))
-        self.assertLess(workflow.index("Preserve imported source dataset"), workflow.index("Find latest resumable Vespa checkpoint artifact"))
+        self.assertLess(workflow.index("Preserve imported source dataset"), workflow.index("Automatically select the newest resumable or completed index artifact"))
         self.assertIn("retention-days: 90", workflow)
         self.assertIn("complete_name", workflow)
         self.assertIn("CHECKPOINT_KIND", workflow)
