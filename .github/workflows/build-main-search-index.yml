@@ -59,7 +59,9 @@ jobs:
         id: source-cache
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/snapshot
+          path: |
+            ${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
+            ${{ runner.temp }}/snapshot/snapshot-id.txt
           key: ${{ runner.os }}-paida2-source-${{ steps.database.outputs.name }}
       - name: Download PostgreSQL handoff only on source-cache miss
         if: steps.source-cache.outputs.cache-hit != 'true'
@@ -78,7 +80,6 @@ jobs:
           stat -c '%n %s bytes' "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump"
           du -sh "$RUNNER_TEMP/snapshot"
           df -h / "$RUNNER_TEMP"
-      - uses: actions/setup-python@v5
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -132,7 +133,6 @@ jobs:
           echo "::add-mask::$password"
           echo "PAIDA_DATABASE_URL=postgresql://paida_search_index_reader:$password@127.0.0.1:5432/paida2_search_index" >> "$GITHUB_ENV"
           PAIDA_DATABASE_URL="postgresql://paida_search_index_reader:$password@127.0.0.1:5432/paida2_search_index" python3 tools/verify_search_index_reader.py
-      - name: Restore or checkpoint reusable main search-index state
       - name: Restore or checkpoint reusable main search-index state
         uses: actions/cache@v4
         with:
@@ -263,7 +263,7 @@ jobs:
           docker stop --time 180 paida2-main-vespa
           tar --zstd -cf "$RUNNER_TEMP/snapshot/vespa-index.tar.zst" -C "$RUNNER_TEMP/paida2-main-index/vespa-var" .
           # Keep the existing Judge bundle filename, but the bytes come from the DB artifact.
-          mv "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump" "$RUNNER_TEMP/snapshot/source-dataset.dump"
+          ln "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump" "$RUNNER_TEMP/snapshot/source-dataset.dump"
           rm -f "$RUNNER_TEMP/snapshot/source-artifacts.json" "$RUNNER_TEMP/snapshot/extracted-manifest.json"
           tar --zstd -tf "$RUNNER_TEMP/snapshot/vespa-index.tar.zst" >/dev/null
           cd "$RUNNER_TEMP/snapshot"
@@ -275,7 +275,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: paida2-main-search-index-${{ steps.final.outputs.id }}
-          path: ${{ runner.temp }}/snapshot
+          path: |
+            ${{ runner.temp }}/snapshot/**
+            !${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
           if-no-files-found: error
           compression-level: 0
           retention-days: 90
