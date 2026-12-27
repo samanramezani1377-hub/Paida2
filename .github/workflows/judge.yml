@@ -254,6 +254,7 @@ jobs:
             --vespa-url "$PAIDA_VESPA_URL" \
             --embedding-url "$PAIDA_EMBEDDING_URL" \
             --expected-snapshot-id "$EXPECTED_SNAPSHOT_ID" \
+            --index-manifest "\${{ steps.files.outputs.path }}/index-manifest.json" \
             --checkpoint "$SNAPSHOT_STORE/judge-cache/$EXPECTED_SNAPSHOT_ID/retrieval-checkpoint.json" \
             --queries queries/judge.tsv
 
