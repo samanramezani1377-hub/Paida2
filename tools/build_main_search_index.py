@@ -126,9 +126,9 @@ def _unit_percent(value, default=50.0):
 
 
 def legacy_spam_components(host, page_spam, site_spam, page_quality,
-                           site_quality, trusted=False):
+                           site_quality, trusted=False, trust_override=True):
     effective_page_spam = 95.0 if page_spam is None and is_spam_host(host) else (page_spam or 0.0)
-    effective_site_spam = 0.0 if trusted else (site_spam or 0.0)
+    effective_site_spam = 0.0 if trusted and trust_override else (site_spam or 0.0)
     spam = (1.0 - 0.9 * _unit_percent(effective_page_spam, 0.0) ** 2) * (
         1.0 - 0.5 * _unit_percent(effective_site_spam, 0.0)
     )
@@ -156,7 +156,8 @@ def ranking_fields(host, page_spam, page_quality, site_spam, site_quality,
                    pagerank=0.0):
     authority = legacy_authority_multiplier(inbound_sites)
     spam_penalty_factor, quality_factor = legacy_spam_components(
-        host, page_spam, site_spam, page_quality, site_quality, trusted
+        host, page_spam, site_spam, page_quality, site_quality, trusted,
+        trust_override=False,
     )
     return {
         "page_spam": float(page_spam or 0.0) / 100.0,
