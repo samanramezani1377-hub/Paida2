@@ -599,7 +599,7 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
     def feed_ready(rows, future):
         nonlocal processed, last_key
         vectors, embed_elapsed = future.result()
-        metrics["embedding_seconds"] += embed_elapsed
+
         feed_documents = []
         for row, vector in zip(rows, vectors):
             ranking = tuple(row[9:22])
