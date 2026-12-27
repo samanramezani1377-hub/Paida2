@@ -19,6 +19,7 @@ TOP = 50
 QUERY_WORKERS = 12
 EMBED_WORKERS = 4
 EMBED_BATCH = 32
+EXCERPT_WORKERS = 4
 VARIANTS = (
     "bm25_only",
     "bm25_pagerank",
@@ -123,18 +124,22 @@ def search_variant(endpoint, query, vector, variant):
     return hits, (time.monotonic() - started) * 1000
 
 
-def fetch_excerpts(conn, urls):
+def fetch_excerpts(database_url, urls):
     if not urls:
         return {}
+    import psycopg
     import zstandard
-    decompressor = zstandard.ZstdDecompressor()
-    excerpts = {}
     unique = list(dict.fromkeys(urls))
-    for start in range(0, len(unique), 1000):
-        batch = unique[start:start + 1000]
-        rows = conn.execute("""
-            SELECT url,body_z FROM judge_snapshot.pages WHERE url = ANY(%s)
-        """, (batch,)).fetchall()
+    batches = [unique[i:i + 1000] for i in range(0, len(unique), 1000)]
+
+    def load_batch(batch):
+        decompressor = zstandard.ZstdDecompressor()
+        with psycopg.connect(database_url) as read_conn:
+            read_conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+            rows = read_conn.execute("""
+                SELECT url,body_z FROM judge_snapshot.pages WHERE url = ANY(%s)
+            """, (batch,)).fetchall()
+        excerpts = {}
         for url, body_z in rows:
             text = ""
             if body_z:
@@ -143,11 +148,18 @@ def fetch_excerpts(conn, urls):
                         text = reader.read(900).decode("utf-8", "replace")
                 except Exception:
                     text = ""
-            excerpts[url] = text[:900]
-        print(f"loaded excerpts for {min(start + len(batch), len(unique))}/{len(unique)} unique URLs",
-              flush=True)
-    return excerpts
+            excerpts[url] = text
+        return excerpts
 
+    excerpts = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=EXCERPT_WORKERS) as pool:
+        futures = {pool.submit(load_batch, batch): batch for batch in batches}
+        completed = 0
+        for future in concurrent.futures.as_completed(futures):
+            excerpts.update(future.result())
+            completed += len(futures[future])
+            print(f"loaded excerpts for {completed}/{len(unique)} unique URLs", flush=True)
+    return excerpts
 
 def atomic_json(path, payload):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -276,7 +288,7 @@ def main():
             for hit in row["variants"][variant]["hits"]
         ]
         excerpt_started = time.monotonic()
-        excerpts = fetch_excerpts(conn, all_urls)
+        excerpts = fetch_excerpts(args.database_url, all_urls)
         excerpt_seconds = time.monotonic() - excerpt_started
         snapshot_data = {
             "snapshot_id": snapshot_id,
@@ -304,6 +316,7 @@ def main():
                 "query_workers": QUERY_WORKERS,
                 "embedding_workers": EMBED_WORKERS,
                 "embedding_batch_size": EMBED_BATCH,
+                "excerpt_workers": EXCERPT_WORKERS,
             },
         }
 
