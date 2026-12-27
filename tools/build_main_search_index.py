@@ -621,6 +621,7 @@ def main():
             "snapshot_id": snapshot[0],
             "index_kind": "paida2-main-search",
             "index_format_version": 1,
+            "build_fingerprint": INDEX_BUILD_FINGERPRINT,
             "built_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "page_documents_fed": pages,
             "image_documents_fed": images,
@@ -641,6 +642,11 @@ def main():
             "ranking_signals": ["page_spam", "site_spam", "page_quality", "site_quality",
                 "trusted", "spam_signals", "inbound_sites", "authority_multiplier",
                 "availability", "anchor_text", "domain", "surface_forms"],
+            "spam_signal_codes": {
+                "1": "short_content", "2": "repetition", "3": "link_heavy",
+                "4": "title_stuffing", "5": "known_spam_host",
+            },
+            "known_spam_host_page_spam_floor": 0.98,
             "ranking_config": {
                 "lexical_field_weights": {
                     "title": 3.0, "description": 1.5, "body": 1.0,
