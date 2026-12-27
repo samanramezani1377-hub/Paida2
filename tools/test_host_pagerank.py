@@ -73,13 +73,16 @@ class HostPageRankTests(unittest.TestCase):
         low_spam = f"pagerank-lowspam-{token}.example"
         spammy = f"pagerank-spammy-{token}.example"
         excluded = f"pagerank-backlink-{token}.example"
-        targets = [f"pagerank-target-{token}-{i}.example" for i in range(4)]
+        untrusted = f"pagerank-untrusted-{token}.example"
+        targets = [f"pagerank-target-{token}-{i}.example" for i in range(6)]
         now = int(time.time())
         fixtures = [
             (trusted, targets[0]),
             (low_spam, targets[1]),
             (spammy, targets[2]),
             (excluded, targets[3]),
+            (untrusted, targets[4]),
+            (low_spam, targets[5]),
             (f"www.{trusted}", f"www.{targets[0]}"),
         ]
         with psycopg.connect(os.environ["PAIDA_TEST_DATABASE_URL"]) as conn:
@@ -95,12 +98,13 @@ class HostPageRankTests(unittest.TestCase):
                               (%s,10,80,10,0,0,0)""",
                     (low_spam, spammy, excluded),
                 )
-                for source, target in fixtures:
+                for index, (source, target) in enumerate(fixtures):
                     pair_hash = hashlib.sha256((source + "|" + target).encode()).digest()
+                    last_seen = now - 15552000 - 3600 if index == 5 else now
                     conn.execute(
                         """INSERT INTO judge_snapshot.host_links
                            (source,target,last_seen,pair_hash) VALUES (%s,%s,%s,%s)""",
-                        (source, target, now, pair_hash),
+                        (source, target, last_seen, pair_hash),
                     )
                 rows = list(source_edges(conn))
                 with tempfile.TemporaryDirectory() as directory:
@@ -111,12 +115,14 @@ class HostPageRankTests(unittest.TestCase):
                 self.assertIn((low_spam, targets[1]), rows)
                 self.assertNotIn((spammy, targets[2]), rows)
                 self.assertNotIn((excluded, targets[3]), rows)
+                self.assertNotIn((untrusted, targets[4]), rows)
+                self.assertNotIn((low_spam, targets[5]), rows)  # outside six-month lookback
                 self.assertEqual(result["edge_count"], 2)
                 self.assertEqual(result["node_count"], 4)
                 # Keep the shared CI database clean after this integration test.
                 conn.execute(
                     "DELETE FROM judge_snapshot.host_links WHERE source = ANY(%s)",
-                    ([source for source, _ in fixtures],),
+                    (list({source for source, _ in fixtures}),),
                 )
                 conn.execute(
                     "DELETE FROM judge_snapshot.trusted_hosts WHERE host = %s",
@@ -126,6 +132,41 @@ class HostPageRankTests(unittest.TestCase):
                     "DELETE FROM judge_snapshot.site_ratings WHERE host = ANY(%s)",
                     ([low_spam, spammy, excluded],),
                 )
+
+    def test_invalid_damping_values_are_rejected(self):
+        for damping in (0.0, 1.0, -0.1, 1.1, float("nan"), float("inf")):
+            with self.subTest(damping=damping), tempfile.TemporaryDirectory() as directory:
+                with self.assertRaisesRegex(ValueError, "damping"):
+                    compute_pagerank(
+                        Path(directory) / "invalid.sqlite",
+                        [("a.example", "b.example")],
+                        damping=damping,
+                    )
+
+    def test_duplicate_www_aliases_and_self_links_are_normalized_and_deduplicated(self):
+        edges = [
+            ("WWW.Example.IR.", "target.ir"),
+            ("example.ir", "TARGET.IR."),
+            ("target.ir", "target.ir"),
+            ("target.ir", "www.target.ir"),
+            ("other.ir", "target.ir"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            result = compute_pagerank(Path(directory) / "normalized.sqlite", edges, iterations=40)
+        self.assertEqual(result["edge_count"], 2)
+        self.assertEqual(result["node_count"], 3)
+        self.assertEqual(set(result["scores"]), {"example.ir", "target.ir", "other.ir"})
+        self.assertAlmostEqual(max(result["scores"].values()), 1.0, places=12)
+
+    def test_iteration_limit_is_respected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = compute_pagerank(
+                Path(directory) / "bounded.sqlite",
+                [("a.example", "b.example"), ("b.example", "c.example")],
+                iterations=1,
+                tolerance=0.0,
+            )
+        self.assertEqual(result["iterations"], 1)
 
     def test_empty_graph_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
