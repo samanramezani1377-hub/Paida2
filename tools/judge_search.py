@@ -346,7 +346,7 @@ def main():
             "unique_candidate_urls": len(set(all_urls)),
             "resumed_query_count": len(queries) - len(missing_rows),
             "excerpt_count": len(excerpts),
-            "excerpt_cache_reused_count": len(all_urls) - len(missing_excerpt_urls),
+            "excerpt_cache_reused_count": len(set(all_urls)) - len(missing_excerpt_urls),
             "stage_timings_seconds": {
                 "embedding": round(embedding_seconds, 2),
                 "parallel_retrieval": round(retrieval_seconds, 2),
