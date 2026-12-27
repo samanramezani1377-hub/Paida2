@@ -17,6 +17,10 @@ class MainSearchBundleValidationTests(unittest.TestCase):
         (root / "BUNDLE_README.md").write_text("restore guide", encoding="utf-8")
         manifest = {
             "snapshot_id": "snapshot-a",
+            "build_status": "complete",
+            "all_phases_completed": True,
+            "final_checkpoint_sequence": 7,
+            "source_document_counts": {"pages": 10, "images": 4, "videos": 2},
             "index_build_fingerprint": "fingerprint-a",
             "page_documents_fed": 10,
             "image_documents_fed": 4,
