@@ -1,0 +1,79 @@
+name: Preserve Paida2 Source Dataset
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: Import Snapshot run ID whose 3-day source artifact must be preserved
+        required: true
+        default: "51974442698"
+        type: string
+permissions:
+  actions: write
+  contents: read
+jobs:
+  preserve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Validate source artifact exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid Import run ID." >&2; exit 1; }
+          artifact_name="paida2-judge-database-$SOURCE_RUN_ID"
+          artifact_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID/artifacts" \
+            --jq --arg name "$artifact_name" '.artifacts[] | select(.name == $name and .expired == false) | .id' | head -n1)
+          [[ -n "$artifact_id" ]] || { echo "The original 3-day source artifact is missing or expired: $artifact_name" >&2; exit 1; }
+          echo "artifact_name=$artifact_name" >> "$GITHUB_ENV"
+          echo "Original source artifact ID: $artifact_id"
+      - name: Download original source dataset
+        uses: actions/download-artifact@v4
+        with:
+          name: paida2-judge-database-${{ inputs.source_run_id }}
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/source
+      - name: Verify and fingerprint source dataset
+        id: source
+        run: |
+          set -euo pipefail
+          dump="$RUNNER_TEMP/source/paida2-judge-snapshot.dump"
+          snapshot="$RUNNER_TEMP/source/snapshot-id.txt"
+          test -s "$dump"
+          test -s "$snapshot"
+          snapshot_id=$(cat "$snapshot")
+          [[ "$snapshot_id" == paida-main-* ]] || { echo "Unexpected source snapshot ID: $snapshot_id" >&2; exit 1; }
+          digest=$(sha256sum "$dump" | awk '{print $1}')
+          printf '%s  paida2-judge-snapshot.dump\n' "$digest" > "$RUNNER_TEMP/source/source-dataset.sha256"
+          echo "snapshot_id=$snapshot_id" >> "$GITHUB_OUTPUT"
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+          echo "Source dataset verified: $(du -h "$dump" | awk '{print $1}')"
+      - name: Upload immutable source artifact for 90 days
+        id: durable
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-source-dataset-${{ inputs.source_run_id }}-${{ steps.source.outputs.snapshot_id }}
+          path: |
+            ${{ runner.temp }}/source/paida2-judge-snapshot.dump
+            ${{ runner.temp }}/source/snapshot-id.txt
+            ${{ runner.temp }}/source/source-dataset.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - name: Summarize durable source reference
+        env:
+          ARTIFACT_ID: ${{ steps.durable.outputs.artifact-id }}
+          ARTIFACT_NAME: paida2-source-dataset-${{ inputs.source_run_id }}-${{ steps.source.outputs.snapshot_id }}
+          SOURCE_SHA256: ${{ steps.source.outputs.sha256 }}
+        run: |
+          {
+            echo "## Immutable Paida2 source dataset preserved"
+            echo
+            echo "- Artifact: `$ARTIFACT_NAME`"
+            echo "- Artifact ID: `$ARTIFACT_ID`"
+            echo "- SHA-256: `$SOURCE_SHA256`"
+            echo "- Retention: 90 days"
+            echo "- This is the one canonical source copy; index checkpoints reference it instead of duplicating the dump."
+          } >> "$GITHUB_STEP_SUMMARY"
