@@ -15,6 +15,20 @@ PROFILES = (
 )
 
 
+def feed_checked(doc_id, document):
+    """Feed a document; on rejection, name the fields Vespa refuses one by one."""
+    try:
+        feed_one(VESPA, doc_id, document)
+    except RuntimeError as error:
+        refused = []
+        for name, value in document["fields"].items():
+            response = requests.post(f"{VESPA}/document/v1/paida/paida/docid/probe-{name}",
+                                     json={"fields": {name: value}}, timeout=60)
+            if not response.ok:
+                refused.append(f"{name}={str(value)[:60]!r}: {response.json().get('message')}")
+        raise SystemExit("refused fields: " + "; ".join(refused or [str(error)]))
+
+
 def search(yql, profile, **extra):
     response = requests.post(f"{VESPA}/search/", json={
         "yql": yql, "ranking": profile, "query": "جستجو", "language": "fa",
@@ -30,9 +44,9 @@ def main():
     page = ("https://example.test/a", "example.test", "آزمایش جستجو", "توضیح", None,
             None, 1, 50, 0, None, 0.0, 0.0, 50.0, 0.0, 0.0, 1, False, "unchecked",
             None, None, 0, "", 1, 1)
-    feed_one(VESPA, stable_id("page", page[0]), page_document(page, "متن آزمایش", VECTOR, 0.5))
+    feed_checked(stable_id("page", page[0]), page_document(page, "متن آزمایش", VECTOR, 0.5))
     ranking = (0, 50, 0, 50, 0, 0, 0, 1, False, "unchecked", None, None, 0)
-    feed_one(VESPA, stable_id("media", "m"), media_document(
+    feed_checked(stable_id("media", "m"), media_document(
         "image", "https://example.test/i.jpg", page[0], page[1], "آزمایش", "", "", 10, 10, "",
         VECTOR, ranking))
     time.sleep(2)
