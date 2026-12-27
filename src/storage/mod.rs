@@ -43,6 +43,9 @@ pub struct PendingPage {
     pub published_at: Option<i64>,
     pub fetched_at: i64,
     pub outgoing_links: usize,
+    pub inbound_sites: usize,
+    pub site_quality: f32,
+    pub site_trusted: bool,
 }
 #[derive(Clone, Debug)]
 pub struct PendingMedia {
@@ -222,8 +225,16 @@ impl Storage {
         let rows = sqlx::query(
             "SELECT pages.url,pages.revision,pages.host,pages.title,pages.description,
                     pages.body,pages.language,pages.published_at,pages.fetched_at,
-                    (SELECT COUNT(*) FROM links WHERE links.source_url=pages.url) AS outgoing_links
-             FROM pages WHERE pages.indexed_at IS NULL ORDER BY pages.id LIMIT $1",
+                    (SELECT COUNT(*) FROM links WHERE links.source_url=pages.url) AS outgoing_links,
+                    (SELECT COUNT(DISTINCT source_pages.host)
+                     FROM links inbound
+                     JOIN pages source_pages ON source_pages.url=inbound.source_url
+                     WHERE inbound.target_url=pages.url AND source_pages.host<>pages.host) AS inbound_sites,
+                    COALESCE(NULLIF(hosts.quality_score,0.0),0.5)::real AS site_quality,
+                    COALESCE(hosts.trusted,FALSE) AS site_trusted
+             FROM pages
+             LEFT JOIN hosts ON hosts.host=pages.host
+             WHERE pages.indexed_at IS NULL ORDER BY pages.id LIMIT $1",
         )
         .bind(limit.clamp(1, 10_000) as i64)
         .fetch_all(&self.pool)
@@ -242,6 +253,10 @@ impl Storage {
                     fetched_at: row.try_get("fetched_at")?,
                     outgoing_links: usize::try_from(row.try_get::<i64, _>("outgoing_links")?)
                         .unwrap_or(usize::MAX),
+                    inbound_sites: usize::try_from(row.try_get::<i64, _>("inbound_sites")?)
+                        .unwrap_or(0),
+                    site_quality: row.try_get("site_quality")?,
+                    site_trusted: row.try_get("site_trusted")?,
                 })
             })
             .collect()
