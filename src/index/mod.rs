@@ -7,13 +7,13 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    scheduler::ResourceGovernor,
     process::persian::{compound_parts, index_stem_text, index_text, query_terms, surface_text},
     rank::{
         LegacySpamSignals, Signals, analyze_content, asks_about_spam_subject,
         duplicates::fingerprint as duplicate_fingerprint, freshness, hamming_distance,
         is_known_spam_host, legacy_spam_rank_factor,
     },
+    scheduler::ResourceGovernor,
     storage::{PendingMedia, PendingPage, Storage},
 };
 
