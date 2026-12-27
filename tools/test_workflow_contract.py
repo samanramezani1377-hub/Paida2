@@ -39,7 +39,7 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("paida2-postgres19-", workflow)
         self.assertIn("paida2-index-", workflow)
         self.assertIn("actions/cache", workflow)
-        self.assertIn("Find latest resumable Vespa checkpoint artifact", workflow)
+        self.assertIn("Automatically select the newest resumable or completed index artifact", workflow)
         self.assertIn("Upload resumable source + index bundle after cancellation or failure", workflow)
         self.assertIn("actions/upload-artifact@v4", workflow)
         self.assertIn("cancelled()", workflow)
