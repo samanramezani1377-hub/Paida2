@@ -937,10 +937,25 @@ def main():
                 "videos": metrics["video_batches"],
             },
         }
-        if manifest["vespa_page_count"] < pages:
-            raise RuntimeError("Vespa page document count is smaller than the successful feed count")
-        if manifest["vespa_media_count"] < images + videos:
-            raise RuntimeError("Vespa media document count is smaller than the successful feed count")
+        if manifest["vespa_page_count"] != pages:
+            raise RuntimeError(
+                f"Vespa page document count ({manifest['vespa_page_count']}) "
+                f"does not exactly match confirmed page feeds ({pages})"
+            )
+        if manifest["vespa_media_count"] != images + videos:
+            raise RuntimeError(
+                f"Vespa media document count ({manifest['vespa_media_count']}) "
+                f"does not exactly match confirmed image+video feeds ({images + videos})"
+            )
+        if int(state.get("checkpoint_sequence", 0)) <= 0:
+            raise RuntimeError("final index checkpoint sequence is missing")
+        for kind, count, cursor in (
+            ("pages", pages, state.get("pages_last_url")),
+            ("images", images, state.get("images_last_key")),
+            ("videos", videos, state.get("videos_last_key")),
+        ):
+            if count > 0 and not cursor:
+                raise RuntimeError(f"final {kind} checkpoint cursor is missing")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         print(json.dumps(manifest, ensure_ascii=False, indent=2))
