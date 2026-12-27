@@ -1,5 +1,8 @@
 import hashlib
+import json
 import os
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -167,6 +170,77 @@ class HostPageRankTests(unittest.TestCase):
                 tolerance=0.0,
             )
         self.assertEqual(result["iterations"], 1)
+
+    @unittest.skipUnless(os.environ.get("PAIDA_TEST_DATABASE_URL"),
+                         "PAIDA_TEST_DATABASE_URL is required for CLI integration test")
+    def test_cli_builds_snapshot_bound_json_projection_end_to_end(self):
+        token = uuid.uuid4().hex[:12]
+        snapshot_id = f"pagerank-ci-{token}"
+        host = f"pagerank-cli-{token}.example"
+        target = f"pagerank-cli-target-{token}.example"
+        pair_hash = hashlib.sha256((host + "|" + target).encode()).digest()
+        database_url = os.environ["PAIDA_TEST_DATABASE_URL"]
+
+        with psycopg.connect(database_url) as conn:
+            with conn.transaction():
+                conn.execute(
+                    """INSERT INTO judge_snapshot.snapshot_imports
+                       (snapshot_id,import_status,source_artifacts,row_counts,source_summary,completed_at)
+                       VALUES (%s,'complete','{}'::jsonb,'{}'::jsonb,'{}'::jsonb,now())""",
+                    (snapshot_id,),
+                )
+                conn.execute(
+                    "INSERT INTO judge_snapshot.trusted_hosts(host) VALUES (%s)",
+                    (host,),
+                )
+                conn.execute(
+                    """INSERT INTO judge_snapshot.host_links
+                       (source,target,last_seen,pair_hash) VALUES (%s,%s,%s,%s)""",
+                    (host, target, int(time.time()), pair_hash),
+                )
+
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "pagerank.json"
+                work_db = Path(directory) / "pagerank-work.sqlite"
+                script = Path(__file__).with_name("build_host_pagerank.py")
+                completed = subprocess.run(
+                    [
+                        sys.executable, str(script),
+                        "--database-url", database_url,
+                        "--output", str(output),
+                        "--work-db", str(work_db),
+                        "--iterations", "40",
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=90,
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
+                payload = json.loads(output.read_text(encoding="utf-8"))
+                self.assertEqual(payload["snapshot_id"], snapshot_id)
+                self.assertEqual(payload["algorithm"], "host-pagerank-v1")
+                self.assertEqual(payload["node_count"], 2)
+                self.assertEqual(payload["edge_count"], 1)
+                self.assertEqual(set(payload["scores"]), {host, target})
+                self.assertAlmostEqual(max(payload["scores"].values()), 1.0, places=12)
+                self.assertFalse(work_db.exists())
+        finally:
+            with psycopg.connect(database_url) as conn:
+                with conn.transaction():
+                    conn.execute(
+                        "DELETE FROM judge_snapshot.host_links WHERE pair_hash=%s",
+                        (pair_hash,),
+                    )
+                    conn.execute(
+                        "DELETE FROM judge_snapshot.trusted_hosts WHERE host=%s",
+                        (host,),
+                    )
+                    conn.execute(
+                        "DELETE FROM judge_snapshot.snapshot_imports WHERE snapshot_id=%s",
+                        (snapshot_id,),
+                    )
 
     def test_empty_graph_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
