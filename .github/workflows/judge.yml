@@ -236,6 +236,7 @@ jobs:
             --expected-snapshot-id "$EXPECTED_SNAPSHOT_ID" \
             --index-manifest "${{ steps.files.outputs.path }}/index-manifest.json" \
             --checkpoint "$SNAPSHOT_STORE/judge-cache/$EXPECTED_SNAPSHOT_ID/retrieval-checkpoint.json" \
+            --excerpt-cache "$SNAPSHOT_STORE/judge-cache/$EXPECTED_SNAPSHOT_ID/excerpts.json" \
             --queries queries/judge.tsv
 
       - name: Judge every candidate and generate complete metrics
