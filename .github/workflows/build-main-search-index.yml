@@ -139,10 +139,32 @@ jobs:
           path: |
             ${{ runner.temp }}/paida2-main-index/vespa-var
             ${{ runner.temp }}/index-state.json
-            ${{ runner.temp }}/pagerank.json
           key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/workflows/build-main-search-index.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/workflows/build-main-search-index.yml') }}-
+      - name: Check minimum runner resources before PageRank
+        run: |
+          set -euo pipefail
+          free -h
+          df -h / "$RUNNER_TEMP"
+          available_bytes=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -n 1 | tr -d ' ')
+          available_memory_kb=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)
+          minimum_disk=$((3 * 1024 * 1024 * 1024))
+          minimum_memory_kb=$((2 * 1024 * 1024))
+          if (( available_bytes < minimum_disk )); then
+            echo "Insufficient disk space before PageRank: available=$available_bytes required=$minimum_disk bytes." >&2
+            exit 1
+          fi
+          if (( available_memory_kb < minimum_memory_kb )); then
+            echo "Insufficient memory before PageRank: available=${available_memory_kb}KiB required=${minimum_memory_kb}KiB." >&2
+            exit 1
+          fi
+      - name: Restore reusable host PageRank projection
+        id: pagerank-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/pagerank.json
+          key: ${{ runner.os }}-paida2-pagerank-${{ steps.database.outputs.name }}-${{ hashFiles('tools/build_host_pagerank.py') }}
       - name: Build or reuse local host PageRank projection
         run: |
           set -euo pipefail
@@ -367,6 +389,7 @@ jobs:
               [[ ! -f "$RUNNER_TEMP/snapshot/$f" ]] || cp "$RUNNER_TEMP/snapshot/$f" "$out/"
             done
             cp "$RUNNER_TEMP/index-state.json" "$out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/pagerank.json" "$out/" 2>/dev/null || true
           fi
           echo "Failure diagnostics collected at $out"
       - name: Upload failure diagnostics
@@ -420,7 +443,6 @@ jobs:
           path: |
             ${{ runner.temp }}/paida2-main-index/vespa-var
             ${{ runner.temp }}/index-state.json
-            ${{ runner.temp }}/pagerank.json
           key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/workflows/build-main-search-index.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Measure reusable PostgreSQL checkpoint size
         if: always()
