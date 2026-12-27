@@ -125,8 +125,8 @@ def _unit_percent(value, default=50.0):
     return min(1.0, max(0.0, number / 100.0))
 
 
-def legacy_spam_rank_factor(host, page_spam, site_spam, page_quality,
-                            site_quality, trusted=False):
+def legacy_spam_components(host, page_spam, site_spam, page_quality,
+                           site_quality, trusted=False):
     effective_page_spam = 95.0 if page_spam is None and is_spam_host(host) else (page_spam or 0.0)
     effective_site_spam = 0.0 if trusted else (site_spam or 0.0)
     spam = (1.0 - 0.9 * _unit_percent(effective_page_spam, 0.0) ** 2) * (
@@ -134,6 +134,14 @@ def legacy_spam_rank_factor(host, page_spam, site_spam, page_quality,
     )
     quality = 1.0 + 0.2 * (_unit_percent(page_quality) - 0.5) + 0.2 * (
         _unit_percent(site_quality) - 0.5
+    )
+    return max(0.0, spam), max(0.0, quality)
+
+
+def legacy_spam_rank_factor(host, page_spam, site_spam, page_quality,
+                            site_quality, trusted=False):
+    spam, quality = legacy_spam_components(
+        host, page_spam, site_spam, page_quality, site_quality, trusted
     )
     return max(0.0, spam * quality)
 
@@ -166,6 +174,12 @@ def ranking_fields(host, page_spam, page_quality, site_spam, site_quality,
         "spam_rank_factor": legacy_spam_rank_factor(
             host, page_spam, site_spam, page_quality, site_quality, trusted
         ),
+        "spam_penalty_factor": legacy_spam_components(
+            host, page_spam, site_spam, page_quality, site_quality, trusted
+        )[0],
+        "quality_factor": legacy_spam_components(
+            host, page_spam, site_spam, page_quality, site_quality, trusted
+        )[1],
         "spam_signals": list(bytes.fromhex(spam_signals)) if spam_signals else [],
     }
 
