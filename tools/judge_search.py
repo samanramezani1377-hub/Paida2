@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import hashlib
+import io
 import json
 import os
 import threading
@@ -137,9 +138,8 @@ def fetch_excerpts(conn, urls):
             text = ""
             if body_z:
                 try:
-                    text = decompressor.decompress(
-                        bytes(body_z), max_output_size=64 * 1024 * 1024
-                    ).decode("utf-8", "replace")
+                    with decompressor.stream_reader(io.BytesIO(bytes(body_z))) as reader:
+                        text = reader.read(900).decode("utf-8", "replace")
                 except Exception:
                     text = ""
             excerpts[url] = text[:900]
@@ -215,6 +215,10 @@ def main():
 
         missing_rows = [row for row in queries if row["query"] not in results]
         vectors = {}
+        embedding_started = time.monotonic()
+        embedding_seconds = 0.0
+        retrieval_started = time.monotonic()
+        retrieval_seconds = 0.0
         if missing_rows:
             chunks = [missing_rows[i:i + EMBED_BATCH]
                       for i in range(0, len(missing_rows), EMBED_BATCH)]
@@ -224,7 +228,8 @@ def main():
                     chunk = futures[future]
                     for row, vector in zip(chunk, future.result()):
                         vectors[row["query"]] = vector
-
+            embedding_seconds = time.monotonic() - embedding_started
+            retrieval_started = time.monotonic()
             completed = 0
             failures = []
             with concurrent.futures.ThreadPoolExecutor(max_workers=QUERY_WORKERS) as pool:
@@ -249,6 +254,7 @@ def main():
                         })
                         print(f"retrieved {completed}/{len(missing_rows)} missing queries",
                               flush=True)
+            retrieval_seconds = time.monotonic() - retrieval_started
             if failures:
                 raise RuntimeError(
                     f"{len(failures)} query retrievals failed; successful work checkpointed. "
@@ -268,11 +274,9 @@ def main():
             hit["url"] for row in rows for variant in VARIANTS
             for hit in row["variants"][variant]["hits"]
         ]
+        excerpt_started = time.monotonic()
         excerpts = fetch_excerpts(conn, all_urls)
-        for row in rows:
-            for variant in VARIANTS:
-                for hit in row["variants"][variant]["hits"]:
-                    hit["excerpt"] = excerpts.get(hit["url"], "")
+        excerpt_seconds = time.monotonic() - excerpt_started
         snapshot_data = {
             "snapshot_id": snapshot_id,
             "source_artifacts": snapshot[1],
@@ -282,6 +286,14 @@ def main():
             "query_count": len(queries),
             "variants": list(VARIANTS),
             "retrieval_depth_per_variant": TOP,
+            "candidate_hit_count": len(all_urls),
+            "unique_candidate_urls": len(set(all_urls)),
+            "excerpt_count": len(excerpts),
+            "stage_timings_seconds": {
+                "embedding": round(embedding_seconds, 2),
+                "parallel_retrieval": round(retrieval_seconds, 2),
+                "excerpt_fetch_and_decode": round(excerpt_seconds, 2),
+            },
             "retrieval_engine": "Vespa BM25 and HNSW; same snapshot and query set",
             "embedding_model": "intfloat/multilingual-e5-small",
             "automatic_relevance_judge": "BAAI/bge-reranker-v2-m3",
@@ -298,6 +310,9 @@ def main():
     args.snapshot_output.parent.mkdir(parents=True, exist_ok=True)
     args.snapshot_output.write_text(json.dumps(snapshot_data, ensure_ascii=False, indent=2),
                                     encoding="utf-8")
+    excerpt_output = args.output.with_name("excerpts.json")
+    excerpt_output.write_text(json.dumps(excerpts, ensure_ascii=False, separators=(",", ":")),
+                              encoding="utf-8")
     atomic_json(args.checkpoint, {
         "snapshot_id": snapshot_id, "query_hash": query_hash,
         "variants": list(VARIANTS), "top_k": TOP,
