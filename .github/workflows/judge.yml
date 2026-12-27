@@ -249,6 +249,7 @@ jobs:
           python3 tools/judge.py
 
       - name: Upload judged report and resumable content scores
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: paida2-judged-report-${{ steps.snapshot.outputs.id }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -262,7 +263,7 @@ jobs:
             report/results.json
             report/excerpts.json
             report/snapshot.json
-          if-no-files-found: error
+          if-no-files-found: ignore
           compression-level: 6
           retention-days: 90
 
