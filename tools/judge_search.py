@@ -289,6 +289,7 @@ def main():
             "retrieval_depth_per_variant": TOP,
             "candidate_hit_count": len(all_urls),
             "unique_candidate_urls": len(set(all_urls)),
+            "resumed_query_count": len(queries) - len(missing_rows),
             "excerpt_count": len(excerpts),
             "stage_timings_seconds": {
                 "embedding": round(embedding_seconds, 2),
