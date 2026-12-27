@@ -42,13 +42,15 @@ jobs:
             run_id=$(jq -r '.workflow_run.id // empty' <<< "$item")
           fi
           name=$(jq -r '.name // empty' <<< "$item")
-          [[ -n "$run_id" && -n "$name" ]] || {
+          artifact_id=$(jq -r '.id // empty' <<< "$item")
+          [[ -n "$run_id" && -n "$name" && -n "$artifact_id" ]] || {
             echo "No imported PostgreSQL database artifact exists. Supply a successful Import run ID or create the database handoff first." >&2
             exit 1
           }
           echo "Using imported PostgreSQL database artifact $name from run $run_id"
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "artifact_id=$artifact_id" >> "$GITHUB_OUTPUT"
       - name: Restore reusable PostgreSQL snapshot state
         id: pg-cache
         uses: actions/cache/restore@v4
@@ -88,7 +90,7 @@ jobs:
       - name: Install indexing dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes zstd zip
+          sudo apt-get install --yes zstd zip unzip
           python3 -m pip install --upgrade pip
           python3 -m pip install "psycopg[binary]==3.2.*" "zstandard>=0.23,<1" requests "pyvespa[feed]==1.2.13"
       - name: Start reusable PostgreSQL snapshot database
@@ -143,6 +145,11 @@ jobs:
             -c "SELECT snapshot_id FROM judge_snapshot.snapshot_imports WHERE import_status='complete' ORDER BY completed_at DESC LIMIT 1")
           [[ -n "$snapshot_id" ]] || { echo "No completed snapshot found in PostgreSQL." >&2; exit 1; }
           mkdir -p "$RUNNER_TEMP/snapshot"
+          source_snapshot_id=$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")
+          [[ "$source_snapshot_id" == "$snapshot_id" ]] || {
+            echo "::error::Imported dump snapshot ID ($source_snapshot_id) differs from restored database snapshot ID ($snapshot_id)."
+            exit 1
+          }
           printf '%s\n' "$snapshot_id" > "$RUNNER_TEMP/snapshot/snapshot-id.txt"
           echo "id=$snapshot_id" >> "$GITHUB_OUTPUT"
           password=$(python3 tools/create_search_index_reader.py)
@@ -429,22 +436,75 @@ jobs:
             --state-file "$RUNNER_TEMP/index-state.json" \
             --pagerank-file "$RUNNER_TEMP/pagerank.json" \
             --output "$RUNNER_TEMP/snapshot/index-manifest.json"
-      - name: Archive and checksum the immutable main search-index bundle
+      - name: Assemble, validate and checksum the complete portable index bundle
         id: final
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          SOURCE_ARTIFACT_NAME: ${{ steps.database.outputs.name }}
+          SOURCE_ARTIFACT_ID: ${{ steps.database.outputs.artifact_id }}
+          SOURCE_RUN_ID: ${{ steps.database.outputs.run_id }}
         run: |
           set -euo pipefail
           docker stop --time 180 paida2-main-vespa
-          tar --zstd -cf "$RUNNER_TEMP/snapshot/vespa-index.tar.zst" -C "$RUNNER_TEMP/paida2-main-index/vespa-var" .
-          # Keep the existing Judge bundle filename, but the bytes come from the DB artifact.
-          ln "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump" "$RUNNER_TEMP/snapshot/source-dataset.dump"
-          rm -f "$RUNNER_TEMP/snapshot/source-artifacts.json" "$RUNNER_TEMP/snapshot/extracted-manifest.json"
-          tar --zstd -tf "$RUNNER_TEMP/snapshot/vespa-index.tar.zst" >/dev/null
-          cd "$RUNNER_TEMP/snapshot"
-          sha256sum source-dataset.dump vespa-index.tar.zst index-manifest.json > SHA256SUMS
+          snapshot="$RUNNER_TEMP/snapshot"
+          test -s "$snapshot/paida2-judge-snapshot.dump"
+          test -s "$snapshot/index-manifest.json"
+          test -s "$RUNNER_TEMP/index-state.json"
+          test -s "$RUNNER_TEMP/pagerank.json"
+          test -s "$snapshot/snapshot-id.txt"
+          [[ "$(cat "$snapshot/snapshot-id.txt")" == "$SNAPSHOT_ID" ]]
+          cp "$snapshot/paida2-judge-snapshot.dump" "$snapshot/source-dataset.dump"
+          cp "$RUNNER_TEMP/index-state.json" "$snapshot/index-state.json"
+          cp "$RUNNER_TEMP/pagerank.json" "$snapshot/pagerank.json"
+          (cd deploy/vespa-main-search && zip -qr "$snapshot/vespa-application.zip" .)
+          tar --zstd -cf "$snapshot/vespa-index.tar.zst" -C "$RUNNER_TEMP/paida2-main-index/vespa-var" .
+          # Validate every portable archive before publishing.
+          docker run --rm -v "$snapshot:/snapshot:ro" postgres:19 pg_restore --list /snapshot/source-dataset.dump > "$RUNNER_TEMP/source-dump-contents.txt"
+          test -s "$RUNNER_TEMP/source-dump-contents.txt"
+          tar --zstd -tf "$snapshot/vespa-index.tar.zst" > "$RUNNER_TEMP/vespa-archive-contents.txt"
+          test -s "$RUNNER_TEMP/vespa-archive-contents.txt"
+          unzip -t "$snapshot/vespa-application.zip"
+          cat > "$snapshot/BUNDLE_README.md" <<'EOF'
+          # Paida2 main search-index bundle
+
+          This immutable bundle contains the imported PostgreSQL source dataset, the complete Vespa data directory, the exact Vespa application package, the host PageRank projection, the final builder checkpoint, manifests, provenance and SHA-256 checksums.
+
+          ## Identity and compatibility
+
+          The snapshot-id.txt file is canonical. It must match index-manifest.json, index-state.json, pagerank.json and bundle-metadata.json. Never mix files from different snapshot IDs or builder fingerprints.
+
+          ## Verify
+
+          Run sha256sum --check SHA256SUMS, python3 tools/verify_main_search_bundle.py ., tar --zstd -tf vespa-index.tar.zst, unzip -t vespa-application.zip, and pg_restore --list source-dataset.dump before restore.
+
+          ## Restore overview
+
+          1. Create a PostgreSQL database and restore source-dataset.dump with pg_restore --exit-on-error --no-owner --no-acl.
+          2. Start the Vespa image version recorded in index-manifest.json, mount the extracted vespa-index.tar.zst contents at /opt/vespa/var, and allow Vespa to recover its transaction log.
+          3. Deploy vespa-application.zip through the Vespa configserver prepare/activate endpoint.
+          4. Check Vespa config and serving health, then compare live document counts with the manifest before enabling search traffic.
+          5. Keep index-state.json and pagerank.json with this snapshot for audit and future compatible continuation; never resume with a different snapshot or fingerprint.
+
+          The bundle is a self-contained data and application handoff; it does not contain runtime secrets, user accounts, or embedding inference model weights. The runtime must provide the configured multilingual E5-small embedding service for query embeddings.
+          EOF
+          jq -n --arg snapshot_id "$SNAPSHOT_ID" \
+            --arg source_artifact_name "$SOURCE_ARTIFACT_NAME" \
+            --arg source_artifact_id "$SOURCE_ARTIFACT_ID" \
+            --arg source_run_id "$SOURCE_RUN_ID" \
+            --arg commit_sha "$GITHUB_SHA" \
+            --arg workflow_run_id "$GITHUB_RUN_ID" \
+            --arg workflow_attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg created_at_utc "$(date -u +%FT%TZ)" \
+            --arg vespa_image "vespaengine/vespa:8.763.13" \
+            '{snapshot_id:$snapshot_id,source:{artifact_name:$source_artifact_name,artifact_id:$source_artifact_id,run_id:$source_run_id},build:{commit_sha:$commit_sha,workflow_run_id:$workflow_run_id,workflow_attempt:$workflow_attempt,created_at_utc:$created_at_utc,vespa_image:$vespa_image}}' \
+            > "$snapshot/bundle-metadata.json"
+          cd "$snapshot"
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' | sort -z | xargs -0 sha256sum > SHA256SUMS
           sha256sum --check SHA256SUMS
+          python3 "$GITHUB_WORKSPACE/tools/verify_main_search_bundle.py" "$snapshot"
           snapshot_id=$(cat snapshot-id.txt)
           echo "id=$snapshot_id" >> "$GITHUB_OUTPUT"
-      - name: Publish the primary search-index bundle for Paida2 runtime and manual Judge evaluation
+      - name: Publish the complete immutable main search-index bundle
         uses: actions/upload-artifact@v4
         with:
           name: paida2-main-search-index-${{ steps.final.outputs.id }}
@@ -454,6 +514,21 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 90
+      - name: Download and independently verify the published bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: paida2-main-search-index-${{ steps.final.outputs.id }}
+          path: ${{ runner.temp }}/published-bundle-verification
+      - name: Verify published bundle contents and archive readability
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/published-bundle-verification"
+          sha256sum --check "$bundle/SHA256SUMS"
+          python3 tools/verify_main_search_bundle.py "$bundle"
+          tar --zstd -tf "$bundle/vespa-index.tar.zst" >/dev/null
+          unzip -t "$bundle/vespa-application.zip"
+          docker run --rm -v "$bundle:/bundle:ro" postgres:19 pg_restore --list /bundle/source-dataset.dump >/dev/null
+          echo "Published artifact was downloaded and independently verified."
       - name: Collect failure diagnostics
         if: always()
         env:
