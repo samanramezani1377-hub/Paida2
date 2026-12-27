@@ -191,7 +191,7 @@ VARIANTS = (
     "bm25_only", "bm25_pagerank", "hybrid_no_pagerank",
     "hybrid_full_no_pagerank", "hybrid_full_no_spam",
     "hybrid_full_no_quality", "hybrid_full_no_trust",
-    "hybrid_full_no_authority", "hybrid_full",
+    "hybrid_full_no_authority", "hybrid_full", "hybrid_full_site_cap2",
 )
 TOP_K = 50
 METRIC_K = 10
@@ -385,6 +385,7 @@ def main():
         ("Full: remove quality", "hybrid_full_no_quality", "hybrid_full"),
         ("Full: remove trust/distrust", "hybrid_full_no_trust", "hybrid_full"),
         ("Full: remove authority multiplier", "hybrid_full_no_authority", "hybrid_full"),
+        ("Full: apply site cap of 2", "hybrid_full", "hybrid_full_site_cap2"),
         ("BM25 -> semantic hybrid", "bm25_only", "hybrid_no_pagerank"),
     )
     ablations = []
