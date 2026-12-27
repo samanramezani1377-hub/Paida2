@@ -23,7 +23,7 @@ def workflow_triggers(path):
 
 class WorkflowSafetyContractTests(unittest.TestCase):
     def test_primary_search_index_build_is_manual_only(self):
-        path = ROOT / ".github/workflows/build-main-search-index.yml"
+        path = ROOT / ".github/workflows/paida2-main-index.yml"
         triggers = workflow_triggers(path)
         self.assertEqual(triggers, {"workflow_dispatch"})
         workflow = path.read_text(encoding="utf-8") + "\n" + "\n".join(
