@@ -21,6 +21,7 @@ PostgreSQL برای تراکنش‌های عملیاتی انتخاب شده و 
 - docs/PLAN_FA.md
 - docs/SOURCE_MAP_FA.md
 - docs/DEPLOYMENT_OPERATIONS_FA.md
+- docs/EXECUTION_BOUNDARIES_FA.md — تفکیک مسئولیت GitHub Actions و VPS، سیاست منابع و شکاف‌های اجرایی
 - docs/BENCHMARK_PROTOCOL_FA.md
 - docs/CAPABILITY_CATALOG_FA.md
 - docs/ACCEPTANCE_MATRIX_FA.md
