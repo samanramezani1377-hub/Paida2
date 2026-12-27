@@ -48,7 +48,7 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("request_graceful_shutdown", builder)
         self.assertIn("os.fsync(handle.fileno())", builder)
         self.assertIn("shutdown_requested()", builder)
-        self.assertEqual(builder.count("while not exhausted or pending:"), 2)
+        self.assertEqual(builder.count("while pending or (not exhausted and not shutdown_requested()):"), 2)
         self.assertEqual(builder.count("while not shutdown_requested() and not exhausted and len(pending) < EMBED_WORKERS + 1:"), 2)
         self.assertIn("drain every", builder)
         self.assertIn("PAIDA_DATABASE_URL", builder)
