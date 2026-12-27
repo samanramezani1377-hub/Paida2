@@ -736,7 +736,9 @@ def run_media(conn, vespa_app, embedding_url, state_path, state, metrics, pagera
         LEFT JOIN judge_snapshot.hosts h
           ON h.host=CASE WHEN left(mc.host,4)='www.' THEN substring(mc.host from 5) ELSE mc.host END
         LEFT JOIN eligible_host_links hp
-          ON hp.normalized_host=CASE WHEN left(mc.host,4)='www.' THEN substring(mc.host from 5) ELSE mc.host END
+          ON hp.normalized_host=CASE WHEN left(COALESCE(mc.host,''),4)='www.'
+                                     THEN substring(COALESCE(mc.host,'') from 5)
+                                     ELSE COALESCE(mc.host,'') END
     """
     host_links_cte = """
         WITH eligible_host_links AS MATERIALIZED (
