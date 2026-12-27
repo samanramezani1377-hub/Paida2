@@ -24,7 +24,8 @@ jobs:
           [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid Import run ID." >&2; exit 1; }
           artifact_name="paida2-judge-database-$SOURCE_RUN_ID"
           artifact_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID/artifacts" \
-            --jq --arg name "$artifact_name" '.artifacts[] | select(.name == $name and .expired == false) | .id' | head -n1)
+            --jq '.artifacts[] | select(.expired == false) | [.id, .name] | @tsv' \
+            | awk -F '\t' -v name="$artifact_name" '$2 == name {print $1; exit}')
           [[ -n "$artifact_id" ]] || { echo "The original 3-day source artifact is missing or expired: $artifact_name" >&2; exit 1; }
           echo "artifact_name=$artifact_name" >> "$GITHUB_ENV"
           echo "Original source artifact ID: $artifact_id"
