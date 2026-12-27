@@ -26,6 +26,7 @@ pub struct AdaptiveBudget {
 pub struct ResourceGovernor {
     active_searches: Arc<AtomicUsize>,
     search_idle: Arc<Notify>,
+    background_embedding_active: Arc<std::sync::atomic::AtomicBool>,
     cpu_cores: usize,
     data_dir: PathBuf,
     disk_cache: StdMutex<(Instant, bool, Option<u64>)>,
@@ -36,11 +37,19 @@ pub struct SearchLoadGuard {
     search_idle: Arc<Notify>,
 }
 
+/// Owns the single in-flight background embedding request. Dropping it wakes
+/// waiting searches and lets the scheduler reconsider the next index batch.
+pub struct BackgroundEmbeddingGuard {
+    active: Arc<std::sync::atomic::AtomicBool>,
+    changed: Arc<Notify>,
+}
+
 impl ResourceGovernor {
     pub fn new(data_dir: &Path) -> Self {
         Self {
             active_searches: Arc::new(AtomicUsize::new(0)),
             search_idle: Arc::new(Notify::new()),
+            background_embedding_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             cpu_cores: std::thread::available_parallelism()
                 .map(usize::from)
                 .unwrap_or(2)
@@ -58,15 +67,47 @@ impl ResourceGovernor {
         }
     }
 
-    /// Background embedding waits without polling while interactive searches are active.
-    /// Register the notification before checking the counter to avoid a lost wake-up.
-    pub async fn wait_for_search_idle(&self) {
+    /// Acquire one background embedding slot. A slot covers exactly one TEI batch,
+    /// so a newly arriving search waits for at most the batch already in flight.
+    /// The active-search recheck closes the race with a request entering concurrently.
+    pub async fn acquire_background_embedding(
+        self: &Arc<Self>,
+    ) -> BackgroundEmbeddingGuard {
         loop {
             let notified = self.search_idle.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
 
-            if self.active_searches.load(Ordering::Acquire) == 0 {
+            if self.active_searches.load(Ordering::Acquire) == 0
+                && self
+                    .background_embedding_active
+                    .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+            {
+                if self.active_searches.load(Ordering::Acquire) == 0 {
+                    return BackgroundEmbeddingGuard {
+                        active: Arc::clone(&self.background_embedding_active),
+                        changed: Arc::clone(&self.search_idle),
+                    };
+                }
+
+                self.background_embedding_active.store(false, Ordering::Release);
+                self.search_idle.notify_waiters();
+            }
+
+            notified.await;
+        }
+    }
+
+    /// Interactive embeddings only wait for the one batch already in flight;
+    /// they never queue behind subsequent background batches.
+    pub async fn wait_for_background_embedding_idle(&self) {
+        loop {
+            let notified = self.search_idle.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+
+            if !self.background_embedding_active.load(Ordering::Acquire) {
                 return;
             }
 
@@ -104,6 +145,13 @@ impl Drop for SearchLoadGuard {
         if self.active_searches.fetch_sub(1, Ordering::AcqRel) == 1 {
             self.search_idle.notify_waiters();
         }
+    }
+}
+
+impl Drop for BackgroundEmbeddingGuard {
+    fn drop(&mut self) {
+        self.active.store(false, Ordering::Release);
+        self.changed.notify_waiters();
     }
 }
 
@@ -276,21 +324,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn background_wait_is_woken_immediately_when_last_search_finishes() {
+    async fn background_embedding_waits_for_search_and_yields_after_one_batch() {
         let governor = Arc::new(ResourceGovernor::new(Path::new(".")));
-        let guard = governor.search_guard();
+        let search = governor.search_guard();
         let waiter_governor = Arc::clone(&governor);
         let waiter = tokio::spawn(async move {
-            waiter_governor.wait_for_search_idle().await;
+            waiter_governor.acquire_background_embedding().await
         });
 
         tokio::task::yield_now().await;
         assert!(!waiter.is_finished());
-        drop(guard);
-        tokio::time::timeout(Duration::from_millis(100), waiter)
+        drop(search);
+        let background = tokio::time::timeout(Duration::from_millis(100), waiter)
             .await
-            .expect("background embedding should wake as soon as search load clears")
+            .expect("background embedding should start when searches finish")
             .expect("wait task should not panic");
+
+        let search_governor = Arc::clone(&governor);
+        let search_waiter = tokio::spawn(async move {
+            search_governor.wait_for_background_embedding_idle().await;
+        });
+        tokio::task::yield_now().await;
+        assert!(!search_waiter.is_finished());
+        drop(background);
+        tokio::time::timeout(Duration::from_millis(100), search_waiter)
+            .await
+            .expect("interactive embedding should wake after the in-flight batch")
+            .expect("search task should not panic");
     }
 
     #[test]
