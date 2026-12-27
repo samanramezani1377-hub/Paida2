@@ -21,7 +21,7 @@ class AutomaticMetricTests(unittest.TestCase):
         self.assertGreater(dcg([3, 0, 0]), dcg([0, 0, 3]))
 
     def test_all_ablation_variants_are_present(self):
-        self.assertEqual(len(VARIANTS), 8)
+        self.assertEqual(len(VARIANTS), 9)
         self.assertIn("hybrid_full", VARIANTS)
         self.assertIn("hybrid_full_no_pagerank", VARIANTS)
         self.assertIn("hybrid_full_no_spam", VARIANTS)
