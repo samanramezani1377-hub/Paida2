@@ -8,6 +8,8 @@ test -s "$RUNNER_TEMP/index-state.json"
 test -s "$RUNNER_TEMP/pagerank.json"
 test -s "$snapshot/snapshot-id.txt"
 [[ "$(cat "$snapshot/snapshot-id.txt")" == "$SNAPSHOT_ID" ]]
+actual_source_sha=$(sha256sum "$snapshot/paida2-judge-snapshot.dump" | awk '{print $1}')
+[[ "$actual_source_sha" == "$SOURCE_SHA256" ]] || { echo "Final bundle source dataset hash mismatch." >&2; exit 1; }
 cp "$snapshot/paida2-judge-snapshot.dump" "$snapshot/source-dataset.dump"
 cp "$RUNNER_TEMP/index-state.json" "$snapshot/index-state.json"
 cp "$RUNNER_TEMP/pagerank.json" "$snapshot/pagerank.json"
@@ -47,12 +49,13 @@ jq -n --arg snapshot_id "$SNAPSHOT_ID" \
   --arg source_artifact_name "$SOURCE_ARTIFACT_NAME" \
   --arg source_artifact_id "$SOURCE_ARTIFACT_ID" \
   --arg source_run_id "$SOURCE_RUN_ID" \
+  --arg source_sha256 "$SOURCE_SHA256" \
   --arg commit_sha "$GITHUB_SHA" \
   --arg workflow_run_id "$GITHUB_RUN_ID" \
   --arg workflow_attempt "$GITHUB_RUN_ATTEMPT" \
   --arg created_at_utc "$(date -u +%FT%TZ)" \
   --arg vespa_image "vespaengine/vespa:8.763.13" \
-  '{snapshot_id:$snapshot_id,source:{artifact_name:$source_artifact_name,artifact_id:$source_artifact_id,run_id:$source_run_id},build:{commit_sha:$commit_sha,workflow_run_id:$workflow_run_id,workflow_attempt:$workflow_attempt,created_at_utc:$created_at_utc,vespa_image:$vespa_image}}' \
+  '{snapshot_id:$snapshot_id,source:{artifact_name:$source_artifact_name,artifact_id:$source_artifact_id,run_id:$source_run_id,sha256:$source_sha256,retention_days:90},build:{commit_sha:$commit_sha,workflow_run_id:$workflow_run_id,workflow_attempt:$workflow_attempt,created_at_utc:$created_at_utc,vespa_image:$vespa_image}}' \
   > "$snapshot/bundle-metadata.json"
 cd "$snapshot"
 find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' | sort -z | xargs -0 sha256sum > SHA256SUMS
