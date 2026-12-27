@@ -1,0 +1,8 @@
+name: Paida2 Workflow Name Probe
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "workflow name parser probe"
