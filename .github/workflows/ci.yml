@@ -163,7 +163,66 @@ jobs:
             python3 tools/verify_search_index_reader.py
             python3 tools/build_host_pagerank.py --database-url "$PAIDA_DATABASE_URL" \
               --output "$RUNNER_TEMP/pagerank.json" --work-db "$RUNNER_TEMP/pagerank.sqlite"
+            # Measure only the synthetic index-build window, not model startup or Vespa deploy.
+            mkdir -p "$RUNNER_TEMP/embedding-cpu-telemetry"
+            : > "$RUNNER_TEMP/embedding-cpu-telemetry/samples.log"
+            (
+              while true; do
+                timestamp=$(date -u +%FT%TZ)
+                cpu=$(docker stats --no-stream --format '{{.CPUPerc}}' embeddings 2>/dev/null | tr -d '%' || true)
+                if [[ "$cpu" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+                  printf '%s %s\\n' "$timestamp" "$cpu" >> "$RUNNER_TEMP/embedding-cpu-telemetry/samples.log"
+                fi
+                sleep 1
+              done
+            ) &
+            monitor_pid=$!
+            trap 'kill "$monitor_pid" 2>/dev/null || true; wait "$monitor_pid" 2>/dev/null || true' EXIT
             python3 tools/build_main_search_index.py --database-url "$PAIDA_DATABASE_URL" \
               --state-file "$RUNNER_TEMP/index-state.json" --pagerank-file "$RUNNER_TEMP/pagerank.json" \
               --output "$RUNNER_TEMP/index-manifest.json"
+            kill "$monitor_pid" 2>/dev/null || true
+            wait "$monitor_pid" 2>/dev/null || true
+            trap - EXIT
           } 2>&1 | tee "$RUNNER_TEMP/smoke.log"
+
+      - name: Summarize embedding CPU usage
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/embedding-cpu-telemetry"
+          mkdir -p "$out"
+          samples="$out/samples.log"
+          summary="$out/summary.txt"
+          if [[ -s "$samples" ]]; then
+            awk '
+              { value=$2+0; sum+=value; n++; if (n==1 || value>peak) peak=value }
+              END {
+                printf "embedding_cpu_average_percent=%.2f\\n", n?sum/n:0
+                printf "embedding_cpu_peak_percent=%.2f\\n", peak
+                printf "embedding_cpu_samples=%d\\n", n
+                printf "measurement_scope=synthetic_index_build_only\\n"
+              }
+            ' "$samples" > "$summary"
+          else
+            printf 'embedding_cpu_average_percent=unavailable\\nembedding_cpu_peak_percent=unavailable\\nembedding_cpu_samples=0\\nmeasurement_scope=synthetic_index_build_only\\n' > "$summary"
+          fi
+          {
+            echo "### Embedding CPU usage (synthetic CI index build)"
+            echo
+            echo 'CPU% is the Embedding container utilization relative to one CPU core; values above 100%% mean multiple cores were used.'
+            echo
+            echo '~~~text'
+            cat "$summary"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload embedding CPU telemetry
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-ci-embedding-cpu-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/embedding-cpu-telemetry/
+          if-no-files-found: warn
+          retention-days: 30
