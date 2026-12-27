@@ -23,8 +23,53 @@ import zstandard
 from judge_text import index_stem_text, surface_text
 
 DIMENSION = 384
-BATCH_SIZE = 32
-FEED_WORKERS = 24
+INDEX_BUILD_FINGERPRINT = "paida2-main-v1-e5-small-384-vespa-8.763.13"
+
+
+def runner_resource_profile():
+    """Choose bounded build parallelism from the actual runner cgroup limits."""
+    cpu_count = max(1, os.cpu_count() or 1)
+    try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
+        if quota != "max" and int(period) > 0:
+            cpu_count = max(1, min(cpu_count, math.ceil(int(quota) / int(period))))
+    except (OSError, ValueError):
+        pass
+    memory_bytes = 0
+    for candidate in (Path("/sys/fs/cgroup/memory.max"), Path("/sys/fs/cgroup/memory/memory.limit_in_bytes")):
+        try:
+            raw = candidate.read_text().strip()
+            if raw != "max":
+                value = int(raw)
+                if 0 < value < 1 << 60:
+                    memory_bytes = value
+                    break
+        except (OSError, ValueError):
+            continue
+    if not memory_bytes:
+        try:
+            for line in Path("/proc/meminfo").read_text().splitlines():
+                if line.startswith("MemTotal:"):
+                    memory_bytes = int(line.split()[1]) * 1024
+                    break
+        except (OSError, ValueError, IndexError):
+            memory_bytes = 8 * 1024**3
+    batch = int(os.environ.get("PAIDA_INDEX_BATCH_SIZE", "64" if cpu_count >= 4 and memory_bytes >= 12 * 1024**3 else "32" if memory_bytes >= 6 * 1024**3 else "16"))
+    feed_workers = int(os.environ.get("PAIDA_INDEX_FEED_WORKERS", str(min(40, max(8, cpu_count * 8)))))
+    embedding_workers = int(os.environ.get("PAIDA_INDEX_EMBED_WORKERS", "2" if cpu_count >= 4 and memory_bytes >= 12 * 1024**3 else "1"))
+    return {
+        "cpu_count": cpu_count,
+        "memory_bytes": memory_bytes,
+        "batch_size": max(8, min(128, batch)),
+        "feed_workers": max(4, min(64, feed_workers)),
+        "embedding_workers": max(1, min(4, embedding_workers)),
+    }
+
+
+RESOURCE_PROFILE = runner_resource_profile()
+BATCH_SIZE = RESOURCE_PROFILE["batch_size"]
+FEED_WORKERS = RESOURCE_PROFILE["feed_workers"]
+EMBED_WORKERS = RESOURCE_PROFILE["embedding_workers"]
 
 # Mirrors Paida 1 src/spam.rs and src/store.rs ranking signals.
 SPAM_HOST_MARKS = ("backlink", "1xbet", "xborobet", "shartbandi", "onlinecasino",
@@ -108,9 +153,12 @@ def read_state(path: Path, snapshot_id: str) -> dict:
                 f"index checkpoint belongs to snapshot {state.get('snapshot_id')}, "
                 f"not {snapshot_id}; use a fresh state file"
             )
+        if state.get("build_fingerprint") != INDEX_BUILD_FINGERPRINT:
+            raise RuntimeError("index checkpoint is incompatible with the current schema/model/builder fingerprint")
         return state
     return {
         "snapshot_id": snapshot_id,
+        "build_fingerprint": INDEX_BUILD_FINGERPRINT,
         "pages_last_url": "",
         "pages_processed": 0,
         "images_last_key": ["", ""],
@@ -137,8 +185,9 @@ def decode_body(blob, decompressor):
     return raw.decode("utf-8", "replace")
 
 
-def embed_batch(session, endpoint, texts):
-    response = session.post(
+def embed_batch(endpoint, texts):
+    # Each worker owns its request connection; concurrent calls never share a mutable Session.
+    response = requests.post(
         f"{endpoint.rstrip('/')}/embed",
         json={"inputs": [f"passage: {text}" for text in texts]},
         timeout=180,
@@ -205,7 +254,7 @@ def page_document(row, body, embedding):
     return {"fields": fields}
 
 
-def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decompressor):
+def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decompressor, metrics):
     last_url = state.get("pages_last_url", "")
     processed = int(state.get("pages_processed", 0))
     cur = conn.cursor(name="main_source_pages")
@@ -249,44 +298,56 @@ def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decomp
         ORDER BY p.url
     """, (last_url,))
     started = time.monotonic()
-    with ThreadPoolExecutor(max_workers=FEED_WORKERS) as pool:
-        while True:
-            rows = cur.fetchmany(BATCH_SIZE)
-            if not rows:
-                break
-            bodies = [decode_body(row[4], decompressor) for row in rows]
-            # Embeddings intentionally use a compact leading passage; BM25 still indexes
-            # the full stored body. This keeps the two-million-page build tractable.
-            texts = [
-                f"{(row[2] or '')}\n{(row[3] or '')}\n{body[:1200]}"
-                for row, body in zip(rows, bodies)
-            ]
-            vectors = embed_batch(session, embedding_url, texts)
-            futures = []
-            for row, body, vector in zip(rows, bodies, vectors):
-                if not body.strip() and not (row[2] or "").strip():
-                    continue
-                doc = page_document(row, body, vector)
-                futures.append(pool.submit(
-                    feed_one, vespa_url, stable_id("page", row[0]), doc
-                ))
-            for future in as_completed(futures):
-                future.result()
-            processed += len(futures)
-            last_url = rows[-1][0]
-            state["pages_last_url"] = last_url
-            state["pages_processed"] = processed
-            write_state(state_path, state)
-            if processed and processed % 5000 < BATCH_SIZE:
-                elapsed = max(time.monotonic() - started, 0.001)
-                print(
-                    f"Vespa page feed: {processed:,} cumulative documents "
-                    f"({processed/elapsed:.1f} docs/s this run)",
-                    flush=True,
-                )
-    cur.close()
-    return processed
+    pending = []
+    exhausted = False
 
+    def queue_next():
+        nonlocal exhausted
+        rows = cur.fetchmany(BATCH_SIZE)
+        if not rows:
+            exhausted = True
+            return
+        bodies = [decode_body(row[4], decompressor) for row in rows]
+        texts = [f"{(row[2] or '')}\\n{(row[3] or '')}\\n{body[:1200]}"
+                 for row, body in zip(rows, bodies)]
+        pending.append((rows, bodies, embed_pool.submit(embed_batch, embedding_url, texts)))
+
+    def feed_ready(rows, bodies, embedding_future):
+        nonlocal processed, last_url
+        embed_started = time.monotonic()
+        vectors = embedding_future.result()
+        metrics["embedding_seconds"] += time.monotonic() - embed_started
+        feed_futures = []
+        for row, body, vector in zip(rows, bodies, vectors):
+            if not body.strip() and not (row[2] or "").strip():
+                continue
+            doc = page_document(row, body, vector)
+            feed_futures.append(feed_pool.submit(feed_one, vespa_url, stable_id("page", row[0]), doc))
+        feed_started = time.monotonic()
+        for future in as_completed(feed_futures):
+            future.result()
+        metrics["feed_seconds"] += time.monotonic() - feed_started
+        processed += len(feed_futures)
+        last_url = rows[-1][0]
+        state["pages_last_url"] = last_url
+        state["pages_processed"] = processed
+        state["checkpoint_updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        write_state(state_path, state)
+        metrics["pages_batches"] += 1
+        if processed and processed % 5000 < BATCH_SIZE:
+            elapsed = max(time.monotonic() - started, 0.001)
+            print(f"Vespa page feed: {processed:,} cumulative documents ({processed/elapsed:.1f} docs/s this run)", flush=True)
+
+    with ThreadPoolExecutor(max_workers=FEED_WORKERS) as feed_pool, ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
+        while not exhausted or pending:
+            while not exhausted and len(pending) < EMBED_WORKERS + 1:
+                queue_next()
+            if pending:
+                rows, bodies, future = pending.pop(0)
+                feed_ready(rows, bodies, future)
+    cur.close()
+    metrics["pages_seconds"] += time.monotonic() - started
+    return processed
 
 def media_document(kind, media_url, page_url, host, title, description,
                    thumbnail_url, width, height, duration, embedding, ranking):
@@ -327,7 +388,7 @@ def media_document(kind, media_url, page_url, host, title, description,
 
 
 def run_media_kind(conn, session, vespa_url, embedding_url, kind,
-                   query, state_path, state, decompressor):
+                   query, state_path, state, metrics):
     key_name = f"{kind}s_last_key"
     count_name = f"{kind}s_processed"
     last_key = state.get(key_name, ["", ""])
@@ -336,46 +397,57 @@ def run_media_kind(conn, session, vespa_url, embedding_url, kind,
     cur.itersize = BATCH_SIZE
     cur.execute(query, (last_key[0], last_key[1]))
     started = time.monotonic()
-    with ThreadPoolExecutor(max_workers=FEED_WORKERS) as pool:
-        while True:
-            rows = cur.fetchmany(BATCH_SIZE)
-            if not rows:
-                break
-            texts = [
-                f"{row[3] or ''}\n{row[4] or ''}\n{row[1]}"
-                for row in rows
-            ]
-            vectors = embed_batch(session, embedding_url, texts)
-            futures = []
-            for row, vector in zip(rows, vectors):
-                ranking = tuple(row[9:22])
-                doc = media_document(
-                    kind, row[0], row[1], row[2], row[3], row[4],
-                    row[5], row[6], row[7], row[8], vector, ranking
-                )
-                media_key = f"{kind}\n{row[1]}\n{row[0]}"
-                futures.append(pool.submit(
-                    feed_one, vespa_url, stable_id("media", media_key), doc
-                ))
-            for future in as_completed(futures):
-                future.result()
-            processed += len(futures)
-            last_key = [rows[-1][0], rows[-1][1]]
-            state[key_name] = last_key
-            state[count_name] = processed
-            write_state(state_path, state)
-            if processed and processed % 5000 < BATCH_SIZE:
-                elapsed = max(time.monotonic() - started, 0.001)
-                print(
-                    f"Vespa {kind} feed: {processed:,} cumulative documents "
-                    f"({processed/elapsed:.1f} docs/s this run)",
-                    flush=True,
-                )
+    pending = []
+    exhausted = False
+
+    def queue_next():
+        nonlocal exhausted
+        rows = cur.fetchmany(BATCH_SIZE)
+        if not rows:
+            exhausted = True
+            return
+        texts = [f"{row[3] or ''}\\n{row[4] or ''}\\n{row[1]}" for row in rows]
+        pending.append((rows, embed_pool.submit(embed_batch, embedding_url, texts)))
+
+    def feed_ready(rows, future):
+        nonlocal processed, last_key
+        embed_started = time.monotonic()
+        vectors = future.result()
+        metrics["embedding_seconds"] += time.monotonic() - embed_started
+        feed_futures = []
+        for row, vector in zip(rows, vectors):
+            ranking = tuple(row[9:22])
+            doc = media_document(kind, row[0], row[1], row[2], row[3], row[4],
+                                 row[5], row[6], row[7], row[8], vector, ranking)
+            media_key = f"{kind}\\n{row[1]}\\n{row[0]}"
+            feed_futures.append(feed_pool.submit(feed_one, vespa_url, stable_id("media", media_key), doc))
+        feed_started = time.monotonic()
+        for future_item in as_completed(feed_futures):
+            future_item.result()
+        metrics["feed_seconds"] += time.monotonic() - feed_started
+        processed += len(feed_futures)
+        last_key = [rows[-1][0], rows[-1][1]]
+        state[key_name] = last_key
+        state[count_name] = processed
+        state["checkpoint_updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        write_state(state_path, state)
+        metrics[f"{kind}_batches"] += 1
+        if processed and processed % 5000 < BATCH_SIZE:
+            elapsed = max(time.monotonic() - started, 0.001)
+            print(f"Vespa {kind} feed: {processed:,} cumulative documents ({processed/elapsed:.1f} docs/s this run)", flush=True)
+
+    with ThreadPoolExecutor(max_workers=FEED_WORKERS) as feed_pool, ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
+        while not exhausted or pending:
+            while not exhausted and len(pending) < EMBED_WORKERS + 1:
+                queue_next()
+            if pending:
+                rows, future = pending.pop(0)
+                feed_ready(rows, future)
     cur.close()
+    metrics[f"{kind}_seconds"] += time.monotonic() - started
     return processed
 
-
-def run_media(conn, session, vespa_url, embedding_url, state_path, state):
+def run_media(conn, session, vespa_url, embedding_url, state_path, state, metrics):
     ranking_select = """
         pg.spam_score,COALESCE(pg.quality_score,50),
         COALESCE(sr.spam,0),COALESCE(sr.quality,50),COALESCE(sr.trust,0),
@@ -423,11 +495,11 @@ def run_media(conn, session, vespa_url, embedding_url, state_path, state):
     """
     images = run_media_kind(
         conn, session, vespa_url, embedding_url, "image",
-        image_query, state_path, state, None,
+        image_query, state_path, state, metrics,
     )
     videos = run_media_kind(
         conn, session, vespa_url, embedding_url, "video",
-        video_query, state_path, state, None,
+        video_query, state_path, state, metrics,
     )
     return images, videos
 
@@ -508,14 +580,21 @@ def main():
 
         state = read_state(args.state_file, snapshot[0])
         decompressor = zstandard.ZstdDecompressor()
+        metrics = {"embedding_seconds": 0.0, "feed_seconds": 0.0,
+                   "pages_seconds": 0.0, "image_seconds": 0.0, "video_seconds": 0.0,
+                   "pages_batches": 0, "image_batches": 0, "video_batches": 0}
+        phase_started = time.monotonic()
         pages = run_pages(
             conn, session, args.vespa_url, args.embedding_url,
-            args.state_file, state, decompressor,
+            args.state_file, state, decompressor, metrics,
         )
+        page_phase_seconds = time.monotonic() - phase_started
+        phase_started = time.monotonic()
         images, videos = run_media(
             conn, session, args.vespa_url, args.embedding_url,
-            args.state_file, state,
+            args.state_file, state, metrics,
         )
+        media_phase_seconds = time.monotonic() - phase_started
         manifest = {
             "snapshot_id": snapshot[0],
             "index_kind": "paida2-main-search",
@@ -573,6 +652,21 @@ def main():
             "vespa_image": "vespaengine/vespa:8.763.13",
             "embedding_model": "intfloat/multilingual-e5-small",
             "embedding_dimension": DIMENSION,
+            "runner_resource_profile": RESOURCE_PROFILE,
+            "phase_timings_seconds": {
+                "pages_total": round(page_phase_seconds, 3),
+                "media_total": round(media_phase_seconds, 3),
+                "pages_query_decode_embed_feed": round(metrics["pages_seconds"], 3),
+                "images": round(metrics["image_seconds"], 3),
+                "videos": round(metrics["video_seconds"], 3),
+                "embedding_wait": round(metrics["embedding_seconds"], 3),
+                "vespa_feed_wait": round(metrics["feed_seconds"], 3),
+            },
+            "batch_counts": {
+                "pages": metrics["pages_batches"],
+                "images": metrics["image_batches"],
+                "videos": metrics["video_batches"],
+            },
         }
         if manifest["vespa_page_count"] < pages:
             raise RuntimeError("Vespa page document count is smaller than the successful feed count")
@@ -581,6 +675,14 @@ def main():
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         print(json.dumps(manifest, ensure_ascii=False, indent=2))
+        print(
+            "Build profile: "
+            f"cpu={RESOURCE_PROFILE['cpu_count']} "
+            f"memory_gib={RESOURCE_PROFILE['memory_bytes'] / 1024**3:.1f} "
+            f"batch={BATCH_SIZE} feed_workers={FEED_WORKERS} "
+            f"embedding_workers={EMBED_WORKERS}",
+            flush=True,
+        )
 
 
 if __name__ == "__main__":
