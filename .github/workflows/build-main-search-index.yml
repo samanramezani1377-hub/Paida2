@@ -58,7 +58,14 @@ jobs:
           echo "Using imported PostgreSQL database artifact $name from run $run_id"
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
-      - name: Download PostgreSQL handoff
+      - name: Restore immutable PostgreSQL handoff cache
+        id: source-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/snapshot
+          key: ${{ runner.os }}-paida2-source-${{ steps.database.outputs.name }}
+      - name: Download PostgreSQL handoff only on cache miss
+        if: steps.source-cache.outputs.cache-hit != 'true'
         uses: actions/download-artifact@v4
         with:
           name: ${{ steps.database.outputs.name }}
@@ -66,15 +73,24 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/snapshot
       - name: Verify database artifact and record initial runner disk capacity
+        id: source-size
         run: |
           set -euo pipefail
           test -s "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump"
           test -s "$RUNNER_TEMP/snapshot/snapshot-id.txt"
+          size=$(du -sb "$RUNNER_TEMP/snapshot" | awk '{print $1}')
           echo "Imported PostgreSQL dump size:"
           stat -c '%n %s bytes' "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump"
           du -sh "$RUNNER_TEMP/snapshot"
+          if (( size <= 6442450944 )); then echo "cacheable=true" >> "$GITHUB_OUTPUT"; else echo "cacheable=false" >> "$GITHUB_OUTPUT"; fi
           echo "Runner disk after artifact download:"
           df -h / "$RUNNER_TEMP"
+      - name: Save reusable PostgreSQL handoff artifact
+        if: steps.source-cache.outputs.cache-hit != 'true' && steps.source-size.outputs.cacheable == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/snapshot
+          key: ${{ runner.os }}-paida2-source-${{ steps.database.outputs.name }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -102,6 +118,15 @@ jobs:
           echo "::add-mask::$password"
           echo "PAIDA_DATABASE_URL=postgresql://paida_search_index_reader:$password@127.0.0.1:5432/paida2_search_index" >> "$GITHUB_ENV"
           PAIDA_DATABASE_URL="postgresql://paida_search_index_reader:$password@127.0.0.1:5432/paida2_search_index" python3 tools/verify_search_index_reader.py
+      - name: Restore or checkpoint reusable main search-index state
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/paida2-main-index/vespa-var
+            ${{ runner.temp }}/index-state.json
+          key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py') }}-
       - name: Start Vespa and E5 inference
         run: |
           set -Eeuo pipefail
@@ -136,7 +161,7 @@ jobs:
           docker run -d --name paida2-main-embeddings -p 8081:80 \
             -v "$RUNNER_TEMP/embedding-cache:/data" \
             ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
-            --model-id intfloat/multilingual-e5-small --max-client-batch-size 32
+            --model-id intfloat/multilingual-e5-small --max-client-batch-size 128
           # Keep a lightweight resource timeline throughout service startup and indexing.
           nohup bash -c 'while true; do
             echo "===== $(date -u +%FT%TZ) ====="
