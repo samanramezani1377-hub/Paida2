@@ -109,8 +109,17 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("index-progress-metrics.json", builder)
         self.assertIn("embedding_wait_seconds", builder)
         verifier = (ROOT / "tools/verify_resumable_checkpoint.py").read_text(encoding="utf-8")
-        self.assertIn("source-dataset.dump", verifier)
+        self.assertIn("source-dataset.sha256", verifier)
+        self.assertIn("SOURCE_ARTIFACT_ID", verifier)
         self.assertIn("resumable-manifest.json", verifier)
+        checkpoint_tool = (ROOT / "tools/index_checkpoint.sh").read_text(encoding="utf-8")
+        pack_section = checkpoint_tool.split("  pack)", 1)[1].split("  unpack)", 1)[0]
+        self.assertNotIn("snapshot/source-dataset.dump", pack_section)
+        self.assertIn("snapshot/source-dataset.sha256", pack_section)
+        preserve_workflow = ROOT / ".github/workflows/preserve-paida2-source.yml"
+        self.assertEqual(workflow_triggers(preserve_workflow), {"workflow_dispatch"})
+        self.assertIn("retention-days: 90", preserve_workflow.read_text(encoding="utf-8"))
+        self.assertIn("paida2-source-dataset-", preserve_workflow.read_text(encoding="utf-8"))
 
     def test_judge_is_a_manual_consumer_of_the_primary_index(self):
         path = ROOT / ".github/workflows/judge.yml"
