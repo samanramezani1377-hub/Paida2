@@ -21,7 +21,7 @@ class AutomaticMetricTests(unittest.TestCase):
         self.assertGreater(dcg([3, 0, 0]), dcg([0, 0, 3]))
 
     def test_all_ablation_variants_are_present(self):
-        self.assertEqual(len(VARIANTS), 9)
+        self.assertEqual(len(VARIANTS), 10)
         self.assertEqual(VARIANTS, SEARCH_VARIANTS)
         self.assertIn("hybrid_full", VARIANTS)
         self.assertIn("hybrid_full_no_pagerank", VARIANTS)
@@ -29,6 +29,7 @@ class AutomaticMetricTests(unittest.TestCase):
         self.assertIn("hybrid_full_no_quality", VARIANTS)
         self.assertIn("hybrid_full_no_trust", VARIANTS)
         self.assertIn("hybrid_full_no_authority", VARIANTS)
+        self.assertIn("hybrid_full_site_cap2", VARIANTS)
 
     def test_aggregate_reports_empty_query_count(self):
         result = aggregate([{
