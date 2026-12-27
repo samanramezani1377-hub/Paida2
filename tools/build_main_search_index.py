@@ -30,7 +30,7 @@ from build_host_pagerank import normalize_host
 from judge_text import index_stem_text, surface_text
 
 DIMENSION = 384
-INDEX_BUILD_FINGERPRINT = "paida2-main-v6-e5-small-384-adaptive-feed-host-pagerank-judge-ablation-vespa-8.763.13-resumable-cancel"
+INDEX_BUILD_FINGERPRINT = "paida2-main-v5-e5-small-384-adaptive-feed-host-pagerank-judge-ablation-vespa-8.763.13"
 
 _SHUTDOWN_REQUESTED = False
 
