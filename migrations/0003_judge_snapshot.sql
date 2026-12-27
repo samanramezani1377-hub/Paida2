@@ -88,6 +88,8 @@ CREATE TABLE IF NOT EXISTS judge_snapshot.anchor_observations (
     last_seen BIGINT NOT NULL,
     pair_hash BYTEA NOT NULL PRIMARY KEY
 );
+CREATE INDEX IF NOT EXISTS judge_anchor_observations_target_seen_idx
+    ON judge_snapshot.anchor_observations(target, last_seen DESC) INCLUDE (source, anchor_text);
 CREATE TABLE IF NOT EXISTS judge_snapshot.trusted_hosts (host TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS judge_snapshot.foreign_hosts (host TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS judge_snapshot.turns (
