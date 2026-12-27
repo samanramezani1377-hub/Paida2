@@ -474,7 +474,8 @@ jobs:
           cp "$RUNNER_TEMP/index-state.json" "$snapshot/index-state.json"
           cp "$RUNNER_TEMP/pagerank.json" "$snapshot/pagerank.json"
           (cd deploy/vespa-main-search && zip -qr "$snapshot/vespa-application.zip" .)
-          tar --zstd -cf "$snapshot/vespa-index.tar.zst" -C "$RUNNER_TEMP/paida2-main-index/vespa-var" .
+          sudo tar --numeric-owner --zstd -cf "$snapshot/vespa-index.tar.zst" -C "$RUNNER_TEMP/paida2-main-index/vespa-var" .
+          sudo chown "$(id -u):$(id -g)" "$snapshot/vespa-index.tar.zst"
           # Validate every portable archive before publishing.
           docker run --rm -v "$snapshot:/snapshot:ro" postgres:19 pg_restore --list /snapshot/source-dataset.dump > "$RUNNER_TEMP/source-dump-contents.txt"
           test -s "$RUNNER_TEMP/source-dump-contents.txt"
