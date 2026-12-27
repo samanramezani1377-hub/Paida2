@@ -167,6 +167,16 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/workflows/build-main-search-index.yml') }}-
             ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-
+      - name: Discard a fallback checkpoint the builder cannot resume
+        if: steps.index-cache.outputs.cache-matched-key != ''
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+        run: |
+          set -euo pipefail
+          if ! PYTHONPATH=tools python3 -c 'import os, pathlib, build_main_search_index as b; b.read_state(pathlib.Path(os.environ["RUNNER_TEMP"]) / "index-state.json", os.environ["SNAPSHOT_ID"])'; then
+            echo "Fallback checkpoint is from another snapshot or builder version; starting fresh."
+            sudo rm -rf "$RUNNER_TEMP/paida2-main-index/vespa-var" "$RUNNER_TEMP/index-state.json"
+          fi
       - name: Find latest resumable Vespa checkpoint artifact
         id: index-artifact
         if: steps.index-cache.outputs.cache-matched-key == ''
@@ -177,7 +187,7 @@ jobs:
         run: |
           set -euo pipefail
           expected="paida2-main-index-checkpoint-${SNAPSHOT_ID}-${INDEX_FINGERPRINT}"
-          item=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq --arg expected "$expected" '.artifacts | map(select(.expired==false and .name==$expected)) | sort_by(.created_at) | last // empty')
+          item=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100&name=$expected" | jq -c --arg expected "$expected" '.artifacts | map(select(.expired==false and .name==$expected)) | sort_by(.created_at) | last // empty')
           artifact_id=$(jq -r '.id // empty' <<< "$item")
           artifact_run_id=$(jq -r '.workflow_run.id // empty' <<< "$item")
           if [[ -n "$artifact_id" && -n "$artifact_run_id" ]]; then
@@ -386,21 +396,12 @@ jobs:
       - name: Build primary page, image and video search index
         run: |
           set -euo pipefail
-          report() {
-            set +e +o pipefail
-            text=$(tail -c 3500 "$RUNNER_TEMP/build.log")
-            text=${text//'%'/'%25'}
-            text=${text//$'\r'/'%0D'}
-            text=${text//$'\n'/'%0A'}
-            echo "::error title=Index build::${text}"
-            exit 1
-          }
-          trap report ERR
-          python3 tools/build_main_search_index.py --database-url "$PAIDA_DATABASE_URL" \
+          # exec lets the runner's cancellation signal reach the builder itself.
+          exec python3 tools/build_main_search_index.py --database-url "$PAIDA_DATABASE_URL" \
             --vespa-url "$PAIDA_VESPA_URL" --embedding-url "$PAIDA_EMBEDDING_URL" \
             --state-file "$RUNNER_TEMP/index-state.json" \
             --pagerank-file "$RUNNER_TEMP/pagerank.json" \
-            --output "$RUNNER_TEMP/snapshot/index-manifest.json" 2>&1 | tee "$RUNNER_TEMP/build.log"
+            --output "$RUNNER_TEMP/snapshot/index-manifest.json"
       - name: Archive and checksum the immutable main search-index bundle
         id: final
         run: |

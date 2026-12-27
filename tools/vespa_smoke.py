@@ -3,8 +3,10 @@
 import time
 
 import requests
+from vespa.application import Vespa
 
-from build_main_search_index import DIMENSION, feed_one, media_document, page_document, stable_id
+from build_main_search_index import (DIMENSION, feed_batch, media_document, page_document,
+                                     stable_id)
 
 VESPA = "http://127.0.0.1:8080"
 VECTOR = [1.0] + [0.0] * (DIMENSION - 1)
@@ -18,7 +20,8 @@ PROFILES = (
 def feed_checked(doc_id, document):
     """Feed a document; on rejection, name the fields Vespa refuses one by one."""
     try:
-        feed_one(VESPA, doc_id, document)
+        feed_batch(Vespa(url=VESPA), [(doc_id, document)],
+                   {"feed_http_requests": 0, "feed_failures": 0, "feed_client_wall_seconds": 0.0})
     except RuntimeError as error:
         refused = []
         for name, value in document["fields"].items():

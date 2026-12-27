@@ -38,8 +38,8 @@ class MainSearchIndexSignalTests(unittest.TestCase):
         }):
             bounded = runner_resource_profile()
         self.assertEqual(bounded["batch_size"], 128)
-        self.assertEqual(bounded["feed_workers"], 64)
-        self.assertEqual(bounded["embedding_workers"], 4)
+        self.assertEqual(bounded["feed_workers"], 128)
+        self.assertEqual(bounded["embedding_workers"], 16)
 
     def test_checkpoint_is_atomic_and_rejects_other_build_fingerprints(self):
         with tempfile.TemporaryDirectory() as directory:

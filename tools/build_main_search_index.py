@@ -15,6 +15,7 @@ import re
 import shutil
 import signal
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock, local
@@ -131,7 +132,7 @@ def runner_resource_profile():
         "memory_available_bytes": memory_bytes,
         "memory_limit_bytes": memory_limit_bytes or memory_total_bytes,
         "disk_free_bytes": disk_free_bytes,
-        "batch_size": max(8, min(256, batch)),
+        "batch_size": max(8, min(128, batch)),
         "feed_workers": max(4, min(128, feed_workers)),
         "embedding_workers": max(1, min(16, embedding_workers)),
         "selection": "cgroup-aware-cpu-memory-disk",
@@ -348,7 +349,9 @@ def feed_batch(vespa_app, documents, metrics):
         with _METRIC_LOCK:
             completed += 1
         if not 200 <= status < 300:
-            failures.append((document_id, status))
+            body = response.json if isinstance(response.json, dict) else {}
+            reason = body.get("message") or body.get("Exception") or ""
+            failures.append((document_id, status, str(reason)[:300]))
         with _METRIC_LOCK:
             metrics["feed_http_requests"] += 1
             if not 200 <= status < 300:
@@ -371,7 +374,7 @@ def feed_batch(vespa_app, documents, metrics):
     with _METRIC_LOCK:
         metrics["feed_client_wall_seconds"] += elapsed
     if failures:
-        sample = ", ".join(f"{doc_id}:HTTP {status}" for doc_id, status in failures[:10])
+        sample = ", ".join(f"{doc_id}: HTTP {status} {reason}" for doc_id, status, reason in failures[:5])
         raise RuntimeError(
             f"Vespa async feed failed for {len(failures)}/{len(operations)} documents: {sample}"
         )
@@ -922,4 +925,12 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main() or 0)
+    try:
+        raise SystemExit(main() or 0)
+    except Exception:
+        if os.environ.get("GITHUB_ACTIONS"):
+            # Also publish the failure as an annotation, readable through the API.
+            text = traceback.format_exc()[-3500:]
+            text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            print(f"::error title=Index build::{text}", flush=True)
+        raise
