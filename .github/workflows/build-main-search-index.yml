@@ -18,14 +18,6 @@ jobs:
   index:
     runs-on: ubuntu-latest
     timeout-minutes: 350
-        env:
-          POSTGRES_USER: paida
-          POSTGRES_PASSWORD: paida_snapshot_temp_only
-          POSTGRES_DB: paida2_search_index
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U paida -d paida2_search_index"
-          --health-interval 10s --health-timeout 5s --health-retries 60
     env:
       PAIDA_DATABASE_URL: postgresql://paida:paida_snapshot_temp_only@127.0.0.1:5432/paida2_search_index
       PGPASSWORD: paida_snapshot_temp_only
