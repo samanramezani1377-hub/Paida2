@@ -157,6 +157,7 @@ jobs:
           echo "PAIDA_DATABASE_URL=postgresql://paida_search_index_reader:$password@127.0.0.1:5432/paida2_search_index" >> "$GITHUB_ENV"
           PAIDA_DATABASE_URL="postgresql://paida_search_index_reader:$password@127.0.0.1:5432/paida2_search_index" python3 tools/verify_search_index_reader.py
       - name: Restore reusable main search-index checkpoint
+        id: index-cache
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -165,6 +166,45 @@ jobs:
           key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/workflows/build-main-search-index.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/workflows/build-main-search-index.yml') }}-
+      - name: Find latest resumable Vespa checkpoint artifact
+        id: index-artifact
+        if: steps.index-cache.outputs.cache-matched-key == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          INDEX_FINGERPRINT: ${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/workflows/build-main-search-index.yml') }}
+        run: |
+          set -euo pipefail
+          expected="paida2-main-index-checkpoint-${SNAPSHOT_ID}-${INDEX_FINGERPRINT}"
+          item=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq --arg expected "$expected" '.artifacts | map(select(.expired==false and .name==$expected)) | sort_by(.created_at) | last // empty')
+          artifact_id=$(jq -r '.id // empty' <<< "$item")
+          artifact_run_id=$(jq -r '.workflow_run.id // empty' <<< "$item")
+          if [[ -n "$artifact_id" && -n "$artifact_run_id" ]]; then
+            echo "name=$expected" >> "$GITHUB_OUTPUT"
+            echo "run_id=$artifact_run_id" >> "$GITHUB_OUTPUT"
+            echo "Found resumable Vespa checkpoint artifact $expected from run $artifact_run_id."
+          else
+            echo "No compatible resumable Vespa checkpoint artifact found."
+          fi
+      - name: Download resumable Vespa checkpoint artifact
+        if: steps.index-artifact.outputs.name != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.index-artifact.outputs.name }}
+          run-id: ${{ steps.index-artifact.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/paida2-checkpoint-restore
+      - name: Restore downloaded Vespa checkpoint files
+        if: steps.index-artifact.outputs.name != ''
+        run: |
+          set -euo pipefail
+          source_dir="$RUNNER_TEMP/paida2-checkpoint-restore/paida2-main-index/vespa-var"
+          test -d "$source_dir"
+          test -s "$RUNNER_TEMP/paida2-checkpoint-restore/index-state.json"
+          mkdir -p "$RUNNER_TEMP/paida2-main-index/vespa-var"
+          rsync -a "$source_dir/" "$RUNNER_TEMP/paida2-main-index/vespa-var/"
+          cp "$RUNNER_TEMP/paida2-checkpoint-restore/index-state.json" "$RUNNER_TEMP/index-state.json"
+          echo "Restored Vespa data directory and per-batch progress state from the cancellation artifact."
       - name: Check minimum runner resources before PageRank
         run: |
           set -euo pipefail
@@ -472,20 +512,32 @@ jobs:
           if [[ -d "$RUNNER_TEMP/paida2-main-index/vespa-var" && -s "$RUNNER_TEMP/index-state.json" ]]; then
             size=$(du -sb "$RUNNER_TEMP/paida2-main-index/vespa-var" "$RUNNER_TEMP/index-state.json" 2>/dev/null | awk '{sum += $1} END {print sum+0}')
           fi
-          if [[ "${{ steps.cleanup.outputs.vespa_clean }}" == "true" ]] && (( size > 0 && size <= 6442450944 )) && [[ -s "$RUNNER_TEMP/index-state.json" ]]; then
+          if [[ "${{ steps.cleanup.outputs.vespa_clean }}" == "true" ]] && (( size > 0 )) && [[ -s "$RUNNER_TEMP/index-state.json" ]]; then
             echo "cacheable=true" >> "$GITHUB_OUTPUT"
           else
             echo "cacheable=false" >> "$GITHUB_OUTPUT"
-            echo "Vespa cache skipped: shutdown was not clean or checkpoint is absent/over 6 GiB."
+            echo "Vespa cache skipped: shutdown was not clean or checkpoint is absent."
           fi
       - name: Save reusable Vespa index checkpoint
         if: always() && steps.index-checkpoint.outputs.cacheable == 'true'
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: |
             ${{ runner.temp }}/paida2-main-index/vespa-var
             ${{ runner.temp }}/index-state.json
           key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/workflows/build-main-search-index.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Upload resumable Vespa checkpoint after cancellation or failure
+        if: ${{ always() && steps.index-checkpoint.outputs.cacheable == 'true' && (cancelled() || failure()) }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-main-index-checkpoint-${{ steps.snapshot.outputs.id }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/workflows/build-main-search-index.yml') }}
+          path: |
+            ${{ runner.temp }}/paida2-main-index/vespa-var/
+            ${{ runner.temp }}/index-state.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
       - name: Measure reusable PostgreSQL checkpoint size
         if: always()
         id: pg-checkpoint
