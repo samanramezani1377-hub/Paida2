@@ -3,11 +3,6 @@ on:
   # Building the primary search index is expensive and strictly manual.
   workflow_dispatch:
     inputs:
-      database_run_id:
-        description: Optional Import Snapshot run ID; blank selects the latest available handoff
-        required: false
-        default: ""
-        type: string
       allow_initial_build:
         description: One-time explicit permission to create the first Vespa index only when no resumable checkpoint exists
         required: false
@@ -32,11 +27,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Set the indexing time budget
         run: echo "PAIDA_BUILD_DEADLINE=$(( $(date +%s) + 290 * 60 ))" >> "$GITHUB_ENV"
-      - name: Resolve reusable imported PostgreSQL database
+      - name: Automatically select the newest valid source dataset
+
         id: database
         env:
           GH_TOKEN: ${{ github.token }}
-          REQUESTED_RUN_ID: ${{ inputs.database_run_id }}
+          REQUESTED_RUN_ID: ""
         run: bash -e .github/scripts/search-index/step-01.sh
       - name: Restore reusable PostgreSQL snapshot state
         id: pg-cache
@@ -127,7 +123,7 @@ jobs:
       - name: Verify restored database and establish read-only builder access
         id: snapshot
         run: bash -e .github/scripts/search-index/step-07.sh
-      - name: Find latest resumable Vespa checkpoint artifact
+      - name: Automatically select the newest resumable or completed index artifact
         id: index-artifact
         env:
           GH_TOKEN: ${{ github.token }}
