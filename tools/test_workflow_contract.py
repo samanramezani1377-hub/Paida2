@@ -53,6 +53,7 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("legacy_spam_rank_factor", builder)
         self.assertIn("anchor_observations", builder)
         self.assertIn("inbound_sites", builder)
+        self.assertNotIn("LIKE 'www.%%'", builder)
         self.assertIn("runner_resource_profile", builder)
         self.assertIn("EMBED_WORKERS", builder)
         self.assertIn("phase_timings_seconds", builder)
