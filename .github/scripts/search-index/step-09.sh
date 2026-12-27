@@ -16,20 +16,33 @@ if [[ "$CHECKPOINT_KIND" == "complete" ]]; then
   cp "$restore_dir/pagerank.json" "$RUNNER_TEMP/pagerank.json"
   test "$(cat "$restore_dir/snapshot-id.txt")" = "$SNAPSHOT_ID"
   test "$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")" = "$SNAPSHOT_ID"
-  echo "Restored completed index state and Vespa data for the exact source snapshot."
+  [[ "$(sha256sum "$restore_dir/source-dataset.dump" | awk '{print $1}')" == "$SOURCE_SHA256" ]] || {
+    echo "Completed bundle source dataset differs from selected immutable source." >&2; exit 1;
+  }
+  echo "Restored completed index state for the exact verified source snapshot."
 elif [[ "$CHECKPOINT_KIND" == "resumable" && -s "$archive" ]]; then
   if [[ -s "$archive.sha256" ]]; then
     (cd "$restore_dir" && sha256sum --check index-checkpoint.tar.zst.sha256)
   fi
-  # Older checkpoints contain only vespa-var + index-state; accept them once,
-  # then the next interrupted run upgrades them to the complete handoff format.
   if tar --zstd -tf "$archive" | grep -qx 'snapshot/source-dataset.dump'; then
+    # Older full checkpoints embedded a duplicate source dump. Verify it once
+    # against the selected immutable source, then discard the duplicate.
     bash tools/index_checkpoint.sh unpack "$archive"
     test "$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")" = "$SNAPSHOT_ID"
     (cd "$RUNNER_TEMP/snapshot" && sha256sum --check SHA256SUMS)
-    python3 tools/verify_resumable_checkpoint.py "$RUNNER_TEMP"
+    legacy_sha=$(sha256sum "$RUNNER_TEMP/snapshot/source-dataset.dump" | awk '{print $1}')
+    [[ "$legacy_sha" == "$SOURCE_SHA256" ]] || {
+      echo "Legacy checkpoint embeds a different source dataset; refusing restore." >&2; exit 1;
+    }
+    rm -f "$RUNNER_TEMP/snapshot/source-dataset.dump"
+  elif tar --zstd -tf "$archive" | grep -qx 'snapshot/resumable-manifest.json'; then
+    bash tools/index_checkpoint.sh unpack "$archive"
+    test "$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")" = "$SNAPSHOT_ID"
+    (cd "$RUNNER_TEMP/snapshot" && sha256sum --check SHA256SUMS)
+    SOURCE_SHA256="$SOURCE_SHA256" SOURCE_ARTIFACT_ID="$SOURCE_ARTIFACT_ID" SOURCE_ARTIFACT_NAME="$SOURCE_ARTIFACT_NAME" \
+      python3 tools/verify_resumable_checkpoint.py "$RUNNER_TEMP"
   else
-    echo "Restoring legacy Vespa-only checkpoint; the durable source artifact remains the authoritative dataset."
+    echo "Restoring legacy Vespa-only checkpoint; the durable source artifact remains authoritative."
     sudo tar --numeric-owner -C "$RUNNER_TEMP" -I zstd -xpf "$archive" \
       paida2-main-index/vespa-var index-state.json
     sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/index-state.json"
