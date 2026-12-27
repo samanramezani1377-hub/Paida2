@@ -13,6 +13,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -29,7 +30,24 @@ from build_host_pagerank import normalize_host
 from judge_text import index_stem_text, surface_text
 
 DIMENSION = 384
-INDEX_BUILD_FINGERPRINT = "paida2-main-v5-e5-small-384-adaptive-feed-host-pagerank-judge-ablation-vespa-8.763.13"
+INDEX_BUILD_FINGERPRINT = "paida2-main-v6-e5-small-384-adaptive-feed-host-pagerank-judge-ablation-vespa-8.763.13-resumable-cancel"
+
+_SHUTDOWN_REQUESTED = False
+
+
+def request_graceful_shutdown(signum, _frame):
+    """Stop scheduling new batches; finish in-flight embeddings/feeds before exit."""
+    global _SHUTDOWN_REQUESTED
+    if not _SHUTDOWN_REQUESTED:
+        _SHUTDOWN_REQUESTED = True
+        print(
+            f"Received signal {signum}; draining in-flight batch and persisting the last confirmed Vespa checkpoint.",
+            flush=True,
+        )
+
+
+def shutdown_requested() -> bool:
+    return _SHUTDOWN_REQUESTED
 
 
 def runner_resource_profile():
@@ -254,13 +272,23 @@ def read_state(path: Path, snapshot_id: str) -> dict:
 
 
 def write_state(path: Path, state: dict) -> None:
+    """Atomically persist a durable local checkpoint after a confirmed feed batch."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    state["checkpoint_sequence"] = int(state.get("checkpoint_sequence", 0)) + 1
+    state["checkpoint_written_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(
-        json.dumps(state, ensure_ascii=False, separators=(",", ":")),
-        encoding="utf-8",
-    )
-    temporary.replace(path)
+    payload = json.dumps(state, ensure_ascii=False, separators=(",", ":"))
+    with temporary.open("w", encoding="utf-8") as handle:
+        handle.write(payload)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+    if hasattr(os, "O_DIRECTORY"):
+        directory_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
 
 
 def decode_body(blob, decompressor):
@@ -485,8 +513,8 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
             print(f"Vespa page feed: {processed:,} cumulative documents ({processed/elapsed:.1f} docs/s this run)", flush=True)
 
     with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
-        while not exhausted or pending:
-            while not exhausted and len(pending) < EMBED_WORKERS + 1:
+        while (not exhausted and not shutdown_requested()) or pending:
+            while not exhausted and not shutdown_requested() and len(pending) < EMBED_WORKERS + 1:
                 queue_next()
             if pending:
                 rows, bodies, future = pending.pop(0)
@@ -586,8 +614,8 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
             print(f"Vespa {kind} feed: {processed:,} cumulative documents ({processed/elapsed:.1f} docs/s this run)", flush=True)
 
     with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
-        while not exhausted or pending:
-            while not exhausted and len(pending) < EMBED_WORKERS + 1:
+        while (not exhausted and not shutdown_requested()) or pending:
+            while not exhausted and not shutdown_requested() and len(pending) < EMBED_WORKERS + 1:
                 queue_next()
             if pending:
                 rows, future = pending.pop(0)
@@ -646,6 +674,8 @@ def run_media(conn, vespa_app, embedding_url, state_path, state, metrics, pagera
         conn, vespa_app, embedding_url, "image",
         image_query, state_path, state, metrics, pagerank_scores,
     )
+    if shutdown_requested():
+        return images, int(state.get("videos_processed", 0))
     videos = run_media_kind(
         conn, vespa_app, embedding_url, "video",
         video_query, state_path, state, metrics, pagerank_scores,
@@ -669,6 +699,8 @@ def vespa_count(session, vespa_url, doc_type):
 
 
 def main():
+    signal.signal(signal.SIGINT, request_graceful_shutdown)
+    signal.signal(signal.SIGTERM, request_graceful_shutdown)
     parser = argparse.ArgumentParser()
     parser.add_argument("--database-url", default=os.environ.get("PAIDA_DATABASE_URL"))
     parser.add_argument("--vespa-url", default=os.environ.get("PAIDA_VESPA_URL", "http://127.0.0.1:8080"))
@@ -759,12 +791,20 @@ def main():
             args.state_file, state, decompressor, metrics, pagerank_scores,
         )
         page_phase_seconds = time.monotonic() - phase_started
+        if shutdown_requested():
+            write_state(args.state_file, state)
+            print("Graceful cancellation checkpoint complete after pages phase; resume is safe.", flush=True)
+            return 130
         phase_started = time.monotonic()
         images, videos = run_media(
             conn, vespa_app, args.embedding_url,
             args.state_file, state, metrics, pagerank_scores,
         )
         media_phase_seconds = time.monotonic() - phase_started
+        if shutdown_requested():
+            write_state(args.state_file, state)
+            print("Graceful cancellation checkpoint complete after media phase; resume is safe.", flush=True)
+            return 130
         manifest = {
             "snapshot_id": snapshot[0],
             "index_kind": "paida2-main-search",
@@ -882,4 +922,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main() or 0)
