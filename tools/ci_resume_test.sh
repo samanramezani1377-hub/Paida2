@@ -54,7 +54,8 @@ import requests
 expected = {"page": 151, "image": 151, "video": 150}
 for kind, count in expected.items():
     root = requests.post("http://127.0.0.1:8080/search/", json={
-        "yql": f'select url from paida where doc_type contains "{kind}"', "hits": 0}, timeout=60).json()["root"]
+        "yql": "select url from paida where " + (
+            'doc_type contains "page"' if kind == "page" else f'media_type contains "{kind}"'), "hits": 0}, timeout=60).json()["root"]
     found = root["fields"]["totalCount"]
     print(f"{kind}: {found} documents after resume")
     if found != count:
