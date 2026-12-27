@@ -48,10 +48,11 @@ wait_for http://127.0.0.1:8080/state/v1/health
 sleep 20
 
 build
-# 150 seeded rows of each kind, plus the smoke test's one page and one image.
+# The resume test uses a clean index: 150 seeded rows of each document kind.
+# Query smoke documents are fed separately after this exact-count validation.
 python3 - <<'PY'
 import requests
-expected = {"page": 151, "image": 151, "video": 150}
+expected = {"page": 150, "image": 150, "video": 150}
 for kind, count in expected.items():
     root = requests.post("http://127.0.0.1:8080/search/", json={
         "yql": "select url from paida where " + (
