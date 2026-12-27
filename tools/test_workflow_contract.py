@@ -26,7 +26,11 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         path = ROOT / ".github/workflows/paida2-search-index.yml"
         triggers = workflow_triggers(path)
         self.assertEqual(triggers, {"workflow_dispatch"})
-        workflow = path.read_text(encoding="utf-8") + "\n" + "\n".join(\n            script.read_text(encoding="utf-8")\n            for script in sorted((ROOT / ".github/scripts/search-index").glob("step-*.sh"))\n        )\n        self.assertIn("tools/build_main_search_index.py", workflow)
+        workflow = path.read_text(encoding="utf-8") + "\n" + "\n".join(
+            script.read_text(encoding="utf-8")
+            for script in sorted((ROOT / ".github/scripts/search-index").glob("step-*.sh"))
+        )
+        self.assertIn("tools/build_main_search_index.py", workflow)
         self.assertIn("deploy/vespa-main-search", workflow)
         self.assertIn("paida2-main-search-index-", workflow)
         # Stay on the free hosted runner while reusing immutable DB and Vespa checkpoints.
