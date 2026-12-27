@@ -37,7 +37,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_RUN_ID: ${{ inputs.database_run_id }}
-        run: bash -e -o pipefail .github/scripts/search-index/step-01.sh
+        run: bash -e .github/scripts/search-index/step-01.sh
       - name: Restore reusable PostgreSQL snapshot state
         id: pg-cache
         uses: actions/cache/restore@v4
@@ -64,28 +64,28 @@ jobs:
           path: ${{ runner.temp }}/snapshot
       - name: Verify downloaded PostgreSQL handoff
         if: steps.pg-cache.outputs.cache-matched-key == ''
-        run: bash -e -o pipefail .github/scripts/search-index/step-02.sh
+        run: bash -e .github/scripts/search-index/step-02.sh
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install indexing dependencies
-        run: bash -e -o pipefail .github/scripts/search-index/step-03.sh
+        run: bash -e .github/scripts/search-index/step-03.sh
       - name: Start reusable PostgreSQL snapshot database
-        run: bash -e -o pipefail .github/scripts/search-index/step-04.sh
+        run: bash -e .github/scripts/search-index/step-04.sh
       - name: Restore imported database only on cache miss
         if: steps.pg-cache.outputs.cache-matched-key == ''
-        run: bash -e -o pipefail .github/scripts/search-index/step-05.sh
+        run: bash -e .github/scripts/search-index/step-05.sh
       - name: Ensure high-throughput source lookup indexes
-        run: bash -e -o pipefail .github/scripts/search-index/step-06.sh
+        run: bash -e .github/scripts/search-index/step-06.sh
       - name: Verify restored database and establish read-only builder access
         id: snapshot
-        run: bash -e -o pipefail .github/scripts/search-index/step-07.sh
+        run: bash -e .github/scripts/search-index/step-07.sh
       - name: Find latest resumable Vespa checkpoint artifact
         id: index-artifact
         env:
           GH_TOKEN: ${{ github.token }}
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
-        run: bash -e -o pipefail .github/scripts/search-index/step-08.sh
+        run: bash -e .github/scripts/search-index/step-08.sh
       - name: Download resumable Vespa checkpoint artifact
         if: steps.index-artifact.outputs.name != ''
         uses: actions/download-artifact@v4
@@ -96,7 +96,7 @@ jobs:
           path: ${{ runner.temp }}/paida2-checkpoint-restore
       - name: Restore downloaded Vespa checkpoint files
         if: steps.index-artifact.outputs.name != ''
-        run: bash -e -o pipefail .github/scripts/search-index/step-09.sh
+        run: bash -e .github/scripts/search-index/step-09.sh
       - name: Restore reusable main search-index checkpoint
         id: index-cache
         if: steps.index-artifact.outputs.name == ''
@@ -113,9 +113,9 @@ jobs:
         env:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
           ALLOW_INITIAL_BUILD: ${{ inputs.allow_initial_build }}
-        run: bash -e -o pipefail .github/scripts/search-index/step-10.sh
+        run: bash -e .github/scripts/search-index/step-10.sh
       - name: Check minimum runner resources before PageRank
-        run: bash -e -o pipefail .github/scripts/search-index/step-11.sh
+        run: bash -e .github/scripts/search-index/step-11.sh
       - name: Restore reusable host PageRank projection
         id: pagerank-cache
         uses: actions/cache/restore@v4
@@ -152,13 +152,13 @@ jobs:
           path: ${{ runner.temp }}/pagerank.json
           key: ${{ steps.pagerank-cache.outputs.cache-primary-key }}
       - name: Check minimum runner resources before Vespa startup
-        run: bash -e -o pipefail .github/scripts/search-index/step-12.sh
+        run: bash -e .github/scripts/search-index/step-12.sh
       - name: Start Vespa and E5 inference
-        run: bash -e -o pipefail .github/scripts/search-index/step-13.sh
+        run: bash -e .github/scripts/search-index/step-13.sh
       - name: Deploy primary Paida2 Vespa application
-        run: bash -e -o pipefail .github/scripts/search-index/step-14.sh
+        run: bash -e .github/scripts/search-index/step-14.sh
       - name: Build primary page, image and video search index
-        run: bash -e -o pipefail .github/scripts/search-index/step-15.sh
+        run: bash -e .github/scripts/search-index/step-15.sh
       - name: Assemble, validate and checksum the complete portable index bundle
         id: final
         env:
@@ -166,7 +166,7 @@ jobs:
           SOURCE_ARTIFACT_NAME: ${{ steps.database.outputs.name }}
           SOURCE_ARTIFACT_ID: ${{ steps.database.outputs.artifact_id }}
           SOURCE_RUN_ID: ${{ steps.database.outputs.run_id }}
-        run: bash -e -o pipefail .github/scripts/search-index/step-16.sh
+        run: bash -e .github/scripts/search-index/step-16.sh
       - name: Publish the complete immutable main search-index bundle
         uses: actions/upload-artifact@v4
         with:
@@ -183,12 +183,12 @@ jobs:
           name: paida2-main-search-index-${{ steps.final.outputs.id }}
           path: ${{ runner.temp }}/published-bundle-verification
       - name: Verify published bundle contents and archive readability
-        run: bash -e -o pipefail .github/scripts/search-index/step-17.sh
+        run: bash -e .github/scripts/search-index/step-17.sh
       - name: Collect failure diagnostics
         if: always()
         env:
           JOB_STATUS: ${{ job.status }}
-        run: bash -e -o pipefail .github/scripts/search-index/step-18.sh
+        run: bash -e .github/scripts/search-index/step-18.sh
       - name: Upload failure diagnostics
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@v4
@@ -201,11 +201,11 @@ jobs:
       - name: Stop temporary database and inference services
         id: cleanup
         if: always()
-        run: bash -e -o pipefail .github/scripts/search-index/step-19.sh
+        run: bash -e .github/scripts/search-index/step-19.sh
       - name: Measure reusable Vespa checkpoint size
         if: always()
         id: index-checkpoint
-        run: bash -e -o pipefail .github/scripts/search-index/step-20.sh
+        run: bash -e .github/scripts/search-index/step-20.sh
       - name: Pack resumable Vespa checkpoint
         id: index-pack
         if: ${{ always() && steps.index-checkpoint.outputs.cacheable == 'true' && (cancelled() || failure()) }}
@@ -222,7 +222,7 @@ jobs:
       - name: Summarize CPU resource telemetry
         if: always()
         shell: bash
-        run: bash -e -o pipefail .github/scripts/search-index/step-21.sh
+        run: bash -e .github/scripts/search-index/step-21.sh
       - name: Upload CPU resource telemetry
         if: always()
         uses: actions/upload-artifact@v4
