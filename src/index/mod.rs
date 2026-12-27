@@ -957,6 +957,59 @@ mod tests {
     }
 
     #[test]
+    fn live_page_documents_apply_host_spam_and_independent_link_authority() {
+        let page = PendingPage {
+            url: "https://promo-1xbet.example/article".into(),
+            revision: 1,
+            host: "promo-1xbet.example".into(),
+            title: "خبر و اطلاعات".into(),
+            description: "توضیحات".into(),
+            body: "این یک متن فارسی معمولی برای بررسی رتبه‌بندی صفحه است. ".repeat(20),
+            language: "fa".into(),
+            published_at: None,
+            fetched_at: 1_700_000_000,
+            outgoing_links: 2,
+            inbound_sites: 8,
+            site_quality: 0.8,
+            site_trusted: false,
+        };
+        let document = page_document(&page, &[0.0; EMBEDDING_DIMENSION]);
+        let fields = document.get("fields").unwrap();
+        assert!(fields["page_spam"].as_f64().unwrap() >= 0.95);
+        assert!(fields["authority_multiplier"].as_f64().unwrap() > 1.0);
+        assert!(fields["spam_signals"].as_array().unwrap().contains(&json!(5)));
+        assert_eq!(fields["inbound_sites"], json!(8));
+    }
+
+    #[test]
+    fn media_documents_inherit_parent_page_spam_and_authority() {
+        let media = PendingMedia {
+            id: 1,
+            revision: 1,
+            page_url: "https://promo-1xbet.example/article".into(),
+            page_host: "promo-1xbet.example".into(),
+            media_url: "https://cdn.example/image.jpg".into(),
+            media_type: "image".into(),
+            title: "تصویر".into(),
+            description: "توضیح تصویر".into(),
+            width: Some(640),
+            height: Some(480),
+            active: true,
+            page_title: "خبر و اطلاعات".into(),
+            page_body: "این یک متن فارسی معمولی برای بررسی رتبه‌بندی صفحه است. ".repeat(20),
+            page_outgoing_links: 2,
+            inbound_sites: 8,
+            site_quality: 0.8,
+            site_trusted: false,
+        };
+        let document = media_document(&media, &[0.0; EMBEDDING_DIMENSION]);
+        let fields = document.get("fields").unwrap();
+        assert!(fields["page_spam"].as_f64().unwrap() >= 0.95);
+        assert!(fields["authority_multiplier"].as_f64().unwrap() > 1.0);
+        assert!(fields["spam_signals"].as_array().unwrap().contains(&json!(5)));
+    }
+
+    #[test]
     fn response_helpers_handle_missing_and_signed_fingerprints() {
         assert!(response_children(&json!({"root":{"children":[]}})).is_empty());
         assert_eq!(as_u64(&json!(-1)), Some(u64::MAX));
