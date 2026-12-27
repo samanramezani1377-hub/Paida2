@@ -458,12 +458,12 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
                COALESCE(r.distrust,0.0),COALESCE(r.copied,0.0),COALESCE(r.pages,0),
                EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th
                       WHERE th.host IN (p.host,
-                        CASE WHEN p.host LIKE 'www.%%' THEN substring(p.host from 5)
+                        CASE WHEN left(p.host,4)='www.' THEN substring(p.host from 5)
                              ELSE 'www.' || p.host END)),
                COALESCE(h.availability,'unchecked'),h.checked_at,encode(p.signals,'hex'),
                (SELECT COUNT(DISTINCT hl.source) FROM judge_snapshot.host_links hl
                 WHERE hl.target IN (p.host,
-                    CASE WHEN p.host LIKE 'www.%%' THEN substring(p.host from 5)
+                    CASE WHEN left(p.host,4)='www.' THEN substring(p.host from 5)
                          ELSE 'www.' || p.host END)
                   AND hl.last_seen >= EXTRACT(EPOCH FROM NOW())::bigint - 15552000
                   AND (EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th WHERE th.host=hl.source)
@@ -483,9 +483,9 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
                p.score_version,p.signals_version
         FROM judge_snapshot.pages p
         LEFT JOIN judge_snapshot.site_ratings r
-          ON r.host=CASE WHEN p.host LIKE 'www.%%' THEN substring(p.host from 5) ELSE p.host END
+          ON r.host=CASE WHEN left(p.host,4)='www.' THEN substring(p.host from 5) ELSE p.host END
         LEFT JOIN judge_snapshot.hosts h
-          ON h.host=CASE WHEN p.host LIKE 'www.%%' THEN substring(p.host from 5) ELSE p.host END
+          ON h.host=CASE WHEN left(p.host,4)='www.' THEN substring(p.host from 5) ELSE p.host END
         WHERE p.body_z IS NOT NULL AND octet_length(p.body_z)>0 AND p.url>%s
         ORDER BY p.url
     """, (last_url,))
@@ -654,17 +654,17 @@ def run_media(conn, vespa_app, embedding_url, state_path, state, metrics, pagera
         COALESCE(sr.distrust,0),COALESCE(sr.copied,0),COALESCE(sr.pages,0),
         EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th
                WHERE th.host IN (COALESCE(mc.host,''),
-                    CASE WHEN mc.host LIKE 'www.%%' THEN substring(mc.host from 5)
+                    CASE WHEN left(mc.host,4)='www.' THEN substring(mc.host from 5)
                          ELSE 'www.' || COALESCE(mc.host,'') END)),
         COALESCE(h.availability,'unchecked'),h.checked_at,encode(pg.signals,'hex'),
         (SELECT COUNT(DISTINCT hl.source) FROM judge_snapshot.host_links hl
          WHERE hl.target IN (COALESCE(mc.host,''),
-             CASE WHEN mc.host LIKE 'www.%%' THEN substring(mc.host from 5)
+             CASE WHEN left(mc.host,4)='www.' THEN substring(mc.host from 5)
                   ELSE 'www.' || COALESCE(mc.host,'') END)
            AND hl.last_seen >= EXTRACT(EPOCH FROM NOW())::bigint - 15552000
            AND (EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th WHERE th.host=hl.source)
                 OR EXISTS(SELECT 1 FROM judge_snapshot.site_ratings sr2
-                          WHERE sr2.host=CASE WHEN hl.source LIKE 'www.%%'
+                          WHERE sr2.host=CASE WHEN left(hl.source,4)='www.'
                                THEN substring(hl.source from 5) ELSE hl.source END
                             AND sr2.spam < 25))
            AND regexp_replace(lower(hl.source), '(specialis|socialis|commercialis|officialis|financialis|artificialis|racialis|provincialis)', ' ', 'g') !~ '(backlink|1xbet|xborobet|shartbandi|onlinecasino|viagra|cialis|levitra|baclofen|cymbalta|tramadol|canadianpharm|withoutdoctor|withoutprescription)')
@@ -673,9 +673,9 @@ def run_media(conn, vespa_app, embedding_url, state_path, state, metrics, pagera
         LEFT JOIN judge_snapshot.media_crawl_pages mc ON mc.url={page_url}
         LEFT JOIN judge_snapshot.pages pg ON pg.url={page_url}
         LEFT JOIN judge_snapshot.site_ratings sr
-          ON sr.host=CASE WHEN mc.host LIKE 'www.%%' THEN substring(mc.host from 5) ELSE mc.host END
+          ON sr.host=CASE WHEN left(mc.host,4)='www.' THEN substring(mc.host from 5) ELSE mc.host END
         LEFT JOIN judge_snapshot.hosts h
-          ON h.host=CASE WHEN mc.host LIKE 'www.%%' THEN substring(mc.host from 5) ELSE mc.host END
+          ON h.host=CASE WHEN left(mc.host,4)='www.' THEN substring(mc.host from 5) ELSE mc.host END
     """
     image_query = f"""
         SELECT i.image_url,i.page_url,COALESCE(mc.host,''),i.title,i.alt,
