@@ -52,12 +52,12 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/postgres-data
-          key: ${{ runner.os }}-paida2-postgres-${{ steps.database.outputs.name }}-${{ github.run_id }}
+          key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-${{ github.run_id }}
           restore-keys: |
-            ${{ runner.os }}-paida2-postgres-${{ steps.database.outputs.name }}-
-      - name: Restore or save immutable source-dump cache
+            ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-
+      - name: Restore immutable source-dump cache
         id: source-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             ${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
@@ -133,15 +133,15 @@ jobs:
           echo "::add-mask::$password"
           echo "PAIDA_DATABASE_URL=postgresql://paida_search_index_reader:$password@127.0.0.1:5432/paida2_search_index" >> "$GITHUB_ENV"
           PAIDA_DATABASE_URL="postgresql://paida_search_index_reader:$password@127.0.0.1:5432/paida2_search_index" python3 tools/verify_search_index_reader.py
-      - name: Restore or checkpoint reusable main search-index state
-        uses: actions/cache@v4
+      - name: Restore reusable main search-index checkpoint
+        uses: actions/cache/restore@v4
         with:
           path: |
             ${{ runner.temp }}/paida2-main-index/vespa-var
             ${{ runner.temp }}/index-state.json
-          key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py') }}-${{ github.run_id }}
+          key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', '.github/workflows/build-main-search-index.yml') }}-${{ github.run_id }}
           restore-keys: |
-            ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py') }}-
+            ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', '.github/workflows/build-main-search-index.yml') }}-
       - name: Start Vespa and E5 inference
         run: |
           set -Eeuo pipefail
@@ -361,4 +361,4 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/postgres-data
-          key: ${{ runner.os }}-paida2-postgres-${{ steps.database.outputs.name }}-${{ github.run_id }}
+          key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-${{ github.run_id }}
