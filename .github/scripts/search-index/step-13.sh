@@ -6,7 +6,7 @@ diagnostics() {
   free -h || true
   df -h / "$RUNNER_TEMP" || true
   docker ps -a --no-trunc || true
-  for name in paida2-main-vespa paida2-main-embeddings; do
+  for name in paida2-main-postgres paida2-main-vespa paida2-main-embeddings; do
     echo "===== $name inspect ====="
     docker inspect "$name" --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}} started={{.State.StartedAt}} finished={{.State.FinishedAt}}' 2>&1 || true
     echo "===== $name logs ====="
@@ -38,7 +38,7 @@ nohup bash -c 'while true; do
   printf "===== %s =====\n" "$(date -u +%FT%TZ)"
   awk '/^cpu / {print "HOST_CPU_TICKS " $0}' /proc/stat
   awk '/MemAvailable:/ {print "HOST_MEM_AVAILABLE " $2 " kB"}' /proc/meminfo
-  docker stats --no-stream --format "CONTAINER {{.Name}} CPU={{.CPUPerc}} MEM={{.MemUsage}} MEM_PCT={{.MemPerc}}" paida2-main-vespa paida2-main-embeddings 2>&1 || true
+  docker stats --no-stream --format "CONTAINER {{.Name}} CPU={{.CPUPerc}} MEM={{.MemUsage}} MEM_PCT={{.MemPerc}}" paida2-main-postgres paida2-main-vespa paida2-main-embeddings 2>&1 || true
   sleep 2
 done' > "$RUNNER_TEMP/resource-monitor.log" 2>&1 < /dev/null &
 echo $! > "$RUNNER_TEMP/resource-monitor.pid"
