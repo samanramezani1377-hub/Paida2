@@ -27,6 +27,7 @@ class AutomaticMetricTests(unittest.TestCase):
         self.assertIn("hybrid_full_no_spam", VARIANTS)
         self.assertIn("hybrid_full_no_quality", VARIANTS)
         self.assertIn("hybrid_full_no_trust", VARIANTS)
+        self.assertIn("hybrid_full_no_authority", VARIANTS)
 
     def test_aggregate_reports_empty_query_count(self):
         result = aggregate([{
