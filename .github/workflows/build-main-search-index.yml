@@ -52,7 +52,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/postgres-data
-          key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-${{ github.run_id }}
+          key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-
       - name: Restore or save immutable source-dump cache
@@ -139,7 +139,7 @@ jobs:
           path: |
             ${{ runner.temp }}/paida2-main-index/vespa-var
             ${{ runner.temp }}/index-state.json
-          key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', '.github/workflows/build-main-search-index.yml') }}-${{ github.run_id }}
+          key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', '.github/workflows/build-main-search-index.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', '.github/workflows/build-main-search-index.yml') }}-
       - name: Start Vespa and E5 inference
@@ -333,7 +333,7 @@ jobs:
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: paida2-main-search-index-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          name: paida2-main-search-index-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/paida2-failure-diagnostics/
           if-no-files-found: warn
           compression-level: 6
@@ -372,7 +372,7 @@ jobs:
           path: |
             ${{ runner.temp }}/paida2-main-index/vespa-var
             ${{ runner.temp }}/index-state.json
-          key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', '.github/workflows/build-main-search-index.yml') }}-${{ github.run_id }}
+          key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', '.github/workflows/build-main-search-index.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Measure reusable PostgreSQL checkpoint size
         if: always()
         id: pg-checkpoint
@@ -391,4 +391,4 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/postgres-data
-          key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-${{ github.run_id }}
+          key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-${{ github.run_id }}-${{ github.run_attempt }}
