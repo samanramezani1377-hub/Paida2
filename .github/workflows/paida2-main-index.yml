@@ -230,6 +230,8 @@ jobs:
       - name: Pack resumable source + index checkpoint
         id: index-pack
         if: ${{ always() && steps.index-checkpoint.outputs.cacheable == 'true' && (cancelled() || failure()) }}
+        env:
+          PAIDA_CHECKPOINT_FORMAT: full
         run: bash tools/index_checkpoint.sh pack
       - name: Verify packaged resumable source + index handoff
         if: ${{ always() && steps.index-pack.outcome == 'success' }}
