@@ -1,0 +1,292 @@
+name: Paida2 Search Index
+on:
+  # Building the primary search index is expensive and strictly manual.
+  workflow_dispatch:
+    inputs:
+      database_run_id:
+        description: Optional Import Snapshot run ID; blank selects the latest available handoff
+        required: false
+        default: ""
+        type: string
+      allow_initial_build:
+        description: One-time explicit permission to create the first Vespa index only when no resumable checkpoint exists
+        required: false
+        default: false
+        type: boolean
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: paida2-main-search-index
+  cancel-in-progress: false
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      PAIDA_DATABASE_URL: postgresql://paida:paida_snapshot_temp_only@127.0.0.1:5432/paida2_search_index
+      PGPASSWORD: paida_snapshot_temp_only
+      PAIDA_VESPA_URL: http://127.0.0.1:8080
+      PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set the indexing time budget
+        run: echo "PAIDA_BUILD_DEADLINE=$(( $(date +%s) + 290 * 60 ))" >> "$GITHUB_ENV"
+      - name: Resolve reusable imported PostgreSQL database
+        id: database
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_RUN_ID: ${{ inputs.database_run_id }}
+        run: bash -e -o pipefail .github/scripts/search-index/step-01.sh
+      - name: Restore reusable PostgreSQL snapshot state
+        id: pg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/postgres-data
+          key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-
+      - name: Restore or save immutable source-dump cache
+        id: source-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
+            ${{ runner.temp }}/snapshot/snapshot-id.txt
+          key: ${{ runner.os }}-paida2-source-${{ steps.database.outputs.name }}
+      - name: Download PostgreSQL handoff only on source-cache miss
+        if: steps.source-cache.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.database.outputs.name }}
+          run-id: ${{ steps.database.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/snapshot
+      - name: Verify downloaded PostgreSQL handoff
+        if: steps.pg-cache.outputs.cache-matched-key == ''
+        run: bash -e -o pipefail .github/scripts/search-index/step-02.sh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install indexing dependencies
+        run: bash -e -o pipefail .github/scripts/search-index/step-03.sh
+      - name: Start reusable PostgreSQL snapshot database
+        run: bash -e -o pipefail .github/scripts/search-index/step-04.sh
+      - name: Restore imported database only on cache miss
+        if: steps.pg-cache.outputs.cache-matched-key == ''
+        run: bash -e -o pipefail .github/scripts/search-index/step-05.sh
+      - name: Ensure high-throughput source lookup indexes
+        run: bash -e -o pipefail .github/scripts/search-index/step-06.sh
+      - name: Verify restored database and establish read-only builder access
+        id: snapshot
+        run: bash -e -o pipefail .github/scripts/search-index/step-07.sh
+      - name: Find latest resumable Vespa checkpoint artifact
+        id: index-artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+        run: bash -e -o pipefail .github/scripts/search-index/step-08.sh
+      - name: Download resumable Vespa checkpoint artifact
+        if: steps.index-artifact.outputs.name != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.index-artifact.outputs.name }}
+          run-id: ${{ steps.index-artifact.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/paida2-checkpoint-restore
+      - name: Restore downloaded Vespa checkpoint files
+        if: steps.index-artifact.outputs.name != ''
+        run: bash -e -o pipefail .github/scripts/search-index/step-09.sh
+      - name: Restore reusable main search-index checkpoint
+        id: index-cache
+        if: steps.index-artifact.outputs.name == ''
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/paida2-main-index/vespa-var
+            ${{ runner.temp }}/index-state.json
+          key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/workflows/paida2-main-index.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/workflows/paida2-main-index.yml') }}-
+            ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-
+      - name: Require a compatible resumable Vespa checkpoint or explicit first-build approval
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          ALLOW_INITIAL_BUILD: ${{ inputs.allow_initial_build }}
+        run: bash -e -o pipefail .github/scripts/search-index/step-10.sh
+import json
+import os
+from pathlib import Path
+import build_main_search_index as builder
+
+state_path = Path(os.environ["RUNNER_TEMP"]) / "index-state.json"
+expected_snapshot = os.environ["SNAPSHOT_ID"]
+raw = json.loads(state_path.read_text(encoding="utf-8"))
+state = builder.read_state(state_path, expected_snapshot)
+pages = int(state.get("pages_processed", 0))
+images = int(state.get("images_processed", 0))
+videos = int(state.get("videos_processed", 0))
+total = pages + images + videos
+if total <= 0:
+    raise SystemExit(
+        "Restored checkpoint contains no confirmed indexed documents; "
+        "refusing to resume an empty or unconfirmed checkpoint."
+    )
+if pages > 0 and not state.get("pages_last_url"):
+    raise SystemExit("Checkpoint page progress is missing its resume cursor.")
+for kind, count in (("images", images), ("videos", videos)):
+    cursor = state.get(f"{kind}_last_key")
+    if count > 0 and not (isinstance(cursor, list) and len(cursor) == 2 and all(cursor)):
+        raise SystemExit(f"Checkpoint {kind} progress is missing its composite cursor.")
+print(
+    "Verified resumable checkpoint:",
+    f"snapshot_id={expected_snapshot}",
+    f"build_fingerprint={raw.get('build_fingerprint')}",
+    f"pages={pages}",
+    f"images={images}",
+    f"videos={videos}",
+    f"checkpoint_sequence={state.get('checkpoint_sequence', 'legacy')}",
+)
+PY
+          else
+            echo "::error::Checkpoint is incomplete: state file and Vespa data must either both exist or both be absent. Refusing to combine partial state with a fresh index."
+            exit 1
+          fi
+      - name: Check minimum runner resources before PageRank
+        run: bash -e -o pipefail .github/scripts/search-index/step-11.sh
+      - name: Restore reusable host PageRank projection
+        id: pagerank-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pagerank.json
+          key: ${{ runner.os }}-paida2-pagerank-${{ steps.database.outputs.name }}-${{ steps.snapshot.outputs.id }}-${{ hashFiles('tools/build_host_pagerank.py') }}
+      - name: Build or reuse local host PageRank projection
+        run: |
+          set -euo pipefail
+          pagerank_file="$RUNNER_TEMP/pagerank.json"
+          if [[ ! -s "$pagerank_file" ]]; then
+            python3 tools/build_host_pagerank.py \
+              --database-url "$PAIDA_DATABASE_URL" \
+              --output "$pagerank_file" \
+              --work-db "$RUNNER_TEMP/pagerank-work.sqlite"
+            rm -f "$RUNNER_TEMP/pagerank-work.sqlite"
+          else
+            echo "Reusing snapshot-scoped PageRank projection from Actions cache."
+          fi
+          EXPECTED_SNAPSHOT_ID="${{ steps.snapshot.outputs.id }}" python3 - "$pagerank_file" <<'PY'
+          import json,os,sys
+          data=json.load(open(sys.argv[1],encoding="utf-8"))
+          assert data.get("algorithm") == "host-pagerank-v1"
+          assert data.get("snapshot_id") == os.environ["EXPECTED_SNAPSHOT_ID"]
+          assert int(data.get("node_count",0)) > 0 and int(data.get("edge_count",0)) > 0
+          assert data.get("scores") and all(0.0 <= float(v) <= 1.0 for v in data["scores"].values())
+          print("PageRank verified:", {k:v for k,v in data.items() if k != "scores"})
+          PY
+      - name: Save host PageRank projection
+        if: steps.pagerank-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/pagerank.json
+          key: ${{ steps.pagerank-cache.outputs.cache-primary-key }}
+      - name: Check minimum runner resources before Vespa startup
+        run: bash -e -o pipefail .github/scripts/search-index/step-12.sh
+      - name: Start Vespa and E5 inference
+        run: bash -e -o pipefail .github/scripts/search-index/step-13.sh
+      - name: Deploy primary Paida2 Vespa application
+        run: bash -e -o pipefail .github/scripts/search-index/step-14.sh
+      - name: Build primary page, image and video search index
+        run: bash -e -o pipefail .github/scripts/search-index/step-15.sh
+      - name: Assemble, validate and checksum the complete portable index bundle
+        id: final
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          SOURCE_ARTIFACT_NAME: ${{ steps.database.outputs.name }}
+          SOURCE_ARTIFACT_ID: ${{ steps.database.outputs.artifact_id }}
+          SOURCE_RUN_ID: ${{ steps.database.outputs.run_id }}
+        run: bash -e -o pipefail .github/scripts/search-index/step-16.sh
+      - name: Publish the complete immutable main search-index bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-main-search-index-${{ steps.final.outputs.id }}
+          path: |
+            ${{ runner.temp }}/snapshot/**
+            !${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - name: Download and independently verify the published bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: paida2-main-search-index-${{ steps.final.outputs.id }}
+          path: ${{ runner.temp }}/published-bundle-verification
+      - name: Verify published bundle contents and archive readability
+        run: bash -e -o pipefail .github/scripts/search-index/step-17.sh
+      - name: Collect failure diagnostics
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: bash -e -o pipefail .github/scripts/search-index/step-18.sh
+      - name: Upload failure diagnostics
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-main-search-index-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/paida2-failure-diagnostics/
+          if-no-files-found: warn
+          compression-level: 6
+          retention-days: 14
+      - name: Stop temporary database and inference services
+        id: cleanup
+        if: always()
+        run: bash -e -o pipefail .github/scripts/search-index/step-19.sh
+      - name: Measure reusable Vespa checkpoint size
+        if: always()
+        id: index-checkpoint
+        run: bash -e -o pipefail .github/scripts/search-index/step-20.sh
+      - name: Pack resumable Vespa checkpoint
+        id: index-pack
+        if: ${{ always() && steps.index-checkpoint.outputs.cacheable == 'true' && (cancelled() || failure()) }}
+        run: bash tools/index_checkpoint.sh pack
+      - name: Upload resumable Vespa checkpoint after cancellation or failure
+        if: ${{ always() && steps.index-pack.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-main-index-checkpoint-${{ steps.snapshot.outputs.id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/index-checkpoint.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - name: Summarize CPU resource telemetry
+        if: always()
+        shell: bash
+        run: bash -e -o pipefail .github/scripts/search-index/step-21.sh
+      - name: Upload CPU resource telemetry
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-cpu-resource-telemetry-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/paida2-resource-telemetry/
+          if-no-files-found: warn
+          compression-level: 6
+          retention-days: 30
+      - name: Measure reusable PostgreSQL checkpoint size
+        if: always()
+        id: pg-checkpoint
+        run: |
+          set -euo pipefail
+          size=0
+          if [[ -d "$RUNNER_TEMP/postgres-data" ]]; then size=$(du -sb "$RUNNER_TEMP/postgres-data" | awk '{print $1+0}'); fi
+          echo "PostgreSQL checkpoint: size=$size clean=${{ steps.cleanup.outputs.pg_clean }}"
+          if [[ "${{ steps.cleanup.outputs.pg_clean }}" == "true" ]] && (( size > 0 && size <= 6442450944 )) && [[ -s "$RUNNER_TEMP/postgres-data/19/docker/PG_VERSION" ]]; then
+            echo "cacheable=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "cacheable=false" >> "$GITHUB_OUTPUT"
+            echo "PostgreSQL cache skipped: checkpoint is absent or larger than 6 GiB."
+          fi
+      - name: Save reusable PostgreSQL snapshot state
+        if: always() && steps.pg-checkpoint.outputs.cacheable == 'true' && steps.snapshot.outputs.id != ''
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/postgres-data
+          key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-${{ github.run_id }}-${{ github.run_attempt }}
