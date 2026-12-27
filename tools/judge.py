@@ -469,7 +469,22 @@ def main():
                 f"{m['recall_at_50_candidate_pool']:.4f} |"
             )
         lines.append("")
-    lines += ["## Weak queries in hybrid_full", ""]
+    lines += [
+        "## Per-query results — every query",
+        "",
+        "| Query | Category | Full nDCG@10 | Full MRR@10 | Full P@10 | Full Recall@50 | Site-cap nDCG@10 | Site-cap MRR@10 |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for row in enriched:
+        full = row["variants"]["hybrid_full"]
+        diverse = row["variants"]["hybrid_full_site_cap2"]
+        lines.append(
+            f"| {row['query']} | {row['category']} | {full['ndcg_at_10']:.3f} | "
+            f"{full['mrr_at_10']:.3f} | {full['precision_at_10']:.3f} | "
+            f"{full['recall_at_50_candidate_pool']:.3f} | "
+            f"{diverse['ndcg_at_10']:.3f} | {diverse['mrr_at_10']:.3f} |"
+        )
+    lines += ["", "## Weak queries in hybrid_full", ""]
     for row in weak:
         lines.append(
             f"- {row['query']} ({row['category']}): no model-relevant result in Top 10; "
