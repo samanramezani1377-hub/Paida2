@@ -8,7 +8,7 @@ schema paida {
             indexing: summary | attribute
             attribute: fast-search
         }
-        field host type string {
+        field site_host type string {
             indexing: summary | attribute
             attribute: fast-search
         }

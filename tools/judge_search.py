@@ -128,7 +128,7 @@ def search_variant(endpoint, query, vector, variant):
             continue
         hits.append({
             "url": url,
-            "host": fields.get("host", ""),
+            "host": fields.get("site_host", ""),
             "title": fields.get("title_display", ""),
             "description": fields.get("description_display", ""),
             "vespa_score": float(child.get("relevance", 0.0)),

@@ -282,7 +282,7 @@ def page_document(row, body, embedding, pagerank=0.0):
     title, description = title or "", description or ""
     host = host or (urlparse(url).hostname or "")
     fields = {
-        "doc_type": "page", "url": url, "host": host,
+        "doc_type": "page", "url": url, "site_host": host,
         "domain": index_stem_text(host.replace(".", " ")),
         "domain_surface": surface_text(host.replace(".", " ")),
         "domain_exact": host.removeprefix("www.").lower(),
@@ -422,7 +422,7 @@ def media_document(kind, media_url, page_url, host, title, description,
      site_distrust, site_copied, site_pages, trusted, availability,
      checked_at, spam_signals, inbound_sites) = ranking
     fields = {
-        "doc_type": "media", "url": media_url, "host": host,
+        "doc_type": "media", "url": media_url, "site_host": host,
         "domain": index_stem_text(host.replace(".", " ")),
         "domain_surface": surface_text(host.replace(".", " ")),
         "domain_exact": host.removeprefix("www.").lower(),

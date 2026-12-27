@@ -47,7 +47,7 @@ def main():
         if not search(hybrid, profile):
             raise SystemExit(f"{profile}: hybrid query found nothing")
     site = ('select * from paida where doc_type contains "page" AND '
-            '(host contains @site OR host matches @site_regex) AND userInput(@query)')
+            '(site_host contains @site OR site_host matches @site_regex) AND userInput(@query)')
     if not search(site, "hybrid", site="example.test", site_regex=r".*\\.example\\.test$"):
         raise SystemExit("site: filter query found nothing")
     print(f"Vespa smoke passed for {len(PROFILES)} rank profiles")

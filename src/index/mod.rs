@@ -262,7 +262,7 @@ impl SearchIndex {
             "doc_type contains \"page\""
         };
         let host_filter = if site_filter.is_some() {
-            " AND (host contains @site OR host matches @site_regex)"
+            " AND (site_host contains @site OR site_host matches @site_regex)"
         } else {
             ""
         };
@@ -397,7 +397,7 @@ impl SearchIndex {
                 .unwrap_or(false);
             let spam_factor = legacy_spam_rank_factor(LegacySpamSignals {
                 host: fields
-                    .get("host")
+                    .get("site_host")
                     .and_then(Value::as_str)
                     .unwrap_or_default(),
                 page_spam,
@@ -431,7 +431,7 @@ impl SearchIndex {
                 freshness_multiplier,
             }
             .score();
-            let host = field_string(fields, "host");
+            let host = field_string(fields, "site_host");
             let title = field_string(fields, "title_display");
             let searchable_fields = [
                 title_index.as_str(),
@@ -555,7 +555,7 @@ impl SearchIndex {
             if !seen_urls.insert(media_url.to_owned()) {
                 continue;
             }
-            let host = field_string(fields, "host");
+            let host = field_string(fields, "site_host");
             let spam_factor = legacy_spam_rank_factor(LegacySpamSignals {
                 host: &host,
                 page_spam: fields
@@ -781,7 +781,7 @@ fn page_document(page: &PendingPage, embedding: &[f32]) -> Value {
     let mut fields = json!({
         "doc_type": "page",
         "url": page.url.as_str(),
-        "host": host,
+        "site_host": host,
         "domain": index_stem_text(&host.replace('.', " ")),
         "domain_surface": surface_text(&host.replace('.', " ")),
         "domain_exact": host.strip_prefix("www.").unwrap_or(host).to_ascii_lowercase(),
@@ -858,7 +858,7 @@ fn media_document(item: &PendingMedia, embedding: &[f32]) -> Value {
     let mut fields = json!({
         "doc_type": "media",
         "url": item.media_url.as_str(),
-        "host": host,
+        "site_host": host,
         "domain": index_stem_text(&host.replace('.', " ")),
         "domain_surface": surface_text(&host.replace('.', " ")),
         "domain_exact": host.strip_prefix("www.").unwrap_or(host).to_ascii_lowercase(),

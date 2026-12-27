@@ -109,6 +109,7 @@ jobs:
             text=${text//$'\n'/'%0A'}
             [[ -n "$text" ]] || text="no deploy or smoke output; container: $(docker logs --tail 40 vespa 2>&1 | tail -c 3000 | tr '\n' ' ')"
             echo "::error title=Vespa smoke::${text}"
+            exit 1
           }
           trap report ERR
           wait_for() {
