@@ -162,7 +162,7 @@ jobs:
             -v "${{ steps.files.outputs.path }}:/snapshot:ro" \
             postgres:19 \
             pg_restore -h 127.0.0.1 -U paida -d paida2_judge \
-              --exit-on-error --no-owner --no-acl \
+              --exit-on-error --no-owner --no-acl --jobs=4 \
               /snapshot/source-dataset.dump
           docker run --rm --network host \
             -e PGPASSWORD="$PGPASSWORD" postgres:19 \
