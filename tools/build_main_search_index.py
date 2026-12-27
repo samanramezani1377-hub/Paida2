@@ -21,10 +21,11 @@ import psycopg
 import requests
 import zstandard
 
+from build_host_pagerank import normalize_host
 from judge_text import index_stem_text, surface_text
 
 DIMENSION = 384
-INDEX_BUILD_FINGERPRINT = "paida2-main-v1-e5-small-384-vespa-8.763.13"
+INDEX_BUILD_FINGERPRINT = "paida2-main-v2-e5-small-384-host-pagerank-vespa-8.763.13"
 
 
 def runner_resource_profile():
