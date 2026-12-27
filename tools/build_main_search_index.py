@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from threading import Lock, local
 from requests.adapters import HTTPAdapter
+from vespa.application import Vespa
 from urllib.parse import urlparse
 
 import psycopg
@@ -305,6 +306,52 @@ def clean_fields(document):
     }}
 
 
+def feed_batch(vespa_app, documents, metrics):
+    """Feed a bounded batch through PyVespa's asynchronous HTTP/2 client."""
+    if not documents:
+        return
+    failures = []
+    completed = 0
+    started = time.monotonic()
+
+    def on_result(response, document_id):
+        nonlocal completed
+        completed += 1
+        status = int(response.status_code)
+        if not 200 <= status < 300:
+            failures.append((document_id, status))
+        with _METRIC_LOCK:
+            metrics["feed_http_requests"] += 1
+            if not 200 <= status < 300:
+                metrics["feed_failures"] += 1
+
+    operations = [
+        {"id": document_id, "fields": document["fields"]}
+        for document_id, document in documents
+    ]
+    vespa_app.feed_async_iterable(
+        iter=operations,
+        schema="paida",
+        namespace="paida",
+        callback=on_result,
+        max_queue_size=max(1000, len(operations)),
+        max_workers=FEED_WORKERS,
+        max_connections=1,
+    )
+    elapsed = time.monotonic() - started
+    with _METRIC_LOCK:
+        metrics["feed_client_wall_seconds"] += elapsed
+    if failures:
+        sample = ", ".join(f"{doc_id}:HTTP {status}" for doc_id, status in failures[:10])
+        raise RuntimeError(
+            f"Vespa async feed failed for {len(failures)}/{len(operations)} documents: {sample}"
+        )
+    if completed != len(operations):
+        raise RuntimeError(
+            f"Vespa async feed callback count mismatch: {completed}/{len(operations)}"
+        )
+
+
 def feed_one(vespa_url, doc_id, document, metrics=None):
     document = clean_fields(document)
     url = f"{vespa_url.rstrip('/')}/document/v1/paida/paida/docid/{doc_id}"
@@ -376,7 +423,7 @@ def page_document(row, body, embedding, pagerank=0.0):
     return {"fields": fields}
 
 
-def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decompressor, metrics, pagerank_scores):
+def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, metrics, pagerank_scores):
     last_url = state.get("pages_last_url", "")
     processed = int(state.get("pages_processed", 0))
     cur = conn.cursor(name="main_source_pages")
@@ -444,17 +491,16 @@ def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decomp
         nonlocal processed, last_url
         vectors, embed_elapsed = embedding_future.result()
         metrics["embedding_seconds"] += embed_elapsed
-        feed_futures = []
+        feed_documents = []
         for row, body, vector in zip(rows, bodies, vectors):
             if not body.strip() and not (row[2] or "").strip():
                 continue
             doc = page_document(row, body, vector, pagerank_scores.get(normalize_host(row[1] or urlparse(row[0]).hostname), 0.0))
-            feed_futures.append(feed_pool.submit(feed_one, vespa_url, stable_id("page", row[0]), doc, metrics))
+            feed_documents.append((stable_id("page", row[0]), doc))
         feed_started = time.monotonic()
-        for future in as_completed(feed_futures):
-            future.result()
+        feed_batch(vespa_app, feed_documents, metrics)
         metrics["feed_seconds"] += time.monotonic() - feed_started
-        processed += len(feed_futures)
+        processed += len(feed_documents)
         last_url = rows[-1][0]
         state["pages_last_url"] = last_url
         state["pages_processed"] = processed
@@ -465,7 +511,7 @@ def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decomp
             elapsed = max(time.monotonic() - started, 0.001)
             print(f"Vespa page feed: {processed:,} cumulative documents ({processed/elapsed:.1f} docs/s this run)", flush=True)
 
-    with ThreadPoolExecutor(max_workers=FEED_WORKERS) as feed_pool, ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
+    with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
         while not exhausted or pending:
             while not exhausted and len(pending) < EMBED_WORKERS + 1:
                 queue_next()
@@ -514,7 +560,7 @@ def media_document(kind, media_url, page_url, host, title, description,
     return {"fields": fields}
 
 
-def run_media_kind(conn, session, vespa_url, embedding_url, kind,
+def run_media_kind(conn, vespa_app, embedding_url, kind,
                    query, state_path, state, metrics, pagerank_scores):
     key_name = f"{kind}s_last_key"
     count_name = f"{kind}s_processed"
@@ -551,12 +597,11 @@ def run_media_kind(conn, session, vespa_url, embedding_url, kind,
                                  row[5], row[6], row[7], row[8], vector, ranking,
                                  pagerank_scores.get(normalize_host(row[2] or urlparse(row[1]).hostname), 0.0))
             media_key = f"{kind}\n{row[1]}\n{row[0]}"
-            feed_futures.append(feed_pool.submit(feed_one, vespa_url, stable_id("media", media_key), doc, metrics))
+            feed_documents.append((stable_id("media", media_key), doc))
         feed_started = time.monotonic()
-        for future_item in as_completed(feed_futures):
-            future_item.result()
+        feed_batch(vespa_app, feed_documents, metrics)
         metrics["feed_seconds"] += time.monotonic() - feed_started
-        processed += len(feed_futures)
+        processed += len(feed_documents)
         last_key = [rows[-1][0], rows[-1][1]]
         state[key_name] = last_key
         state[count_name] = processed
@@ -578,7 +623,7 @@ def run_media_kind(conn, session, vespa_url, embedding_url, kind,
     metrics[f"{kind}_seconds"] += time.monotonic() - started
     return processed
 
-def run_media(conn, session, vespa_url, embedding_url, state_path, state, metrics, pagerank_scores):
+def run_media(conn, vespa_app, embedding_url, state_path, state, metrics, pagerank_scores):
     ranking_select = """
         pg.spam_score,COALESCE(pg.quality_score,50),
         COALESCE(sr.spam,0),COALESCE(sr.quality,50),COALESCE(sr.trust,0),
@@ -625,11 +670,11 @@ def run_media(conn, session, vespa_url, embedding_url, state_path, state, metric
         ORDER BY v.video_url,v.page_url
     """
     images = run_media_kind(
-        conn, session, vespa_url, embedding_url, "image",
+        conn, vespa_app, embedding_url, "image",
         image_query, state_path, state, metrics, pagerank_scores,
     )
     videos = run_media_kind(
-        conn, session, vespa_url, embedding_url, "video",
+        conn, vespa_app, embedding_url, "video",
         video_query, state_path, state, metrics, pagerank_scores,
     )
     return images, videos
@@ -719,10 +764,11 @@ def main():
 
         state = read_state(args.state_file, snapshot[0])
         decompressor = zstandard.ZstdDecompressor()
+        vespa_app = Vespa(url=args.vespa_url)
         metrics = {"embedding_seconds": 0.0, "feed_seconds": 0.0,
                    "source_query_seconds": 0.0, "source_fetch_seconds": 0.0,
                    "decompression_seconds": 0.0, "feed_http_requests": 0,
-                   "feed_http_seconds": 0.0, "feed_retries": 0,
+                   "feed_client_wall_seconds": 0.0, "feed_failures": 0,
                    "pages_seconds": 0.0, "image_seconds": 0.0, "video_seconds": 0.0,
                    "pages_batches": 0, "image_batches": 0, "video_batches": 0}
         print(
@@ -736,7 +782,7 @@ def main():
         )
         phase_started = time.monotonic()
         pages = run_pages(
-            conn, session, args.vespa_url, args.embedding_url,
+            conn, vespa_app, args.embedding_url,
             args.state_file, state, decompressor, metrics, pagerank_scores,
         )
         page_phase_seconds = time.monotonic() - phase_started
@@ -834,9 +880,9 @@ def main():
                 "decompression": round(metrics["decompression_seconds"], 3),
                 "embedding": round(metrics["embedding_seconds"], 3),
                 "vespa_feed": round(metrics["feed_seconds"], 3),
-                "vespa_http_request_time_sum": round(metrics["feed_http_seconds"], 3),
-                "vespa_http_requests": metrics["feed_http_requests"],
-                "vespa_feed_retries": metrics["feed_retries"],
+                "vespa_feed_client_wall_seconds": round(metrics["feed_client_wall_seconds"], 3),
+                "vespa_feed_operations": metrics["feed_http_requests"],
+                "vespa_feed_failures": metrics["feed_failures"],
             },
             "batch_counts": {
                 "pages": metrics["pages_batches"],
