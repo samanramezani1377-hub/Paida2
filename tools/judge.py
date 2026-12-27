@@ -185,6 +185,7 @@ def freshness_audit(rows):
 
 import os
 import math
+import time
 
 VARIANTS = (
     "bm25_only", "bm25_pagerank", "hybrid_no_pagerank",
@@ -351,11 +352,20 @@ def main():
     OUT.mkdir(exist_ok=True)
     results = json.loads(Path("report/results.json").read_text(encoding="utf-8"))
     snapshot = json.loads(Path("report/snapshot.json").read_text(encoding="utf-8"))
+    excerpts_path = Path("report/excerpts.json")
+    excerpts = json.loads(excerpts_path.read_text(encoding="utf-8")) if excerpts_path.exists() else {}
+    for row in results:
+        for variant in VARIANTS:
+            for hit in row["variants"][variant]["hits"]:
+                hit["excerpt"] = excerpts.get(hit["url"], "")
     if snapshot.get("variants") != list(VARIANTS):
         raise RuntimeError("retrieval variants do not match evaluator variants")
     if len(results) != snapshot.get("query_count"):
         raise RuntimeError("retrieval result count does not match snapshot metadata")
+    scoring_started = time.monotonic()
     scores = score_all(results)
+    scoring_seconds = time.monotonic() - scoring_started
+    snapshot.setdefault("stage_timings_seconds", {})["crossencoder_scoring"] = round(scoring_seconds, 2)
     by_variant, enriched = evaluate(results, scores)
     overall = {variant: aggregate(by_variant[variant]) for variant in VARIANTS}
     categories = {}
@@ -481,7 +491,33 @@ def main():
     summary = "\n".join(lines)
     OUT.mkdir(exist_ok=True)
     (OUT / "summary.md").write_text(summary, encoding="utf-8")
-    (OUT / "judged.md").write_text(summary, encoding="utf-8")
+    detail_lines = [summary, "## Full query-by-query results", ""]
+    for query_row in details:
+        detail_lines += [
+            f"### {query_row['query']} ({query_row['category']})",
+            f"Candidate pool: {query_row['union_candidate_count']}; estimated relevant: {query_row['union_relevant_candidate_count']}",
+            "",
+        ]
+        for variant in VARIANTS:
+            variant_data = query_row["variants"][variant]
+            metric = variant_data["metrics"]
+            detail_lines.append(
+                f"#### {variant}: nDCG@10={metric['ndcg_at_10']:.4f}, "
+                f"MRR@10={metric['mrr_at_10']:.4f}, P@10={metric['precision_at_10']:.4f}, "
+                f"Recall@50={metric['recall_at_50_candidate_pool']:.4f}"
+            )
+            for position, hit in enumerate(variant_data["top10"], 1):
+                signal_text = ", ".join(
+                    f"{name}={value}" for name, value in hit["signals"].items()
+                )
+                detail_lines.append(
+                    f"{position}. [{hit['automatic_relevance']:.3f}/grade {hit['grade']}] "
+                    f"{hit.get('title') or '(no title)'} — {hit['url']} "
+                    f"| signals: {signal_text or 'not returned'} "
+                    f"| freshness: {hit['freshness']['status']}"
+                )
+            detail_lines.append("")
+    (OUT / "judged.md").write_text("\n".join(detail_lines), encoding="utf-8")
     (OUT / "scores.json").write_text(json.dumps(scores, ensure_ascii=False), encoding="utf-8")
     (OUT / "metrics.json").write_text(json.dumps({
         "snapshot": snapshot, "overall": overall, "categories": categories,
