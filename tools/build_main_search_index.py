@@ -155,6 +155,9 @@ def ranking_fields(host, page_spam, page_quality, site_spam, site_quality,
                    trusted, availability, checked_at, spam_signals, inbound_sites,
                    pagerank=0.0):
     authority = legacy_authority_multiplier(inbound_sites)
+    spam_penalty_factor, quality_factor = legacy_spam_components(
+        host, page_spam, site_spam, page_quality, site_quality, trusted
+    )
     return {
         "page_spam": float(page_spam or 0.0) / 100.0,
         "page_spam_scored": page_spam is not None,
@@ -174,12 +177,8 @@ def ranking_fields(host, page_spam, page_quality, site_spam, site_quality,
         "spam_rank_factor": legacy_spam_rank_factor(
             host, page_spam, site_spam, page_quality, site_quality, trusted
         ),
-        "spam_penalty_factor": legacy_spam_components(
-            host, page_spam, site_spam, page_quality, site_quality, trusted
-        )[0],
-        "quality_factor": legacy_spam_components(
-            host, page_spam, site_spam, page_quality, site_quality, trusted
-        )[1],
+        "spam_penalty_factor": spam_penalty_factor,
+        "quality_factor": quality_factor,
         "spam_signals": list(bytes.fromhex(spam_signals)) if spam_signals else [],
     }
 
