@@ -58,8 +58,25 @@ def load_queries(path: Path):
 
 def session():
     import requests
+    from requests.adapters import HTTPAdapter
+    from urllib3.util.retry import Retry
     if not hasattr(_thread_local, "session"):
-        _thread_local.session = requests.Session()
+        retry = Retry(
+            total=4, connect=4, read=4, status=4,
+            backoff_factor=0.5,
+            status_forcelist=(429, 500, 502, 503, 504),
+            allowed_methods=frozenset(("POST",)),
+            respect_retry_after_header=True,
+        )
+        adapter = HTTPAdapter(
+            max_retries=retry,
+            pool_connections=QUERY_WORKERS + EMBED_WORKERS,
+            pool_maxsize=QUERY_WORKERS + EMBED_WORKERS,
+        )
+        client = requests.Session()
+        client.mount("http://", adapter)
+        client.mount("https://", adapter)
+        _thread_local.session = client
     return _thread_local.session
 
 
