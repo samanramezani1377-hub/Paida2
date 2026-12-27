@@ -36,25 +36,41 @@ def runner_resource_profile():
             cpu_count = max(1, min(cpu_count, math.ceil(int(quota) / int(period))))
     except (OSError, ValueError):
         pass
-    memory_bytes = 0
+    memory_limit_bytes = 0
     for candidate in (Path("/sys/fs/cgroup/memory.max"), Path("/sys/fs/cgroup/memory/memory.limit_in_bytes")):
         try:
             raw = candidate.read_text().strip()
             if raw != "max":
                 value = int(raw)
                 if 0 < value < 1 << 60:
-                    memory_bytes = value
+                    memory_limit_bytes = value
                     break
         except (OSError, ValueError):
             continue
+    memory_total_bytes = 0
+    memory_available_bytes = 0
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                memory_total_bytes = int(line.split()[1]) * 1024
+            elif line.startswith("MemAvailable:"):
+                memory_available_bytes = int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    if memory_limit_bytes:
+        usage_bytes = 0
+        for candidate in (Path("/sys/fs/cgroup/memory.current"), Path("/sys/fs/cgroup/memory/memory.usage_in_bytes")):
+            try:
+                usage_bytes = int(candidate.read_text().strip())
+                break
+            except (OSError, ValueError):
+                continue
+        cgroup_available = max(0, memory_limit_bytes - usage_bytes)
+        memory_bytes = min(cgroup_available, memory_available_bytes) if memory_available_bytes else cgroup_available
+    else:
+        memory_bytes = memory_available_bytes or memory_total_bytes
     if not memory_bytes:
-        try:
-            for line in Path("/proc/meminfo").read_text().splitlines():
-                if line.startswith("MemTotal:"):
-                    memory_bytes = int(line.split()[1]) * 1024
-                    break
-        except (OSError, ValueError, IndexError):
-            memory_bytes = 8 * 1024**3
+        memory_bytes = 8 * 1024**3
     runner_temp = Path(os.environ.get("RUNNER_TEMP", "/tmp"))
     try:
         disk_free_bytes = shutil.disk_usage(runner_temp).free
@@ -69,7 +85,8 @@ def runner_resource_profile():
         embedding_workers = 1
     return {
         "cpu_count": cpu_count,
-        "memory_bytes": memory_bytes,
+        "memory_available_bytes": memory_bytes,
+        "memory_limit_bytes": memory_limit_bytes or memory_total_bytes,
         "disk_free_bytes": disk_free_bytes,
         "batch_size": max(8, min(128, batch)),
         "feed_workers": max(4, min(64, feed_workers)),
@@ -709,7 +726,7 @@ def main():
         print(
             "Build profile: "
             f"cpu={RESOURCE_PROFILE['cpu_count']} "
-            f"memory_gib={RESOURCE_PROFILE['memory_bytes'] / 1024**3:.1f} "
+            f"memory_available_gib={RESOURCE_PROFILE['memory_available_bytes'] / 1024**3:.1f} "
             f"batch={BATCH_SIZE} feed_workers={FEED_WORKERS} "
             f"embedding_workers={EMBED_WORKERS}",
             flush=True,
