@@ -57,6 +57,8 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("runner_resource_profile", builder)
         self.assertIn("EMBED_WORKERS", builder)
         self.assertIn("phase_timings_seconds", builder)
+        self.assertIn('"source_document_counts": source_document_counts', builder)
+        self.assertIn('"build_status": "complete"', builder)
         self.assertIn("--pagerank-file", workflow)
         self.assertIn("tools/build_host_pagerank.py", workflow)
         self.assertIn("pagerank.json", workflow)
