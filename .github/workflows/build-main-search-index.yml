@@ -1,4 +1,4 @@
-name: Build Main Search Index
+name: build-main-search-index.yml
 on:
   # Building the primary search index is expensive and strictly manual.
   workflow_dispatch:
