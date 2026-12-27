@@ -473,7 +473,8 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
                COALESCE((SELECT string_agg(a.anchor_text,' ')
                          FROM (SELECT DISTINCT ao.anchor_text
                                FROM judge_snapshot.anchor_observations ao
-                               WHERE ao.target=p.url
+                               WHERE md5(ao.target)=md5(p.url)
+                                 AND ao.target=p.url
                                  AND ao.last_seen >= EXTRACT(EPOCH FROM NOW())::bigint - 15552000
                                  AND (EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th WHERE th.host=ao.source)
                                       OR EXISTS(SELECT 1 FROM judge_snapshot.site_ratings sr
