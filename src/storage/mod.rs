@@ -60,6 +60,12 @@ pub struct PendingMedia {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub active: bool,
+    pub page_title: String,
+    pub page_body: String,
+    pub page_outgoing_links: usize,
+    pub inbound_sites: usize,
+    pub site_quality: f32,
+    pub site_trusted: bool,
 }
 #[derive(Clone, Debug)]
 pub struct QueueItem {
@@ -290,8 +296,16 @@ impl Storage {
         let rows = sqlx::query(
             "SELECT media.id,media.revision,media.page_url,pages.host AS page_host,media.media_url,
                     media.media_type,media.title,media.description,media.width,
-                    media.height,media.active
+                    media.height,media.active,pages.title AS page_title,pages.body AS page_body,
+                    (SELECT COUNT(*) FROM links WHERE links.source_url=pages.url) AS page_outgoing_links,
+                    (SELECT COUNT(DISTINCT source_pages.host)
+                     FROM links inbound
+                     JOIN pages source_pages ON source_pages.url=inbound.source_url
+                     WHERE inbound.target_url=pages.url AND source_pages.host<>pages.host) AS inbound_sites,
+                    COALESCE(NULLIF(hosts.quality_score,0.0),0.5)::real AS site_quality,
+                    COALESCE(hosts.trusted,FALSE) AS site_trusted
              FROM media JOIN pages ON pages.url=media.page_url
+             LEFT JOIN hosts ON hosts.host=pages.host
              WHERE media.indexed_at IS NULL ORDER BY media.id LIMIT $1",
         )
         .bind(limit.clamp(1, 10_000) as i64)
@@ -313,6 +327,12 @@ impl Storage {
                     width: width.and_then(|v| u32::try_from(v).ok()),
                     height: height.and_then(|v| u32::try_from(v).ok()),
                     active: row.try_get("active")?,
+                    page_title: row.try_get("page_title")?,
+                    page_body: row.try_get("page_body")?,
+                    page_outgoing_links: usize::try_from(row.try_get::<i64, _>("page_outgoing_links")?).unwrap_or(usize::MAX),
+                    inbound_sites: usize::try_from(row.try_get::<i64, _>("inbound_sites")?).unwrap_or(0),
+                    site_quality: row.try_get("site_quality")?,
+                    site_trusted: row.try_get("site_trusted")?,
                 })
             })
             .collect()
