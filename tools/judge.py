@@ -384,7 +384,8 @@ def main():
         ("Full: remove spam factor", "hybrid_full_no_spam", "hybrid_full"),
         ("Full: remove quality", "hybrid_full_no_quality", "hybrid_full"),
         ("Full: remove trust/distrust", "hybrid_full_no_trust", "hybrid_full"),
-        ("BM25 -> semantic hybrid", "bm25_pagerank", "hybrid_full_no_pagerank"),
+        ("Full: remove authority multiplier", "hybrid_full_no_authority", "hybrid_full"),
+        ("BM25 -> semantic hybrid", "bm25_only", "hybrid_no_pagerank"),
     )
     ablations = []
     for label, before, after in comparisons:
