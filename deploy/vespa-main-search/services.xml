@@ -9,6 +9,17 @@
   </container>
   <content id="paida" version="1.0">
     <redundancy>1</redundancy>
+    <engine>
+      <proton>
+        <tuning>
+          <searchnode>
+            <feeding>
+              <concurrency>0.8</concurrency>
+            </feeding>
+          </searchnode>
+        </tuning>
+      </proton>
+    </engine>
     <documents>
       <document type="paida" mode="index" />
     </documents>
