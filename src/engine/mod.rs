@@ -51,7 +51,10 @@ impl Engine {
         std::fs::create_dir_all(data_dir)?;
         let storage = Arc::new(Storage::open(database_url).await?);
         storage.initialize_crawler_autostart(unix_now()).await?;
-        let index = Arc::new(SearchIndex::open(vespa_url, embedding_url).await?);
+        let governor = Arc::new(ResourceGovernor::new(data_dir));
+        let index = Arc::new(
+            SearchIndex::open(vespa_url, embedding_url, Arc::clone(&governor)).await?,
+        );
 
         // A fresh or externally rebuilt Vespa cluster is only a projection. Replaying
         // PostgreSQL's indexed_at outbox is safe because document IDs and PUTs are idempotent.
@@ -66,7 +69,7 @@ impl Engine {
             index,
             control,
             fetcher: Fetcher::new(fetch_limits),
-            governor: Arc::new(ResourceGovernor::new(data_dir)),
+            governor,
             shutdown_requested: AtomicBool::new(false),
         })
     }
