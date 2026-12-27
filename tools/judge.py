@@ -493,7 +493,9 @@ def main():
               "", "## Method and limitations", "",
               "- Automatic score grading: <0.25=0, 0.25–0.50=1, 0.50–0.75=2, ≥0.75=3; relevant threshold=0.50.",
               "- Candidate-pool Recall@50 is not full-corpus recall because only the union of tested top-50 lists is known.",
-              "- Freshness is audited separately and is not included in semantic relevance.",
+              "- Freshness is audited separately; current Vespa Judge profiles do not apply query-dependent freshness reranking.",
+              "- The site-cap variant applies a two-results-per-host post-filter to the full-profile top-50 candidate list; it does not fetch beyond that list.",
+              "- Trust ablation removes explicit trusted/distrust ranking boosts; PageRank graph source eligibility still uses the graph builder trust/spam policy.",
               "- All rank-profile comparisons require an index built with the current Judge schema profiles.", ""]
     summary = "\n".join(lines)
     OUT.mkdir(exist_ok=True)
