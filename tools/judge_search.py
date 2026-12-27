@@ -192,6 +192,7 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("report/results.json"))
     parser.add_argument("--snapshot-output", type=Path, default=Path("report/snapshot.json"))
     parser.add_argument("--checkpoint", type=Path, default=Path("report/retrieval-checkpoint.json"))
+    parser.add_argument("--index-manifest", type=Path, required=True)
     parser.add_argument("--database-url", default=os.environ.get("JUDGE_DATABASE_URL"))
     parser.add_argument("--vespa-url", default=os.environ.get("PAIDA_VESPA_URL", "http://127.0.0.1:8080"))
     parser.add_argument("--embedding-url", default=os.environ.get("PAIDA_EMBEDDING_URL", "http://127.0.0.1:8081"))
@@ -205,6 +206,14 @@ def main():
     query_hash = hashlib.sha256(
         json.dumps(queries, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()
+    manifest_bytes = args.index_manifest.read_bytes()
+    manifest_hash = hashlib.sha256(manifest_bytes).hexdigest()
+    manifest = json.loads(manifest_bytes)
+    missing_profiles = sorted(set(VARIANTS) - set(manifest.get("ranking_profiles", [])))
+    if manifest.get("judge_schema_version") != 2 or missing_profiles:
+        raise RuntimeError(
+            f"index bundle does not contain Judge schema v2 profiles: {missing_profiles}"
+        )
 
     with psycopg.connect(args.database_url) as conn:
         conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
@@ -234,6 +243,7 @@ def main():
             and state.get("query_hash") == query_hash
             and state.get("variants") == list(VARIANTS)
             and state.get("top_k") == TOP
+            and state.get("index_manifest_sha256") == manifest_hash
         )
         results = state.get("results", {}) if compatible else {}
         print(
@@ -279,6 +289,7 @@ def main():
                         atomic_json(args.checkpoint, {
                             "snapshot_id": snapshot_id, "query_hash": query_hash,
                             "variants": list(VARIANTS), "top_k": TOP,
+                            "index_manifest_sha256": manifest_hash,
                             "retrieval_complete": False, "results": results,
                             "failures": failures,
                         })
@@ -315,6 +326,9 @@ def main():
             "completed_at": snapshot[4].isoformat() if snapshot[4] else None,
             "query_count": len(queries),
             "variants": list(VARIANTS),
+            "index_manifest_sha256": manifest_hash,
+            "index_build_fingerprint": manifest.get("index_build_fingerprint"),
+            "judge_schema_version": manifest.get("judge_schema_version"),
             "retrieval_depth_per_variant": TOP,
             "candidate_hit_count": len(all_urls),
             "unique_candidate_urls": len(set(all_urls)),
@@ -348,6 +362,7 @@ def main():
     atomic_json(args.checkpoint, {
         "snapshot_id": snapshot_id, "query_hash": query_hash,
         "variants": list(VARIANTS), "top_k": TOP,
+        "index_manifest_sha256": manifest_hash,
         "retrieval_complete": True, "results": results, "failures": [],
     })
     total = sum(len(row["variants"][name]["hits"]) for row in rows for name in VARIANTS)
