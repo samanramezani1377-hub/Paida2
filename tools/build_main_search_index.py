@@ -147,6 +147,7 @@ RESOURCE_PROFILE = runner_resource_profile()
 BATCH_SIZE = RESOURCE_PROFILE["batch_size"]
 FEED_WORKERS = RESOURCE_PROFILE["feed_workers"]
 EMBED_WORKERS = RESOURCE_PROFILE["embedding_workers"]
+FEED_CONNECTIONS = max(4, min(16, FEED_WORKERS // 4))
 _THREAD_LOCAL = local()
 _METRIC_LOCK = Lock()
 
@@ -386,7 +387,7 @@ def feed_batch(vespa_app, documents, metrics):
         callback=on_result,
         max_queue_size=max(1000, len(operations)),
         max_workers=FEED_WORKERS,
-        max_connections=1,
+        max_connections=FEED_CONNECTIONS,
     )
     elapsed = time.monotonic() - started
     with _METRIC_LOCK:
@@ -445,6 +446,35 @@ def page_document(row, body, embedding, pagerank=0.0):
     return {"fields": fields}
 
 
+def write_progress_metrics(state_path, metrics, state, phase, phase_started, run_started):
+    """Atomically persist live metrics so cancellation still publishes useful telemetry."""
+    path = Path(state_path).with_name("index-progress-metrics.json")
+    payload = {
+        "snapshot_id": metrics.get("snapshot_id"),
+        "phase": phase,
+        "captured_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "run_elapsed_seconds": round(time.monotonic() - run_started, 3),
+        "phase_elapsed_seconds": round(time.monotonic() - phase_started, 3),
+        "pages_processed": int(state.get("pages_processed", 0)),
+        "images_processed": int(state.get("images_processed", 0)),
+        "videos_processed": int(state.get("videos_processed", 0)),
+        "checkpoint_sequence": int(state.get("checkpoint_sequence", 0)),
+        "source_document_counts": metrics.get("source_document_counts", {}),
+        "runner_resource_profile": RESOURCE_PROFILE,
+        "embedding_workers": EMBED_WORKERS,
+        "feed_workers": FEED_WORKERS,
+        "feed_connections": FEED_CONNECTIONS,
+        "metrics": {key: value for key, value in metrics.items()
+                    if key != "run_started_monotonic"
+                    and isinstance(value, (int, float, str, bool, dict))},
+    }
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    with temporary.open("r+b") as handle:
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+
+
 def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, metrics, pagerank_scores):
     last_url = state.get("pages_last_url", "")
     processed = int(state.get("pages_processed", 0))
@@ -452,6 +482,26 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
     cur.itersize = BATCH_SIZE
     query_started = time.monotonic()
     cur.execute("""
+        WITH eligible_host_links AS MATERIALIZED (
+            SELECT
+                CASE WHEN left(hl.target,4)='www.' THEN substring(hl.target from 5)
+                     ELSE hl.target END AS normalized_host,
+                COUNT(DISTINCT hl.source)::bigint AS inbound_sites
+            FROM judge_snapshot.host_links hl
+            WHERE hl.last_seen >= EXTRACT(EPOCH FROM NOW())::bigint - 15552000
+              AND (
+                    EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th
+                           WHERE th.host IN (hl.source,
+                             CASE WHEN left(hl.source,4)='www.' THEN substring(hl.source from 5) ELSE hl.source END))
+                    OR EXISTS(SELECT 1 FROM judge_snapshot.site_ratings sr
+                              WHERE sr.host=CASE WHEN left(hl.source,4)='www.' THEN substring(hl.source from 5) ELSE hl.source END
+                                AND sr.spam < 25)
+                  )
+              AND regexp_replace(lower(hl.source),
+                    '(specialis|socialis|commercialis|officialis|financialis|artificialis|racialis|provincialis)',
+                    ' ', 'g') !~ '(backlink|1xbet|xborobet|shartbandi|onlinecasino|viagra|cialis|levitra|baclofen|cymbalta|tramadol|canadianpharm|withoutdoctor|withoutprescription)'
+            GROUP BY 1
+        )
         SELECT p.url,p.host,p.title,p.description,p.body_z,p.published_at,p.fetched_at,
                p.quality_score,p.spam_score,p.simhash,
                COALESCE(r.trust,0.0),COALESCE(r.spam,0.0),COALESCE(r.quality,50.0),
@@ -461,15 +511,7 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
                         CASE WHEN left(p.host,4)='www.' THEN substring(p.host from 5)
                              ELSE 'www.' || p.host END)),
                COALESCE(h.availability,'unchecked'),h.checked_at,encode(p.signals,'hex'),
-               (SELECT COUNT(DISTINCT hl.source) FROM judge_snapshot.host_links hl
-                WHERE hl.target IN (p.host,
-                    CASE WHEN left(p.host,4)='www.' THEN substring(p.host from 5)
-                         ELSE 'www.' || p.host END)
-                  AND hl.last_seen >= EXTRACT(EPOCH FROM NOW())::bigint - 15552000
-                  AND (EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th WHERE th.host=hl.source)
-                       OR EXISTS(SELECT 1 FROM judge_snapshot.site_ratings sr
-                                 WHERE sr.host=hl.source AND sr.spam < 25))
-                  AND regexp_replace(lower(hl.source), '(specialis|socialis|commercialis|officialis|financialis|artificialis|racialis|provincialis)', ' ', 'g') !~ '(backlink|1xbet|xborobet|shartbandi|onlinecasino|viagra|cialis|levitra|baclofen|cymbalta|tramadol|canadianpharm|withoutdoctor|withoutprescription)'),
+               COALESCE(hp.inbound_sites,0),
                COALESCE((SELECT string_agg(a.anchor_text,' ')
                          FROM (SELECT DISTINCT ao.anchor_text
                                FROM judge_snapshot.anchor_observations ao
@@ -487,11 +529,14 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
           ON r.host=CASE WHEN left(p.host,4)='www.' THEN substring(p.host from 5) ELSE p.host END
         LEFT JOIN judge_snapshot.hosts h
           ON h.host=CASE WHEN left(p.host,4)='www.' THEN substring(p.host from 5) ELSE p.host END
+        LEFT JOIN eligible_host_links hp
+          ON hp.normalized_host=CASE WHEN left(p.host,4)='www.' THEN substring(p.host from 5) ELSE p.host END
         WHERE p.body_z IS NOT NULL AND octet_length(p.body_z)>0 AND p.url>%s
         ORDER BY p.url
     """, (last_url,))
     metrics["source_query_seconds"] += time.monotonic() - query_started
     started = time.monotonic()
+    run_initial_processed = processed
     pending = []
     exhausted = False
 
@@ -512,8 +557,10 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
 
     def feed_ready(rows, bodies, embedding_future):
         nonlocal processed, last_url
+        embedding_wait_started = time.monotonic()
         vectors, embed_elapsed = embedding_future.result()
-        
+        metrics["embedding_wait_seconds"] += time.monotonic() - embedding_wait_started
+
         feed_documents = []
         for row, body, vector in zip(rows, bodies, vectors):
             if not body.strip() and not (row[2] or "").strip():
@@ -531,9 +578,16 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
         write_state(state_path, state)
         stop_after_batches(state)
         metrics["pages_batches"] += 1
-        if processed and processed % 5000 < BATCH_SIZE:
+        metrics["pages_run_processed"] = processed - run_initial_processed
+        metrics["pages_total_processed"] = processed
+        write_progress_metrics(state_path, metrics, state, "pages", started, metrics["run_started_monotonic"])
+        if metrics["pages_run_processed"] and metrics["pages_run_processed"] % 5000 < BATCH_SIZE:
             elapsed = max(time.monotonic() - started, 0.001)
-            print(f"Vespa page feed: {processed:,} cumulative documents ({processed/elapsed:.1f} docs/s this run)", flush=True)
+            print(
+                f"Vespa page feed: run={metrics['pages_run_processed']:,} new documents, "
+                f"total={processed:,} documents ({metrics['pages_run_processed']/elapsed:.2f} new docs/s)",
+                flush=True,
+            )
 
     with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
         # Once shutdown is requested, stop fetching new source rows but drain every
@@ -599,6 +653,7 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
     cur.execute(query, (last_key[0], last_key[1]))
     metrics["source_query_seconds"] += time.monotonic() - query_started
     started = time.monotonic()
+    run_initial_processed = processed
     pending = []
     exhausted = False
 
@@ -615,7 +670,9 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
 
     def feed_ready(rows, future):
         nonlocal processed, last_key
+        embedding_wait_started = time.monotonic()
         vectors, embed_elapsed = future.result()
+        metrics["embedding_wait_seconds"] += time.monotonic() - embedding_wait_started
 
         feed_documents = []
         for row, vector in zip(rows, vectors):
@@ -636,9 +693,17 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
         write_state(state_path, state)
         stop_after_batches(state)
         metrics[f"{kind}_batches"] += 1
-        if processed and processed % 5000 < BATCH_SIZE:
+        metrics[f"{kind}s_run_processed"] = processed - run_initial_processed
+        metrics[f"{kind}s_total_processed"] = processed
+        write_progress_metrics(state_path, metrics, state, f"{kind}s", started, metrics["run_started_monotonic"])
+        run_processed = metrics[f"{kind}s_run_processed"]
+        if run_processed and run_processed % 5000 < BATCH_SIZE:
             elapsed = max(time.monotonic() - started, 0.001)
-            print(f"Vespa {kind} feed: {processed:,} cumulative documents ({processed/elapsed:.1f} docs/s this run)", flush=True)
+            print(
+                f"Vespa {kind} feed: run={run_processed:,} new documents, "
+                f"total={processed:,} documents ({run_processed/elapsed:.2f} new docs/s)",
+                flush=True,
+            )
 
     with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
         # Once shutdown is requested, stop fetching new source rows but drain every
@@ -664,17 +729,7 @@ def run_media(conn, vespa_app, embedding_url, state_path, state, metrics, pagera
                     CASE WHEN left(mc.host,4)='www.' THEN substring(mc.host from 5)
                          ELSE 'www.' || COALESCE(mc.host,'') END)),
         COALESCE(h.availability,'unchecked'),h.checked_at,encode(pg.signals,'hex'),
-        (SELECT COUNT(DISTINCT hl.source) FROM judge_snapshot.host_links hl
-         WHERE hl.target IN (COALESCE(mc.host,''),
-             CASE WHEN left(mc.host,4)='www.' THEN substring(mc.host from 5)
-                  ELSE 'www.' || COALESCE(mc.host,'') END)
-           AND hl.last_seen >= EXTRACT(EPOCH FROM NOW())::bigint - 15552000
-           AND (EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th WHERE th.host=hl.source)
-                OR EXISTS(SELECT 1 FROM judge_snapshot.site_ratings sr2
-                          WHERE sr2.host=CASE WHEN left(hl.source,4)='www.'
-                               THEN substring(hl.source from 5) ELSE hl.source END
-                            AND sr2.spam < 25))
-           AND regexp_replace(lower(hl.source), '(specialis|socialis|commercialis|officialis|financialis|artificialis|racialis|provincialis)', ' ', 'g') !~ '(backlink|1xbet|xborobet|shartbandi|onlinecasino|viagra|cialis|levitra|baclofen|cymbalta|tramadol|canadianpharm|withoutdoctor|withoutprescription)')
+        COALESCE(hp.inbound_sites,0)
     """
     joins = """
         LEFT JOIN judge_snapshot.media_crawl_pages mc ON mc.url={page_url}
@@ -683,8 +738,32 @@ def run_media(conn, vespa_app, embedding_url, state_path, state, metrics, pagera
           ON sr.host=CASE WHEN left(mc.host,4)='www.' THEN substring(mc.host from 5) ELSE mc.host END
         LEFT JOIN judge_snapshot.hosts h
           ON h.host=CASE WHEN left(mc.host,4)='www.' THEN substring(mc.host from 5) ELSE mc.host END
+        LEFT JOIN eligible_host_links hp
+          ON hp.normalized_host=CASE WHEN left(mc.host,4)='www.' THEN substring(mc.host from 5) ELSE mc.host END
     """
-    image_query = f"""
+    host_links_cte = """
+        WITH eligible_host_links AS MATERIALIZED (
+            SELECT
+                CASE WHEN left(hl.target,4)='www.' THEN substring(hl.target from 5)
+                     ELSE hl.target END AS normalized_host,
+                COUNT(DISTINCT hl.source)::bigint AS inbound_sites
+            FROM judge_snapshot.host_links hl
+            WHERE hl.last_seen >= EXTRACT(EPOCH FROM NOW())::bigint - 15552000
+              AND (
+                    EXISTS(SELECT 1 FROM judge_snapshot.trusted_hosts th
+                           WHERE th.host IN (hl.source,
+                             CASE WHEN left(hl.source,4)='www.' THEN substring(hl.source from 5) ELSE hl.source END))
+                    OR EXISTS(SELECT 1 FROM judge_snapshot.site_ratings sr2
+                              WHERE sr2.host=CASE WHEN left(hl.source,4)='www.' THEN substring(hl.source from 5) ELSE hl.source END
+                                AND sr2.spam < 25)
+                  )
+              AND regexp_replace(lower(hl.source),
+                    '(specialis|socialis|commercialis|officialis|financialis|artificialis|racialis|provincialis)',
+                    ' ', 'g') !~ '(backlink|1xbet|xborobet|shartbandi|onlinecasino|viagra|cialis|levitra|baclofen|cymbalta|tramadol|canadianpharm|withoutdoctor|withoutprescription)'
+            GROUP BY 1
+        )
+    """
+    image_query = host_links_cte + f"""
         SELECT i.image_url,i.page_url,COALESCE(mc.host,''),i.title,i.alt,
                '',i.width,i.height,'',{ranking_select}
         FROM judge_snapshot.media_images i
@@ -692,7 +771,7 @@ def run_media(conn, vespa_app, embedding_url, state_path, state, metrics, pagera
         WHERE (i.image_url,i.page_url)>(%s,%s)
         ORDER BY i.image_url,i.page_url
     """
-    video_query = f"""
+    video_query = host_links_cte + f"""
         SELECT v.video_url,v.page_url,COALESCE(mc.host,''),v.title,v.description,
                v.thumbnail_url,NULL,NULL,v.duration,{ranking_select}
         FROM judge_snapshot.media_videos v
@@ -823,7 +902,11 @@ def main():
         vespa_app = Vespa(url=args.vespa_url)
         metrics = {"embedding_requests": 0,
                    "embedding_documents": 0, "embedding_request_wall_seconds": 0.0,
+                   "embedding_wait_seconds": 0.0,
                    "embedding_max_request_seconds": 0.0, "feed_seconds": 0.0,
+                   "pages_run_processed": 0, "pages_total_processed": int(state.get("pages_processed", 0)),
+                   "images_run_processed": 0, "videos_run_processed": 0,
+                   "feed_connections": FEED_CONNECTIONS,
                    "source_query_seconds": 0.0, "source_fetch_seconds": 0.0,
                    "decompression_seconds": 0.0, "feed_http_requests": 0,
                    "feed_client_wall_seconds": 0.0, "feed_failures": 0,
@@ -838,6 +921,9 @@ def main():
             f"embedding_workers={EMBED_WORKERS}",
             flush=True,
         )
+        metrics["run_started_monotonic"] = time.monotonic()
+        metrics["source_document_counts"] = source_document_counts
+        metrics["snapshot_id"] = snapshot[0]
         phase_started = time.monotonic()
         pages = run_pages(
             conn, vespa_app, args.embedding_url,
@@ -951,6 +1037,7 @@ def main():
                 # Sum of concurrent request durations; not wall-clock phase duration.
                 "embedding_request_duration_sum_seconds": round(metrics["embedding_request_wall_seconds"], 3),
                 "embedding_max_single_request_seconds": round(metrics["embedding_max_request_seconds"], 3),
+                "embedding_wait_wall_seconds": round(metrics["embedding_wait_seconds"], 3),
                 "embedding_requests": metrics["embedding_requests"],
                 "embedding_documents": metrics["embedding_documents"],
                 "embedding_documents_per_request": round(
@@ -1001,6 +1088,7 @@ def main():
             f"memory_available_gib={RESOURCE_PROFILE['memory_available_bytes'] / 1024**3:.1f} "
             f"batch={BATCH_SIZE} feed_workers={FEED_WORKERS} "
             f"embedding_workers={EMBED_WORKERS} "
+            f"feed_connections={FEED_CONNECTIONS} "
             f"feed_http_pool=thread-local keep-alive",
             flush=True,
         )

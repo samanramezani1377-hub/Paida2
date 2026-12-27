@@ -40,6 +40,12 @@ if [[ -d "$RUNNER_TEMP/snapshot" ]]; then
     [[ ! -f "$RUNNER_TEMP/snapshot/$f" ]] || cp "$RUNNER_TEMP/snapshot/$f" "$out/"
   done
   cp "$RUNNER_TEMP/index-state.json" "$out/" 2>/dev/null || true
-cp "$RUNNER_TEMP/pagerank.json" "$out/" 2>/dev/null || true
+  cp "$RUNNER_TEMP/index-progress-metrics.json" "$out/" 2>/dev/null || true
+  cp "$RUNNER_TEMP/pagerank.json" "$out/" 2>/dev/null || true
+  if [[ -s "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump" ]]; then
+    stat -c 'source_dump_bytes=%s' "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump" > "$out/source-dump-size.txt"
+  elif [[ -s "$RUNNER_TEMP/snapshot/source-dataset.dump" ]]; then
+    stat -c 'source_dump_bytes=%s' "$RUNNER_TEMP/snapshot/source-dataset.dump" > "$out/source-dump-size.txt"
+  fi
 fi
 echo "Failure diagnostics collected at $out"

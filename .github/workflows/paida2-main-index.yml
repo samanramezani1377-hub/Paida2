@@ -46,7 +46,7 @@ jobs:
           key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-
-      - name: Restore or save immutable source-dump cache
+      - name: Restore cached source dump when available
         id: source-cache
         uses: actions/cache/restore@v4
         with:
@@ -80,6 +80,15 @@ jobs:
       - name: Verify restored database and establish read-only builder access
         id: snapshot
         run: bash -e .github/scripts/search-index/step-07.sh
+      - name: Preserve imported source dataset as a long-lived immutable artifact
+        if: steps.database.outputs.source_is_durable != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-source-dataset-${{ steps.database.outputs.source_run_id }}-${{ steps.snapshot.outputs.id }}
+          path: ${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
       - name: Find latest resumable Vespa checkpoint artifact
         id: index-artifact
         env:
@@ -96,6 +105,8 @@ jobs:
           path: ${{ runner.temp }}/paida2-checkpoint-restore
       - name: Restore downloaded Vespa checkpoint files
         if: steps.index-artifact.outputs.name != ''
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
         run: bash -e .github/scripts/search-index/step-09.sh
       - name: Restore reusable main search-index checkpoint
         id: index-cache
@@ -165,7 +176,7 @@ jobs:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
           SOURCE_ARTIFACT_NAME: ${{ steps.database.outputs.name }}
           SOURCE_ARTIFACT_ID: ${{ steps.database.outputs.artifact_id }}
-          SOURCE_RUN_ID: ${{ steps.database.outputs.run_id }}
+          SOURCE_RUN_ID: ${{ steps.database.outputs.source_run_id }}
         run: bash -e .github/scripts/search-index/step-16.sh
       - name: Publish the complete immutable main search-index bundle
         uses: actions/upload-artifact@v4
@@ -202,20 +213,35 @@ jobs:
         id: cleanup
         if: always()
         run: bash -e .github/scripts/search-index/step-19.sh
-      - name: Measure reusable Vespa checkpoint size
-        if: always()
+      - name: Measure and assemble complete resumable source + index handoff
+        if: always() && steps.snapshot.outputs.id != ''
         id: index-checkpoint
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          SOURCE_ARTIFACT_NAME: ${{ steps.database.outputs.name }}
+          SOURCE_ARTIFACT_ID: ${{ steps.database.outputs.artifact_id }}
+          SOURCE_RUN_ID: ${{ steps.database.outputs.source_run_id }}
         run: bash -e .github/scripts/search-index/step-20.sh
-      - name: Pack resumable Vespa checkpoint
+      - name: Pack resumable source + index checkpoint
         id: index-pack
         if: ${{ always() && steps.index-checkpoint.outputs.cacheable == 'true' && (cancelled() || failure()) }}
         run: bash tools/index_checkpoint.sh pack
-      - name: Upload resumable Vespa checkpoint after cancellation or failure
+      - name: Verify packaged resumable source + index handoff
+        if: ${{ always() && steps.index-pack.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          sha256sum --check index-checkpoint.tar.zst.sha256
+          tar --zstd -tf index-checkpoint.tar.zst | grep -qx 'snapshot/source-dataset.dump'
+          tar --zstd -tf index-checkpoint.tar.zst | grep -qx 'paida2-main-index/vespa-var'
+      - name: Upload resumable source + index bundle after cancellation or failure
         if: ${{ always() && steps.index-pack.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: paida2-main-index-checkpoint-${{ steps.snapshot.outputs.id }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/index-checkpoint.tar.zst
+          path: |
+            ${{ runner.temp }}/index-checkpoint.tar.zst
+            ${{ runner.temp }}/index-checkpoint.tar.zst.sha256
           if-no-files-found: error
           compression-level: 0
           retention-days: 90

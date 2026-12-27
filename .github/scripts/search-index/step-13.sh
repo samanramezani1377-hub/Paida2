@@ -35,7 +35,7 @@ docker run -d --name paida2-main-embeddings -p 8081:80 \
 # Sample host and per-container CPU/RAM every 2 seconds. The embeddings
 # container row isolates inference-service CPU from Vespa and PostgreSQL.
 nohup bash -c 'while true; do
-  printf "===== %s =====\\n" "$(date -u +%FT%TZ)"
+  printf "===== %s =====\n" "$(date -u +%FT%TZ)"
   awk '/^cpu / {print "HOST_CPU_TICKS " $0}' /proc/stat
   awk '/MemAvailable:/ {print "HOST_MEM_AVAILABLE " $2 " kB"}' /proc/meminfo
   docker stats --no-stream --format "CONTAINER {{.Name}} CPU={{.CPUPerc}} MEM={{.MemUsage}} MEM_PCT={{.MemPerc}}" paida2-main-vespa paida2-main-embeddings 2>&1 || true

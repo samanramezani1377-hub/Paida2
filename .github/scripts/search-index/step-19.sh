@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-if [[ -f "$RUNNER_TEMP/resource-monitor.pid" ]]; then kill "$(cat "$RUNNER_TEMP/resource-monitor.pid")" 2>/dev/null || true; fi
+if [[ -f "$RUNNER_TEMP/resource-monitor.pid" ]]; then
+  monitor_pid=$(cat "$RUNNER_TEMP/resource-monitor.pid")
+  kill "$monitor_pid" 2>/dev/null || true
+  sleep 1
+fi
 docker stop --time 120 paida2-main-postgres >/dev/null 2>&1 || true
 pg_state=$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' paida2-main-postgres 2>/dev/null || echo missing)
 if [[ "$pg_state" == "exited 0 false" ]]; then echo "pg_clean=true" >> "$GITHUB_OUTPUT"; else echo "pg_clean=false" >> "$GITHUB_OUTPUT"; fi

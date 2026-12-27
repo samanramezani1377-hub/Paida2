@@ -13,4 +13,7 @@ docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
   -c "CREATE INDEX IF NOT EXISTS judge_host_links_target_seen_idx ON judge_snapshot.host_links(target, last_seen DESC)"
 docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
   psql -h 127.0.0.1 -U paida -d paida2_search_index -v ON_ERROR_STOP=1 \
-  -c "ANALYZE judge_snapshot.anchor_observations; ANALYZE judge_snapshot.host_links;"
+  -c "CREATE INDEX IF NOT EXISTS judge_site_ratings_host_spam_idx ON judge_snapshot.site_ratings(host, spam)"
+docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
+  psql -h 127.0.0.1 -U paida -d paida2_search_index -v ON_ERROR_STOP=1 \
+  -c "ANALYZE judge_snapshot.anchor_observations; ANALYZE judge_snapshot.host_links; ANALYZE judge_snapshot.site_ratings; ANALYZE judge_snapshot.trusted_hosts;"

@@ -20,31 +20,50 @@ if [[ -s "$log" ]]; then
       prev_idle=idle
       seen=1
     }
-    /^CONTAINER paida2-main-embeddings / {
-      for (i=3; i<=NF; i++) if ($i ~ /^CPU=/) {
-        value=$i
-        sub(/^CPU=/,"",value)
-        sub(/%$/,"",value)
-        if (value ~ /^[0-9]+([.][0-9]+)?$/) {
-          value+=0
-          embed_sum+=value
-          if (embed_n==0 || value>embed_peak) embed_peak=value
-          embed_n++
+    /^CONTAINER / {
+      name=$2
+      cpu=""
+      mem=""
+      for (i=3; i<=NF; i++) {
+        if ($i ~ /^CPU=/) {
+          cpu=$i; sub(/^CPU=/,"",cpu); sub(/%$/,"",cpu)
         }
+        if ($i ~ /^MEM_PCT=/) {
+          mem=$i; sub(/^MEM_PCT=/,"",mem); sub(/%$/,"",mem)
+        }
+      }
+      if (cpu ~ /^[0-9]+([.][0-9]+)?$/) {
+        cpu+=0
+        cpu_sum[name]+=cpu
+        if (!(name in cpu_n) || cpu>cpu_peak[name]) cpu_peak[name]=cpu
+        cpu_n[name]++
+      }
+      if (mem ~ /^[0-9]+([.][0-9]+)?$/) {
+        mem+=0
+        mem_sum[name]+=mem
+        if (!(name in mem_n) || mem>mem_peak[name]) mem_peak[name]=mem
+        mem_n[name]++
       }
     }
     END {
       printf "host_cpu_average_percent=%.2f\nhost_cpu_peak_percent=%.2f\nhost_cpu_intervals=%d\n", host_n?host_sum/host_n:0, host_peak, host_n
-      printf "embedding_cpu_average_percent=%.2f\nembedding_cpu_peak_percent=%.2f\nembedding_cpu_samples=%d\n", embed_n?embed_sum/embed_n:0, embed_peak, embed_n
+      for (name in cpu_n) {
+        printf "%s_cpu_average_percent=%.2f\n%s_cpu_peak_percent=%.2f\n%s_cpu_samples=%d\n",
+          name, cpu_sum[name]/cpu_n[name], name, cpu_peak[name], name, cpu_n[name]
+      }
+      for (name in mem_n) {
+        printf "%s_memory_percent_average=%.2f\n%s_memory_percent_peak=%.2f\n",
+          name, mem_sum[name]/mem_n[name], name, mem_peak[name]
+      }
     }
   ' "$out/resource-monitor.log" > "$out/summary.txt"
 else
   echo "No resource-monitor samples were captured." > "$out/summary.txt"
 fi
 {
-  echo "### CPU resource telemetry"
+  echo "### CPU and memory resource telemetry"
   echo
-  echo 'CPU values are sampled approximately every 2 seconds.'
+  echo 'Host CPU is calculated from /proc/stat deltas; container CPU and memory are sampled approximately every 2 seconds.'
   echo
   echo '~~~text'
   cat "$out/summary.txt"
