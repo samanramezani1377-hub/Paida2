@@ -137,7 +137,9 @@ jobs:
             echo "Timed out waiting for $1" >&2
             return 1
           }
-          docker run -d --name vespa --hostname vespa --privileged --ulimit nofile=65535:65535 -p 8080:8080 -p 19071:19071 vespaengine/vespa:8.763.13
+          var="$RUNNER_TEMP/paida2-main-index/vespa-var"
+          mkdir -p "$var"; sudo chown -R 1000:1000 "$var"
+          docker run -d --name vespa --hostname vespa --privileged --ulimit nofile=65535:65535 -v "$var:/opt/vespa/var" -p 8080:8080 -p 19071:19071 vespaengine/vespa:8.763.13
           wait_for http://127.0.0.1:19071/state/v1/health
           (cd deploy/vespa-main-search && zip -qr "$RUNNER_TEMP/app.zip" .)
           status=$(curl -sS -o "$RUNNER_TEMP/deploy.json" -w '%{http_code}' -H "Content-Type: application/zip" \
@@ -153,38 +155,7 @@ jobs:
             --model-id intfloat/multilingual-e5-small --max-client-batch-size 128
           wait_for http://127.0.0.1:8081/health
           export PAIDA_DATABASE_URL=postgresql://paida:paida_ci_password@127.0.0.1:5432/paida2_ci
-          {
-            psql "$PAIDA_DATABASE_URL" -v ON_ERROR_STOP=1 -q -f migrations/0003_judge_snapshot.sql
-            python3 tools/pipeline_seed.py
-            # Twice: a restored database checkpoint already holds the reader role.
-            python3 tools/create_search_index_reader.py >/dev/null
-            password=$(python3 tools/create_search_index_reader.py)
-            export PAIDA_DATABASE_URL="postgresql://paida_search_index_reader:$password@127.0.0.1:5432/paida2_ci"
-            python3 tools/verify_search_index_reader.py
-            python3 tools/build_host_pagerank.py --database-url "$PAIDA_DATABASE_URL" \
-              --output "$RUNNER_TEMP/pagerank.json" --work-db "$RUNNER_TEMP/pagerank.sqlite"
-            # Measure only the synthetic index-build window, not model startup or Vespa deploy.
-            mkdir -p "$RUNNER_TEMP/embedding-cpu-telemetry"
-            : > "$RUNNER_TEMP/embedding-cpu-telemetry/samples.log"
-            (
-              while true; do
-                timestamp=$(date -u +%FT%TZ)
-                cpu=$(docker stats --no-stream --format '{{.CPUPerc}}' embeddings 2>/dev/null | tr -d '%' || true)
-                if [[ "$cpu" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-                  printf '%s %s\n' "$timestamp" "$cpu" >> "$RUNNER_TEMP/embedding-cpu-telemetry/samples.log"
-                fi
-                sleep 1
-              done
-            ) &
-            monitor_pid=$!
-            trap 'kill "$monitor_pid" 2>/dev/null || true; wait "$monitor_pid" 2>/dev/null || true' EXIT
-            python3 tools/build_main_search_index.py --database-url "$PAIDA_DATABASE_URL" \
-              --state-file "$RUNNER_TEMP/index-state.json" --pagerank-file "$RUNNER_TEMP/pagerank.json" \
-              --output "$RUNNER_TEMP/index-manifest.json"
-            kill "$monitor_pid" 2>/dev/null || true
-            wait "$monitor_pid" 2>/dev/null || true
-            trap - EXIT
-          } 2>&1 | tee "$RUNNER_TEMP/smoke.log"
+          bash tools/ci_resume_test.sh 2>&1 | tee "$RUNNER_TEMP/smoke.log"
 
       - name: Summarize embedding CPU usage
         if: always()

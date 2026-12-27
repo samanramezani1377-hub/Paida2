@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Run the real index build on synthetic rows, interrupt it, move the checkpoint to a
+# brand new Vespa container and finish it there, as two manual runs would.
+set -euo pipefail
+admin_url="$PAIDA_DATABASE_URL"
+psql "$admin_url" -v ON_ERROR_STOP=1 -q -f migrations/0003_judge_snapshot.sql
+python3 tools/pipeline_seed.py
+# Twice: a restored database checkpoint already holds the reader role.
+python3 tools/create_search_index_reader.py >/dev/null
+password=$(python3 tools/create_search_index_reader.py)
+export PAIDA_DATABASE_URL="postgresql://paida_search_index_reader:$password@127.0.0.1:5432/paida2_ci"
+python3 tools/verify_search_index_reader.py
+python3 tools/build_host_pagerank.py --database-url "$PAIDA_DATABASE_URL" \
+  --output "$RUNNER_TEMP/pagerank.json" --work-db "$RUNNER_TEMP/pagerank.sqlite"
+
+build() {
+  PAIDA_INDEX_BATCH_SIZE=32 python3 tools/build_main_search_index.py \
+    --database-url "$PAIDA_DATABASE_URL" --state-file "$RUNNER_TEMP/index-state.json" \
+    --pagerank-file "$RUNNER_TEMP/pagerank.json" --output "$RUNNER_TEMP/index-manifest.json"
+}
+wait_for() {
+  for _ in $(seq 1 90); do
+    curl -fsS --max-time 5 "$1" >/dev/null 2>&1 && return 0
+    sleep 5
+  done
+  echo "Timed out waiting for $1" >&2
+  return 1
+}
+
+status=0
+PAIDA_STOP_AFTER_BATCHES=2 build || status=$?
+[[ "$status" == 130 ]] || { echo "expected an interrupted build, got exit $status"; exit 1; }
+
+docker stop --time 180 vespa >/dev/null
+docker inspect --format 'Vespa stop: exit={{.State.ExitCode}}' vespa
+bash tools/index_checkpoint.sh pack
+docker rm vespa >/dev/null
+sudo rm -rf "$RUNNER_TEMP/paida2-main-index" "$RUNNER_TEMP/index-state.json"
+bash tools/index_checkpoint.sh unpack
+var="$RUNNER_TEMP/paida2-main-index/vespa-var"
+sudo chown -R 1000:1000 "$var"
+docker run -d --name vespa --hostname vespa --privileged --ulimit nofile=65535:65535 \
+  -v "$var:/opt/vespa/var" -p 8080:8080 -p 19071:19071 vespaengine/vespa:8.763.13 >/dev/null
+wait_for http://127.0.0.1:19071/state/v1/health
+curl -fsS -H "Content-Type: application/zip" --data-binary @"$RUNNER_TEMP/app.zip" \
+  http://127.0.0.1:19071/application/v2/tenant/default/prepareandactivate >/dev/null
+wait_for http://127.0.0.1:8080/state/v1/health
+sleep 20
+
+build
+# 150 seeded rows of each kind, plus the smoke test's one page and one image.
+python3 - <<'PY'
+import requests
+expected = {"page": 151, "image": 151, "video": 150}
+for kind, count in expected.items():
+    root = requests.post("http://127.0.0.1:8080/search/", json={
+        "yql": f'select url from paida where doc_type contains "{kind}"', "hits": 0}, timeout=60).json()["root"]
+    found = root["fields"]["totalCount"]
+    print(f"{kind}: {found} documents after resume")
+    if found != count:
+        raise SystemExit(f"resume lost or duplicated documents: {kind} expected {count}, found {found}")
+PY

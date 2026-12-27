@@ -32,6 +32,10 @@ from judge_text import index_stem_text, surface_text
 
 DIMENSION = 384
 INDEX_BUILD_FINGERPRINT = "paida2-main-v5-e5-small-384-adaptive-feed-host-pagerank-judge-ablation-vespa-8.763.13"
+COMPATIBLE_FINGERPRINTS = {
+    INDEX_BUILD_FINGERPRINT,
+    "paida2-main-v4-e5-small-384-host-pagerank-judge-ablation-vespa-8.763.13",
+}
 
 _SHUTDOWN_REQUESTED = False
 
@@ -48,7 +52,7 @@ def request_graceful_shutdown(signum, _frame):
 
 
 def shutdown_requested() -> bool:
-    return _SHUTDOWN_REQUESTED
+    return _SHUTDOWN_REQUESTED or time.time() >= float(os.environ.get("PAIDA_BUILD_DEADLINE") or "inf")
 
 
 def runner_resource_profile():
@@ -257,7 +261,7 @@ def read_state(path: Path, snapshot_id: str) -> dict:
                 f"index checkpoint belongs to snapshot {state.get('snapshot_id')}, "
                 f"not {snapshot_id}; use a fresh state file"
             )
-        if state.get("build_fingerprint") != INDEX_BUILD_FINGERPRINT:
+        if state.get("build_fingerprint") not in COMPATIBLE_FINGERPRINTS:
             raise RuntimeError("index checkpoint is incompatible with the current schema/model/builder fingerprint")
         return state
     return {
@@ -270,6 +274,14 @@ def read_state(path: Path, snapshot_id: str) -> dict:
         "videos_last_key": ["", ""],
         "videos_processed": 0,
     }
+
+
+def stop_after_batches(state: dict) -> None:
+    """CI hook: interrupt after N confirmed batches to prove that resume works."""
+    global _SHUTDOWN_REQUESTED
+    limit = int(os.environ.get("PAIDA_STOP_AFTER_BATCHES") or 0)
+    if limit and state["checkpoint_sequence"] >= limit:
+        _SHUTDOWN_REQUESTED = True
 
 
 def write_state(path: Path, state: dict) -> None:
@@ -516,13 +528,14 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
         state["pages_processed"] = processed
         state["checkpoint_updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         write_state(state_path, state)
+        stop_after_batches(state)
         metrics["pages_batches"] += 1
         if processed and processed % 5000 < BATCH_SIZE:
             elapsed = max(time.monotonic() - started, 0.001)
             print(f"Vespa page feed: {processed:,} cumulative documents ({processed/elapsed:.1f} docs/s this run)", flush=True)
 
     with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
-        while (not exhausted and not shutdown_requested()) or pending:
+        while (not exhausted or pending) and not shutdown_requested():
             while not exhausted and not shutdown_requested() and len(pending) < EMBED_WORKERS + 1:
                 queue_next()
             if pending:
@@ -617,13 +630,14 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
         state[count_name] = processed
         state["checkpoint_updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         write_state(state_path, state)
+        stop_after_batches(state)
         metrics[f"{kind}_batches"] += 1
         if processed and processed % 5000 < BATCH_SIZE:
             elapsed = max(time.monotonic() - started, 0.001)
             print(f"Vespa {kind} feed: {processed:,} cumulative documents ({processed/elapsed:.1f} docs/s this run)", flush=True)
 
     with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
-        while (not exhausted and not shutdown_requested()) or pending:
+        while (not exhausted or pending) and not shutdown_requested():
             while not exhausted and not shutdown_requested() and len(pending) < EMBED_WORKERS + 1:
                 queue_next()
             if pending:
@@ -777,6 +791,8 @@ def main():
             raise RuntimeError("Spam Scan audit has no page or site review records")
 
         state = read_state(args.state_file, snapshot[0])
+        print(f"Resume position: pages={state['pages_processed']:,} "
+              f"images={state['images_processed']:,} videos={state['videos_processed']:,}", flush=True)
         decompressor = zstandard.ZstdDecompressor()
         vespa_app = Vespa(url=args.vespa_url)
         metrics = {"embedding_requests": 0,
