@@ -25,7 +25,7 @@ from build_host_pagerank import normalize_host
 from judge_text import index_stem_text, surface_text
 
 DIMENSION = 384
-INDEX_BUILD_FINGERPRINT = "paida2-main-v3-e5-small-384-host-pagerank-judge-ablation-vespa-8.763.13"
+INDEX_BUILD_FINGERPRINT = "paida2-main-v4-e5-small-384-host-pagerank-judge-ablation-vespa-8.763.13"
 
 
 def runner_resource_profile():
@@ -685,7 +685,8 @@ def main():
             "pagerank_summary": {key: pagerank_payload.get(key) for key in ("snapshot_id", "algorithm", "node_count", "edge_count", "iterations", "damping", "tolerance", "source_policy", "normalization")},
             "ranking_signals": ["page_spam", "site_spam", "page_quality", "site_quality",
                 "trusted", "spam_signals", "inbound_sites", "authority_multiplier", "pagerank",
-                "availability", "anchor_text", "domain", "surface_forms"],
+                "availability", "anchor_text", "domain", "surface_forms",
+                "spam_penalty_factor", "quality_factor"],
             "judge_schema_version": 1,
             "ranking_profiles": [
                 "default", "hybrid", "bm25_only", "bm25_pagerank",
@@ -713,6 +714,8 @@ def main():
                 "authority_multiplier": "min(1 + 0.15 * ln(1 + inbound_sites), 1.6)",
                 "pagerank": "host-level PageRank from recent trusted/low-spam source links; normalized by maximum",
                 "spam_rank_factor": "(1 - 0.9 * page_spam^2) * (1 - 0.5 * site_spam) * (1 + 0.2 * (page_quality - 0.5) + 0.2 * (site_quality - 0.5))",
+                "spam_penalty_factor": "(1 - 0.9 * page_spam^2) * (1 - 0.5 * site_spam)",
+                "quality_factor": "1 + 0.2 * (page_quality - 0.5) + 0.2 * (site_quality - 0.5)",
                 "freshness": "Paida1 Jalali-aware tiers; applied only to time-sensitive queries and news",
                 "per_site_result_limit": 2,
             },
