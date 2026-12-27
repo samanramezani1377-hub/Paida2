@@ -30,11 +30,12 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("tools/build_main_search_index.py", workflow)
         self.assertIn("deploy/vespa-main-search", workflow)
         self.assertIn("paida2-main-search-index-", workflow)
-        # The build runs on an ephemeral GitHub-hosted runner. Its Vespa state
-        # is deliberately scoped to RUNNER_TEMP and is not a persistent service.
+        # Stay on the free hosted runner while reusing immutable DB and Vespa checkpoints.
         self.assertIn("runs-on: ubuntu-latest", workflow)
         self.assertIn('index_store="$RUNNER_TEMP/paida2-main-index"', workflow)
-        self.assertIn("GitHub-hosted runners are ephemeral", workflow)
+        self.assertIn("paida2-postgres-", workflow)
+        self.assertIn("paida2-index-", workflow)
+        self.assertIn("actions/cache", workflow)
         self.assertFalse((ROOT / ".github/workflows/build-judge-index.yml").exists())
         builder = (ROOT / "tools/build_main_search_index.py").read_text(encoding="utf-8")
         self.assertIn("PAIDA_DATABASE_URL", builder)
@@ -42,6 +43,9 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("legacy_spam_rank_factor", builder)
         self.assertIn("anchor_observations", builder)
         self.assertIn("inbound_sites", builder)
+        self.assertIn("runner_resource_profile", builder)
+        self.assertIn("EMBED_WORKERS", builder)
+        self.assertIn("phase_timings_seconds", builder)
 
     def test_judge_is_a_manual_consumer_of_the_primary_index(self):
         path = ROOT / ".github/workflows/judge.yml"
