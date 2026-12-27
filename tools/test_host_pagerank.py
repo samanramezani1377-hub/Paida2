@@ -37,7 +37,7 @@ class HostPageRankTests(unittest.TestCase):
         self.assertGreater(first["scores"]["target.ir"], first["scores"]["trusted-a.ir"])
         self.assertTrue(all(0.0 <= score <= 1.0 for score in first["scores"].values()))
 
-    def test_source_query_escapes_literal_percent_for_psycopg(self):
+    def test_source_query_avoids_percent_placeholders_in_literal_host_patterns(self):
         class Cursor:
             def __init__(self):
                 self.query = None
@@ -64,7 +64,9 @@ class HostPageRankTests(unittest.TestCase):
         connection = Connection()
         self.assertEqual(list(source_edges(connection)), [])
         self.assertEqual(connection.name, "pagerank_host_edges")
-        self.assertEqual(connection.cursor_instance.query.count("LIKE 'www.%%'"), 4)
+        self.assertNotIn("%", connection.cursor_instance.query)
+        self.assertEqual(connection.cursor_instance.query.count("left(hl.source,4)='www.'"), 2)
+        self.assertEqual(connection.cursor_instance.query.count("left(hl.target,4)='www.'"), 2)
         self.assertEqual(connection.cursor_instance.params, (15552000,))
 
 
