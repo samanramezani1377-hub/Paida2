@@ -1,5 +1,11 @@
+import hashlib
+import os
 import tempfile
+import time
 import unittest
+import uuid
+
+import psycopg
 from pathlib import Path
 
 from build_host_pagerank import compute_pagerank, normalize_host, source_edges
@@ -57,6 +63,56 @@ class HostPageRankTests(unittest.TestCase):
         self.assertEqual(connection.name, "pagerank_host_edges")
         self.assertEqual(connection.cursor_instance.query.count("LIKE 'www.%%'"), 4)
         self.assertEqual(connection.cursor_instance.params, (15552000,))
+
+
+    @unittest.skipUnless(os.environ.get("PAIDA_TEST_DATABASE_URL"),
+                         "PAIDA_TEST_DATABASE_URL is required for PostgreSQL integration test")
+    def test_source_edges_executes_against_real_postgres_and_applies_source_policy(self):
+        token = uuid.uuid4().hex[:12]
+        trusted = f"pagerank-trusted-{token}.example"
+        low_spam = f"pagerank-lowspam-{token}.example"
+        spammy = f"pagerank-spammy-{token}.example"
+        excluded = f"pagerank-backlink-{token}.example"
+        targets = [f"pagerank-target-{token}-{i}.example" for i in range(4)]
+        now = int(time.time())
+        fixtures = [
+            (trusted, targets[0]),
+            (low_spam, targets[1]),
+            (spammy, targets[2]),
+            (excluded, targets[3]),
+            (f"www.{trusted}", f"www.{targets[0]}"),
+        ]
+        with psycopg.connect(os.environ["PAIDA_TEST_DATABASE_URL"]) as conn:
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO judge_snapshot.trusted_hosts(host) VALUES (%s)",
+                    (trusted,),
+                )
+                conn.execute(
+                    """INSERT INTO judge_snapshot.site_ratings
+                       (host,spam,quality,pages,trust,distrust,copied)
+                       VALUES (%s,10,80,10,0,0,0), (%s,99,20,10,0,0,0),
+                              (%s,10,80,10,0,0,0)""",
+                    (low_spam, spammy, excluded),
+                )
+                for source, target in fixtures:
+                    pair_hash = hashlib.sha256((source + "|" + target).encode()).digest()
+                    conn.execute(
+                        """INSERT INTO judge_snapshot.host_links
+                           (source,target,last_seen,pair_hash) VALUES (%s,%s,%s,%s)""",
+                        (source, target, now, pair_hash),
+                    )
+                rows = list(source_edges(conn))
+                with tempfile.TemporaryDirectory() as directory:
+                    result = compute_pagerank(
+                        Path(directory) / "integration.sqlite", rows, iterations=40
+                    )
+                self.assertIn((trusted, targets[0]), rows)
+                self.assertIn((low_spam, targets[1]), rows)
+                self.assertNotIn((spammy, targets[2]), rows)
+                self.assertNotIn((excluded, targets[3]), rows)
+                self.assertEqual(result["edge_count"], 2)
+                self.assertEqual(result["node_count"], 4)
 
     def test_empty_graph_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
