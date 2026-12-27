@@ -63,11 +63,13 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/snapshot
       - name: Verify imported source dump and snapshot identity
+        id: source-verify
         run: bash -e .github/scripts/search-index/step-02.sh
       - name: Read immutable source snapshot identity
         id: source-identity
         run: echo "id=$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")" >> "$GITHUB_OUTPUT"
       - name: Preserve imported source dataset as a long-lived immutable artifact
+        id: source-persist
         if: steps.database.outputs.source_is_durable != 'true'
         uses: actions/upload-artifact@v4
         with:
@@ -75,9 +77,30 @@ jobs:
           path: |
             ${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
             ${{ runner.temp }}/snapshot/snapshot-id.txt
+            ${{ runner.temp }}/snapshot/source-dataset.sha256
           if-no-files-found: error
           compression-level: 0
           retention-days: 90
+      - name: Resolve immutable source artifact reference
+        id: source-reference
+        env:
+          SOURCE_IS_DURABLE: ${{ steps.database.outputs.source_is_durable }}
+          ORIGINAL_NAME: ${{ steps.database.outputs.name }}
+          ORIGINAL_ID: ${{ steps.database.outputs.artifact_id }}
+          ORIGINAL_RUN_ID: ${{ steps.database.outputs.source_run_id }}
+          SNAPSHOT_ID: ${{ steps.source-identity.outputs.id }}
+          NEW_ARTIFACT_ID: ${{ steps.source-persist.outputs.artifact-id }}
+        run: |
+          set -euo pipefail
+          if [[ "$SOURCE_IS_DURABLE" == "true" ]]; then
+            echo "name=$ORIGINAL_NAME" >> "$GITHUB_OUTPUT"
+            echo "artifact_id=$ORIGINAL_ID" >> "$GITHUB_OUTPUT"
+          else
+            [[ -n "$NEW_ARTIFACT_ID" ]] || { echo "Durable source upload did not return an artifact ID." >&2; exit 1; }
+            echo "name=paida2-source-dataset-$ORIGINAL_RUN_ID-$SNAPSHOT_ID" >> "$GITHUB_OUTPUT"
+            echo "artifact_id=$NEW_ARTIFACT_ID" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Immutable source artifact resolved for this run."
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -112,6 +135,9 @@ jobs:
         env:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
           CHECKPOINT_KIND: ${{ steps.index-artifact.outputs.kind }}
+          SOURCE_ARTIFACT_NAME: ${{ steps.source-reference.outputs.name }}
+          SOURCE_ARTIFACT_ID: ${{ steps.source-reference.outputs.artifact_id }}
+          SOURCE_SHA256: ${{ steps.source-verify.outputs.sha256 }}
         run: bash -e .github/scripts/search-index/step-09.sh
       - name: Restore reusable main search-index checkpoint
         id: index-cache
@@ -179,9 +205,10 @@ jobs:
         id: final
         env:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
-          SOURCE_ARTIFACT_NAME: ${{ steps.database.outputs.name }}
-          SOURCE_ARTIFACT_ID: ${{ steps.database.outputs.artifact_id }}
+          SOURCE_ARTIFACT_NAME: ${{ steps.source-reference.outputs.name }}
+          SOURCE_ARTIFACT_ID: ${{ steps.source-reference.outputs.artifact_id }}
           SOURCE_RUN_ID: ${{ steps.database.outputs.source_run_id }}
+          SOURCE_SHA256: ${{ steps.source-verify.outputs.sha256 }}
         run: bash -e .github/scripts/search-index/step-16.sh
       - name: Publish the complete immutable main search-index bundle
         uses: actions/upload-artifact@v4
@@ -223,9 +250,10 @@ jobs:
         id: index-checkpoint
         env:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
-          SOURCE_ARTIFACT_NAME: ${{ steps.database.outputs.name }}
-          SOURCE_ARTIFACT_ID: ${{ steps.database.outputs.artifact_id }}
+          SOURCE_ARTIFACT_NAME: ${{ steps.source-reference.outputs.name }}
+          SOURCE_ARTIFACT_ID: ${{ steps.source-reference.outputs.artifact_id }}
           SOURCE_RUN_ID: ${{ steps.database.outputs.source_run_id }}
+          SOURCE_SHA256: ${{ steps.source-verify.outputs.sha256 }}
         run: bash -e .github/scripts/search-index/step-20.sh
       - name: Pack resumable source + index checkpoint
         id: index-pack
@@ -239,7 +267,8 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP"
           sha256sum --check index-checkpoint.tar.zst.sha256
-          tar --zstd -tf index-checkpoint.tar.zst | grep -qx 'snapshot/source-dataset.dump'
+          tar --zstd -tf index-checkpoint.tar.zst | grep -qx 'snapshot/source-dataset.sha256'
+          ! tar --zstd -tf index-checkpoint.tar.zst | grep -qx 'snapshot/source-dataset.dump'
           tar --zstd -tf index-checkpoint.tar.zst | grep -qx 'paida2-main-index/vespa-var'
       - name: Upload resumable source + index bundle after cancellation or failure
         if: ${{ always() && steps.index-pack.outcome == 'success' }}
