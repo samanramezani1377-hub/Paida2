@@ -1,4 +1,5 @@
 import os
+import signal
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +12,8 @@ from build_main_search_index import (
     page_document,
     read_state,
     runner_resource_profile,
+    request_graceful_shutdown,
+    shutdown_requested,
     write_state,
 )
 from judge_text import index_stem_text, index_text, query_terms, surface_text
@@ -43,11 +46,20 @@ class MainSearchIndexSignalTests(unittest.TestCase):
             path = Path(directory) / "index-state.json"
             state = read_state(path, "snapshot-a")
             write_state(path, state)
-            self.assertEqual(read_state(path, "snapshot-a")["snapshot_id"], "snapshot-a")
+            restored = read_state(path, "snapshot-a")
+            self.assertEqual(restored["snapshot_id"], "snapshot-a")
+            self.assertEqual(restored["checkpoint_sequence"], 1)
+            self.assertIn("checkpoint_written_at", restored)
+            self.assertFalse(path.with_suffix(".json.tmp").exists())
             state["build_fingerprint"] = "incompatible"
             write_state(path, state)
             with self.assertRaisesRegex(RuntimeError, "incompatible"):
                 read_state(path, "snapshot-a")
+
+    def test_sigterm_requests_shutdown_without_advancing_unconfirmed_batches(self):
+        with patch("build_main_search_index._SHUTDOWN_REQUESTED", False):
+            request_graceful_shutdown(signal.SIGTERM, None)
+            self.assertTrue(shutdown_requested())
 
     def test_spam_factor_matches_paida1_weighting_and_trusted_override(self):
         ordinary = legacy_spam_rank_factor(
