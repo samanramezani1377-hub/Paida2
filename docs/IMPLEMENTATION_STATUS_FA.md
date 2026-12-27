@@ -29,7 +29,7 @@
 - طبق درخواست مالک پروژه، فعلاً فقط Issue نگهداری می‌شود؛ هیچ installer، deploy، اتصال یا تغییر در روش تحویل VPS در این مرحله انجام نمی‌شود.
 
 ## اعتبارسنجی موردنیاز
-1. **CI آخرین commit:** format، clippy، test و release build در SHA قبلی سبز شده‌اند؛ پس از آخرین تغییرات builder/cache، اجرای جدید CI باید آخرین SHA را تأیید کند.
+1. **CI آخرین commit:** format، clippy، تست‌های واحد/یکپارچه، Python/workflow contract tests و release build روی SHA `498de456` همگی سبز شده‌اند.
 2. **Vespa واقعی:** deploy application package، feed، delete، BM25/vector/hybrid و readiness باید با سرویس اجراشده تأیید شوند.
 3. **PostgreSQL:** آزمون یکپارچهٔ schema، queue leasing، outbox و backup/restore روی PostgreSQL واقعی.
 4. **Ranking:** content spam/quality، host trust، direct inbound authority، freshness و duplicate suppression به مسیر Page/Media وصل شده‌اند؛ PageRank/graph propagation، diagnostics و ablation هنوز باید تکمیل شوند.
