@@ -62,7 +62,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes postgresql-client
-          python3 -m pip install "psycopg[binary]==3.2.*" "zstandard>=0.23,<1" "requests>=2.31,<3" "pyvespa==1.2.13"
+          python3 -m pip install "psycopg[binary]==3.2.*" "zstandard>=0.23,<1" "requests>=2.31,<3" "pyvespa[feed]==1.2.13"
 
       - name: Apply isolated Judge snapshot schema to CI PostgreSQL
         run: psql "$PAIDA_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0003_judge_snapshot.sql
@@ -112,7 +112,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Python dependencies
-        run: python3 -m pip install "psycopg[binary]==3.2.*" "zstandard>=0.23,<1" "requests>=2.31,<3" "pyvespa==1.2.13"
+        run: python3 -m pip install "psycopg[binary]==3.2.*" "zstandard>=0.23,<1" "requests>=2.31,<3" "pyvespa[feed]==1.2.13"
       - name: Deploy the real application package and query it
         run: |
           set -euo pipefail
