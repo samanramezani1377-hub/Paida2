@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from build_host_pagerank import compute_pagerank, normalize_host
+from build_host_pagerank import compute_pagerank, normalize_host, source_edges
 
 
 class HostPageRankTests(unittest.TestCase):
@@ -27,6 +27,36 @@ class HostPageRankTests(unittest.TestCase):
         self.assertAlmostEqual(max(first["scores"].values()), 1.0, places=12)
         self.assertGreater(first["scores"]["target.ir"], first["scores"]["trusted-a.ir"])
         self.assertTrue(all(0.0 <= score <= 1.0 for score in first["scores"].values()))
+
+    def test_source_query_escapes_literal_percent_for_psycopg(self):
+        class Cursor:
+            def __init__(self):
+                self.query = None
+                self.params = None
+
+            def execute(self, query, params):
+                self.query = query
+                self.params = params
+
+            def fetchmany(self, _size):
+                return []
+
+            def close(self):
+                pass
+
+        class Connection:
+            def __init__(self):
+                self.cursor_instance = Cursor()
+
+            def cursor(self, name):
+                self.name = name
+                return self.cursor_instance
+
+        connection = Connection()
+        self.assertEqual(list(source_edges(connection)), [])
+        self.assertEqual(connection.name, "pagerank_host_edges")
+        self.assertEqual(connection.cursor_instance.query.count("LIKE 'www.%%'"), 4)
+        self.assertEqual(connection.cursor_instance.params, (15552000,))
 
     def test_empty_graph_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
