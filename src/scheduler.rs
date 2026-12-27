@@ -70,9 +70,7 @@ impl ResourceGovernor {
     /// Acquire one background embedding slot. A slot covers exactly one TEI batch,
     /// so a newly arriving search waits for at most the batch already in flight.
     /// The active-search recheck closes the race with a request entering concurrently.
-    pub async fn acquire_background_embedding(
-        self: &Arc<Self>,
-    ) -> BackgroundEmbeddingGuard {
+    pub async fn acquire_background_embedding(self: &Arc<Self>) -> BackgroundEmbeddingGuard {
         loop {
             let notified = self.search_idle.notified();
             tokio::pin!(notified);
@@ -91,7 +89,8 @@ impl ResourceGovernor {
                     };
                 }
 
-                self.background_embedding_active.store(false, Ordering::Release);
+                self.background_embedding_active
+                    .store(false, Ordering::Release);
                 self.search_idle.notify_waiters();
             }
 
@@ -328,9 +327,8 @@ mod tests {
         let governor = Arc::new(ResourceGovernor::new(Path::new(".")));
         let search = governor.search_guard();
         let waiter_governor = Arc::clone(&governor);
-        let waiter = tokio::spawn(async move {
-            waiter_governor.acquire_background_embedding().await
-        });
+        let waiter =
+            tokio::spawn(async move { waiter_governor.acquire_background_embedding().await });
 
         tokio::task::yield_now().await;
         assert!(!waiter.is_finished());
