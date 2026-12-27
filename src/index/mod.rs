@@ -540,40 +540,63 @@ impl SearchIndex {
             "input.query(q_embedding)": vector,
             "ranking": "hybrid",
             "language": "fa",
-            "hits": limit.clamp(1, 100),
+            "hits": limit.clamp(1, 100).saturating_mul(5).min(500),
             "offset": offset.min(10000)
         });
         let value = self.query(request).await?;
-        let mut hits = Vec::new();
+        let about_subject = asks_about_spam_subject(raw_query);
+        let mut ranked = Vec::<MediaHit>::new();
+        let mut seen_urls = HashSet::new();
         for child in response_children(&value) {
             let fields = child.get("fields").unwrap_or(&Value::Null);
             let Some(media_url) = fields.get("url").and_then(Value::as_str) else {
                 continue;
             };
-            hits.push(MediaHit {
+            if !seen_urls.insert(media_url.to_owned()) {
+                continue;
+            }
+            let host = field_string(fields, "host");
+            let spam_factor = legacy_spam_rank_factor(LegacySpamSignals {
+                host: &host,
+                page_spam: fields.get("page_spam").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+                page_spam_scored: fields.get("page_spam_scored").and_then(Value::as_bool).unwrap_or(false),
+                site_spam: fields.get("site_spam").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+                page_quality: fields.get("quality").and_then(Value::as_f64).unwrap_or(0.5) as f32,
+                site_quality: fields.get("site_quality").and_then(Value::as_f64).unwrap_or(0.5) as f32,
+                trusted: fields.get("trusted").and_then(Value::as_bool).unwrap_or(false),
+                about_subject,
+            });
+            let authority = fields.get("authority_multiplier").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+            let relevance = child.get("relevance").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+            ranked.push(MediaHit {
                 media_url: media_url.to_owned(),
                 page_url: field_string(fields, "page_url"),
                 media_type: field_string(fields, "media_type"),
-                host: field_string(fields, "host"),
+                host,
                 title: field_string(fields, "title_display"),
                 description: field_string(fields, "description_display"),
                 width: fields.get("width").and_then(Value::as_u64),
                 height: fields.get("height").and_then(Value::as_u64),
-                score: (child
-                    .get("relevance")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0) as f32)
-                    * fields
-                        .get("spam_rank_factor")
-                        .and_then(Value::as_f64)
-                        .unwrap_or(1.0) as f32
-                    * fields
-                        .get("authority_multiplier")
-                        .and_then(Value::as_f64)
-                        .unwrap_or(1.0) as f32,
+                score: normalize_relevance(relevance) * spam_factor * authority.clamp(1.0, 1.6),
             });
         }
-        Ok(hits)
+        ranked.sort_by(|left, right| right.score.total_cmp(&left.score).then_with(|| left.media_url.cmp(&right.media_url)));
+        let mut per_site = HashMap::<String, usize>::new();
+        let mut preferred = Vec::new();
+        let mut deferred = Vec::new();
+        for hit in ranked {
+            let site = hit.host.strip_prefix("www.").unwrap_or(&hit.host).to_owned();
+            let count = per_site.entry(site).or_default();
+            if *count < 2 {
+                *count += 1;
+                preferred.push(hit);
+            } else {
+                deferred.push(hit);
+            }
+        }
+        let needed = limit.clamp(1, 100).saturating_sub(preferred.len());
+        preferred.extend(deferred.into_iter().take(needed));
+        Ok(preferred.into_iter().take(limit.clamp(1, 100)).collect())
     }
 
     async fn query(&self, body: Value) -> Result<Value> {
