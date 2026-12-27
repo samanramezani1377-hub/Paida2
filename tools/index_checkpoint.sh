@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Pack/unpack a resumable handoff. Full workflow checkpoints include the source
-# snapshot; the CI interruption test may still request the legacy Vespa-only form.
+# The immutable source dataset lives in one separate 90-day artifact. Index
+# checkpoints carry only its artifact identity, snapshot ID and SHA-256.
 set -euo pipefail
 : "${RUNNER_TEMP:?}"
 archive="${2:-$RUNNER_TEMP/index-checkpoint.tar.zst}"
@@ -10,10 +10,10 @@ case "${1:?pack or unpack}" in
       paida2-main-index/vespa-var
       index-state.json
       pagerank.json
-      snapshot/source-dataset.dump
       snapshot/index-state.json
       snapshot/pagerank.json
       snapshot/snapshot-id.txt
+      snapshot/source-dataset.sha256
       snapshot/resumable-manifest.json
       snapshot/bundle-metadata.json
       snapshot/BUNDLE_README.md
@@ -25,7 +25,7 @@ case "${1:?pack or unpack}" in
       [[ -e "$RUNNER_TEMP/$path" ]] || full_ready=false
     done
     if [[ "${PAIDA_CHECKPOINT_FORMAT:-auto}" == "full" && "$full_ready" != true ]]; then
-      echo "Full checkpoint requested but one or more source/index handoff files are missing." >&2
+      echo "Full checkpoint requested but source-reference/index handoff files are missing." >&2
       exit 1
     fi
     if [[ "$full_ready" == true ]]; then
@@ -45,13 +45,16 @@ case "${1:?pack or unpack}" in
     (cd "$RUNNER_TEMP" && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
     ;;
   unpack)
-    if tar --zstd -tf "$archive" | grep -qx 'snapshot/source-dataset.dump'; then
+    if tar --zstd -tf "$archive" | grep -qx 'snapshot/resumable-manifest.json'; then
       sudo tar --numeric-owner -C "$RUNNER_TEMP" -I zstd -xpf "$archive"
       sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/index-state.json"
-      [[ -s "$RUNNER_TEMP/snapshot/source-dataset.dump" ]] || {
-        echo "Resumable checkpoint has no immutable source dataset." >&2; exit 1;
-      }
-      cp "$RUNNER_TEMP/snapshot/source-dataset.dump" "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump"
+    elif tar --zstd -tf "$archive" | grep -qx 'snapshot/source-dataset.dump'; then
+      # Legacy full checkpoint: preserve the currently selected source file.
+      sudo tar --numeric-owner -C "$RUNNER_TEMP" -I zstd -xpf "$archive"
+      sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/index-state.json"
+      if [[ ! -s "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump" ]]; then
+        cp "$RUNNER_TEMP/snapshot/source-dataset.dump" "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump"
+      fi
     else
       sudo tar --numeric-owner -C "$RUNNER_TEMP" -I zstd -xpf "$archive" \
         paida2-main-index/vespa-var index-state.json
