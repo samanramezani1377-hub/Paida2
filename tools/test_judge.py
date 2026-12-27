@@ -5,10 +5,37 @@ from pathlib import Path
 
 from judge import (
     current_persian_year, first_freshness_state, freshness_audit,
-    freshness_evidence, is_time_sensitive,
+    freshness_evidence, is_time_sensitive, grade, dcg, aggregate, VARIANTS,
 )
 from judge_search import load_queries
 from judge_text import index_text, query_terms
+
+
+
+class AutomaticMetricTests(unittest.TestCase):
+    def test_grade_thresholds_are_stable(self):
+        self.assertEqual([grade(x) for x in (0.0, 0.249, 0.25, 0.499, 0.5, 0.749, 0.75, 1.0)],
+                         [0, 0, 1, 1, 2, 2, 3, 3])
+
+    def test_dcg_rewards_relevant_results_earlier(self):
+        self.assertGreater(dcg([3, 0, 0]), dcg([0, 0, 3]))
+
+    def test_all_ablation_variants_are_present(self):
+        self.assertEqual(len(VARIANTS), 8)
+        self.assertIn("hybrid_full", VARIANTS)
+        self.assertIn("hybrid_full_no_pagerank", VARIANTS)
+        self.assertIn("hybrid_full_no_spam", VARIANTS)
+        self.assertIn("hybrid_full_no_quality", VARIANTS)
+        self.assertIn("hybrid_full_no_trust", VARIANTS)
+
+    def test_aggregate_reports_empty_query_count(self):
+        result = aggregate([{
+            "ndcg_at_10": 0.5, "mrr_at_10": 0.25, "precision_at_10": 0.2,
+            "recall_at_50_candidate_pool": 0.4, "hits": [],
+            "relevant_in_top_10": 0, "relevant_in_top_50": 0, "retrieval_ms": 10,
+        }])
+        self.assertEqual(result["no_result_queries"], 1)
+        self.assertEqual(result["ndcg_at_10"], 0.5)
 
 
 class FreshnessTests(unittest.TestCase):
