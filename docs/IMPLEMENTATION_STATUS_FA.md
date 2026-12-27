@@ -24,11 +24,12 @@
 | Rank | اتصال end-to-end سیگنال‌های اصلی | content spam/quality، known-spam host، host trust، direct inbound authority، freshness، SimHash/duplicate و site diversity در Page؛ spam/trust/authority، exact URL dedupe و site diversity در Media؛ graph PageRank، diagnostics و evaluation هنوز باز هستند |
 | Eval/Bench | smoke test مصنوعی | تست‌های سیگنال Ranking اضافه شده‌اند؛ هنوز مجموعهٔ Persian query/result برچسب‌خورده، nDCG/MRR/Recall و ablation واقعی وجود ندارد |
 
-## تاب‌آوری قطع اینترنت بین‌الملل
-- الزام معماری و ماتریس پذیرش در `docs/NETWORK_OUTAGE_RESILIENCE_FA.md` ثبت شده است.
-- بررسی فعلی نشان می‌دهد نصب و اجرای آفلاین هنوز اثبات نشده: دانلود Release از GitHub، imageهای Docker و مدل Hugging Face باید از قبل به‌صورت محلی آماده شوند؛ installer/updater آفلاین هنوز پیاده‌سازی نشده‌اند.
-- تا اجرای موفق آزمون قطع کامل اینترنت روی VPS، پروژه نباید آفلاین‌پذیر یا مستقل از اینترنت بین‌الملل اعلام شود.
-
+## استقلال عملیاتی از سرویس‌های خارجی
+- الزام دقیق در `docs/NETWORK_OUTAGE_RESILIENCE_FA.md` ثبت شده است: قابلیت‌های داخلی موتور (Embedding، Search، spam، PageRank، ranking، diagnostics و evaluation) باید روی VPS و با کد/داده/مدل محلی اجرا شوند؛ استفاده از API و SaaS خارجی برای این کارها مجاز نیست.
+- Crawl مستقیم وب‌سایت‌های عمومی مجاز است و با قطع اینترنت، fetch صفحات جدید متوقف می‌شود؛ Search و پردازش corpus موجود باید فعال بمانند.
+- در وضعیت فعلی، TEI با model ID هاب Hugging Face پیکربندی شده و باید بارگذاری مدل از مسیر/cache محلی و عدم تماس runtime با Hub عملاً آزمایش شود. Imageهای Docker نیز باید پیش از نیاز به‌صورت محلی موجود باشند.
+- GitHub Releases برای نصب/update فعلی استفاده می‌شود؛ وابستگی update در زمان قطعی قابل قبول است و نباید به اجرای روزمره سرویس سرایت کند.
+- استقلال عملیاتی تا اجرای آزمون روی VPS واقعی تأییدشده محسوب نمی‌شود.
 ## تحویل GitHub به VPS
 - Issue مربوط به طراحی و تکمیل handoff نسخه‌دار GitHub-to-VPS هنوز در GitHub ثبت نشده است؛ این مورد را نباید انجام‌شده تلقی کرد.
 - طبق درخواست مالک پروژه، هیچ installer، deploy، اتصال یا تغییر در روش تحویل VPS در این مرحله انجام نمی‌شود.
