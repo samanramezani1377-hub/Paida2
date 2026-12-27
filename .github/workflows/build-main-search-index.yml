@@ -55,8 +55,14 @@ jobs:
           key: ${{ runner.os }}-paida2-postgres-${{ steps.database.outputs.name }}-${{ github.run_id }}
           restore-keys: |
             ${{ runner.os }}-paida2-postgres-${{ steps.database.outputs.name }}-
-      - name: Download PostgreSQL handoff only on database-cache miss
-        if: steps.pg-cache.outputs.cache-hit != 'true'
+      - name: Restore immutable source-dump cache
+        id: source-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/snapshot
+          key: ${{ runner.os }}-paida2-source-${{ steps.database.outputs.name }}
+      - name: Download PostgreSQL handoff only on source-cache miss
+        if: steps.source-cache.outputs.cache-hit != 'true'
         uses: actions/download-artifact@v4
         with:
           name: ${{ steps.database.outputs.name }}
