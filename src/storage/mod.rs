@@ -235,7 +235,10 @@ impl Storage {
                     (SELECT COUNT(DISTINCT source_pages.host)
                      FROM links inbound
                      JOIN pages source_pages ON source_pages.url=inbound.source_url
-                     WHERE inbound.target_url=pages.url AND source_pages.host<>pages.host) AS inbound_sites,
+                     WHERE inbound.target_url=pages.url AND source_pages.host<>pages.host
+                       AND regexp_replace(lower(source_pages.host),
+                           '(specialis|socialis|commercialis|officialis|financialis|artificialis|racialis|provincialis)',
+                           ' ', 'g') !~ '(backlink|1xbet|xborobet|shartbandi|onlinecasino|viagra|cialis|levitra|baclofen|cymbalta|tramadol|canadianpharm|withoutdoctor|withoutprescription)') AS inbound_sites,
                     COALESCE(NULLIF(hosts.quality_score,0.0),0.5)::real AS site_quality,
                     COALESCE(hosts.trusted,FALSE) AS site_trusted
              FROM pages
@@ -296,12 +299,15 @@ impl Storage {
         let rows = sqlx::query(
             "SELECT media.id,media.revision,media.page_url,pages.host AS page_host,media.media_url,
                     media.media_type,media.title,media.description,media.width,
-                    media.height,media.active,pages.title AS page_title,pages.body AS page_body,
+                    media.height,media.active,pages.title AS page_title,LEFT(pages.body,8000) AS page_body,
                     (SELECT COUNT(*) FROM links WHERE links.source_url=pages.url) AS page_outgoing_links,
                     (SELECT COUNT(DISTINCT source_pages.host)
                      FROM links inbound
                      JOIN pages source_pages ON source_pages.url=inbound.source_url
-                     WHERE inbound.target_url=pages.url AND source_pages.host<>pages.host) AS inbound_sites,
+                     WHERE inbound.target_url=pages.url AND source_pages.host<>pages.host
+                       AND regexp_replace(lower(source_pages.host),
+                           '(specialis|socialis|commercialis|officialis|financialis|artificialis|racialis|provincialis)',
+                           ' ', 'g') !~ '(backlink|1xbet|xborobet|shartbandi|onlinecasino|viagra|cialis|levitra|baclofen|cymbalta|tramadol|canadianpharm|withoutdoctor|withoutprescription)') AS inbound_sites,
                     COALESCE(NULLIF(hosts.quality_score,0.0),0.5)::real AS site_quality,
                     COALESCE(hosts.trusted,FALSE) AS site_trusted
              FROM media JOIN pages ON pages.url=media.page_url
