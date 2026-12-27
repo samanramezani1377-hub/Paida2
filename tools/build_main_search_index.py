@@ -54,7 +54,7 @@ def runner_resource_profile():
                     break
         except (OSError, ValueError, IndexError):
             memory_bytes = 8 * 1024**3
-    batch = int(os.environ.get("PAIDA_INDEX_BATCH_SIZE", "64" if cpu_count >= 4 and memory_bytes >= 12 * 1024**3 else "32" if memory_bytes >= 6 * 1024**3 else "16"))
+    batch = int(os.environ.get("PAIDA_INDEX_BATCH_SIZE", "64" if cpu_count >= 4 and memory_bytes >= 24 * 1024**3 else "32" if memory_bytes >= 6 * 1024**3 else "16"))
     feed_workers = int(os.environ.get("PAIDA_INDEX_FEED_WORKERS", str(min(40, max(8, cpu_count * 8)))))
     embedding_workers = int(os.environ.get("PAIDA_INDEX_EMBED_WORKERS", "2" if cpu_count >= 4 and memory_bytes >= 12 * 1024**3 else "1"))
     return {
@@ -187,6 +187,7 @@ def decode_body(blob, decompressor):
 
 def embed_batch(endpoint, texts):
     # Each worker owns its request connection; concurrent calls never share a mutable Session.
+    started = time.monotonic()
     response = requests.post(
         f"{endpoint.rstrip('/')}/embed",
         json={"inputs": [f"passage: {text}" for text in texts]},
@@ -199,7 +200,7 @@ def embed_batch(endpoint, texts):
     for vector in vectors:
         if len(vector) != DIMENSION or any(not math.isfinite(float(x)) for x in vector):
             raise RuntimeError("embedding service returned an invalid 384-dimensional vector")
-    return vectors
+    return vectors, time.monotonic() - started
 
 
 def feed_one(vespa_url, doc_id, document):
@@ -314,9 +315,8 @@ def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decomp
 
     def feed_ready(rows, bodies, embedding_future):
         nonlocal processed, last_url
-        embed_started = time.monotonic()
-        vectors = embedding_future.result()
-        metrics["embedding_seconds"] += time.monotonic() - embed_started
+        vectors, embed_elapsed = embedding_future.result()
+        metrics["embedding_seconds"] += embed_elapsed
         feed_futures = []
         for row, body, vector in zip(rows, bodies, vectors):
             if not body.strip() and not (row[2] or "").strip():
@@ -411,9 +411,8 @@ def run_media_kind(conn, session, vespa_url, embedding_url, kind,
 
     def feed_ready(rows, future):
         nonlocal processed, last_key
-        embed_started = time.monotonic()
-        vectors = future.result()
-        metrics["embedding_seconds"] += time.monotonic() - embed_started
+        vectors, embed_elapsed = future.result()
+        metrics["embedding_seconds"] += embed_elapsed
         feed_futures = []
         for row, vector in zip(rows, vectors):
             ranking = tuple(row[9:22])
