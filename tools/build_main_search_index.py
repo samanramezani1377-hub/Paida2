@@ -299,7 +299,7 @@ def decode_body(blob, decompressor):
     return raw.decode("utf-8", "replace")
 
 
-def embed_batch(endpoint, texts):
+def embed_batch(endpoint, texts, metrics):
     # Each worker owns its request connection; concurrent calls never share a mutable Session.
     started = time.monotonic()
     response = worker_session().post(
@@ -314,7 +314,13 @@ def embed_batch(endpoint, texts):
     for vector in vectors:
         if len(vector) != DIMENSION or any(not math.isfinite(float(x)) for x in vector):
             raise RuntimeError("embedding service returned an invalid 384-dimensional vector")
-    return vectors, time.monotonic() - started
+    elapsed = time.monotonic() - started
+    with _METRIC_LOCK:
+        metrics["embedding_requests"] += 1
+        metrics["embedding_documents"] += len(texts)
+        metrics["embedding_request_wall_seconds"] += elapsed
+        metrics["embedding_max_request_seconds"] = max(metrics["embedding_max_request_seconds"], elapsed)
+    return vectors, elapsed
 
 
 RETRY_STATUSES = {429, 500, 502, 503, 504, 507}
@@ -489,7 +495,7 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
         metrics["decompression_seconds"] += time.monotonic() - decompress_started
         texts = [f"{(row[2] or '')}\n{(row[3] or '')}\n{body[:1200]}"
                  for row, body in zip(rows, bodies)]
-        pending.append((rows, bodies, embed_pool.submit(embed_batch, embedding_url, texts)))
+        pending.append((rows, bodies, embed_pool.submit(embed_batch, embedding_url, texts, metrics)))
 
     def feed_ready(rows, bodies, embedding_future):
         nonlocal processed, last_url
@@ -588,7 +594,7 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
             exhausted = True
             return
         texts = [f"{row[3] or ''}\n{row[4] or ''}\n{row[1]}" for row in rows]
-        pending.append((rows, embed_pool.submit(embed_batch, embedding_url, texts)))
+        pending.append((rows, embed_pool.submit(embed_batch, embedding_url, texts, metrics)))
 
     def feed_ready(rows, future):
         nonlocal processed, last_key
@@ -773,7 +779,9 @@ def main():
         state = read_state(args.state_file, snapshot[0])
         decompressor = zstandard.ZstdDecompressor()
         vespa_app = Vespa(url=args.vespa_url)
-        metrics = {"embedding_seconds": 0.0, "feed_seconds": 0.0,
+        metrics = {"embedding_seconds": 0.0, "embedding_requests": 0,
+                   "embedding_documents": 0, "embedding_request_wall_seconds": 0.0,
+                   "embedding_max_request_seconds": 0.0, "feed_seconds": 0.0,
                    "source_query_seconds": 0.0, "source_fetch_seconds": 0.0,
                    "decompression_seconds": 0.0, "feed_http_requests": 0,
                    "feed_client_wall_seconds": 0.0, "feed_failures": 0,
@@ -894,10 +902,22 @@ def main():
                 "source_query": round(metrics["source_query_seconds"], 3),
                 "source_fetch": round(metrics["source_fetch_seconds"], 3),
                 "decompression": round(metrics["decompression_seconds"], 3),
-                "embedding": round(metrics["embedding_seconds"], 3),
+                # Sum of request durations across workers, not elapsed wall time.
+                "embedding_worker_time_sum": round(metrics["embedding_seconds"], 3),
+                "embedding_request_wall_seconds_sum": round(metrics["embedding_request_wall_seconds"], 3),
+                "embedding_max_single_request_seconds": round(metrics["embedding_max_request_seconds"], 3),
+                "embedding_requests": metrics["embedding_requests"],
+                "embedding_documents": metrics["embedding_documents"],
+                "embedding_documents_per_request": round(
+                    metrics["embedding_documents"] / metrics["embedding_requests"], 2
+                ) if metrics["embedding_requests"] else 0.0,
                 "vespa_feed": round(metrics["feed_seconds"], 3),
                 "vespa_feed_client_wall_seconds": round(metrics["feed_client_wall_seconds"], 3),
-                "vespa_feed_operations": metrics["feed_http_requests"],
+                "embedding_worker_time_sum": round(metrics["embedding_seconds"], 3),
+            "embedding_request_wall_seconds_sum": round(metrics["embedding_request_wall_seconds"], 3),
+            "embedding_requests": metrics["embedding_requests"],
+            "embedding_documents": metrics["embedding_documents"],
+            "vespa_feed_operations": metrics["feed_http_requests"],
                 "vespa_feed_failures": metrics["feed_failures"],
             },
             "batch_counts": {
