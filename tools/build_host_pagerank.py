@@ -126,17 +126,17 @@ def source_edges(conn):
     cur.itersize = 50000
     cur.execute("""
         SELECT
-          CASE WHEN hl.source LIKE 'www.%' THEN substring(hl.source from 5) ELSE hl.source END,
-          CASE WHEN hl.target LIKE 'www.%' THEN substring(hl.target from 5) ELSE hl.target END
+          CASE WHEN hl.source LIKE 'www.%%' THEN substring(hl.source from 5) ELSE hl.source END,
+          CASE WHEN hl.target LIKE 'www.%%' THEN substring(hl.target from 5) ELSE hl.target END
         FROM judge_snapshot.host_links hl
         WHERE hl.last_seen >= EXTRACT(EPOCH FROM NOW())::bigint - %s
           AND (
             EXISTS (SELECT 1 FROM judge_snapshot.trusted_hosts th
                     WHERE th.host IN (hl.source,
-                      CASE WHEN hl.source LIKE 'www.%' THEN substring(hl.source from 5)
+                      CASE WHEN hl.source LIKE 'www.%%' THEN substring(hl.source from 5)
                            ELSE 'www.' || hl.source END))
             OR EXISTS (SELECT 1 FROM judge_snapshot.site_ratings sr
-                       WHERE sr.host=CASE WHEN hl.source LIKE 'www.%'
+                       WHERE sr.host=CASE WHEN hl.source LIKE 'www.%%'
                                           THEN substring(hl.source from 5) ELSE hl.source END
                          AND sr.spam < 25)
           )
