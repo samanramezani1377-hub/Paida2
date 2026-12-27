@@ -61,6 +61,19 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("pagerank.json", workflow)
         self.assertIn("pagerank-cache", workflow)
         self.assertIn("minimum_disk", workflow)
+        self.assertIn("source_snapshot_id", workflow)
+        self.assertIn("source-dataset.dump", workflow)
+        self.assertIn("index-state.json", workflow)
+        self.assertIn("pagerank.json", workflow)
+        self.assertIn("vespa-application.zip", workflow)
+        self.assertIn("bundle-metadata.json", workflow)
+        self.assertIn("BUNDLE_README.md", workflow)
+        self.assertIn("tools/verify_main_search_bundle.py", workflow)
+        self.assertIn("Download and independently verify the published bundle", workflow)
+        self.assertIn("pg_restore --list", workflow)
+        self.assertIn("unzip -t", workflow)
+        self.assertIn("SOURCE_ARTIFACT_ID", workflow)
+        self.assertIn("steps.database.outputs.artifact_id", workflow)
 
     def test_judge_is_a_manual_consumer_of_the_primary_index(self):
         path = ROOT / ".github/workflows/judge.yml"
