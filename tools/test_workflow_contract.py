@@ -71,7 +71,8 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         for profile in (
             "bm25_only", "bm25_pagerank", "hybrid_no_pagerank",
             "hybrid_full_no_pagerank", "hybrid_full_no_spam",
-            "hybrid_full_no_quality", "hybrid_full_no_trust", "hybrid_full",
+            "hybrid_full_no_quality", "hybrid_full_no_trust",
+            "hybrid_full_no_authority", "hybrid_full",
         ):
             self.assertIn(f"rank-profile {profile}", schema)
 
