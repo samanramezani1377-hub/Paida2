@@ -7,7 +7,7 @@ from judge import (
     current_persian_year, first_freshness_state, freshness_audit,
     freshness_evidence, is_time_sensitive, grade, dcg, aggregate, VARIANTS,
 )
-from judge_search import load_queries
+from judge_search import load_queries, VARIANTS as SEARCH_VARIANTS
 from judge_text import index_text, query_terms
 
 
@@ -22,6 +22,7 @@ class AutomaticMetricTests(unittest.TestCase):
 
     def test_all_ablation_variants_are_present(self):
         self.assertEqual(len(VARIANTS), 9)
+        self.assertEqual(VARIANTS, SEARCH_VARIANTS)
         self.assertIn("hybrid_full", VARIANTS)
         self.assertIn("hybrid_full_no_pagerank", VARIANTS)
         self.assertIn("hybrid_full_no_spam", VARIANTS)
