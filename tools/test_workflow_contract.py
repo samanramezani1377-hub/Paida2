@@ -59,7 +59,21 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         workflow = path.read_text(encoding="utf-8")
         self.assertIn("paida2-main-search-index-", workflow)
         self.assertIn("source-dataset.dump", workflow)
+        self.assertIn("Retrieve all Judge variants in parallel", workflow)
+        self.assertIn("--expected-snapshot-id", workflow)
+        self.assertIn("retrieval-checkpoint.json", workflow)
+        self.assertIn("metrics.json", workflow)
+        self.assertIn("GITHUB_STEP_SUMMARY", (ROOT / "tools/judge.py").read_text(encoding="utf-8"))
         self.assertNotIn("build_main_search_index.py", workflow)
+
+    def test_judge_ablation_profiles_exist_in_vespa_schema(self):
+        schema = (ROOT / "deploy/vespa-main-search/schemas/paida.sd").read_text(encoding="utf-8")
+        for profile in (
+            "bm25_only", "bm25_pagerank", "hybrid_no_pagerank",
+            "hybrid_full_no_pagerank", "hybrid_full_no_spam",
+            "hybrid_full_no_quality", "hybrid_full_no_trust", "hybrid_full",
+        ):
+            self.assertIn(f"rank-profile {profile}", schema)
 
     def test_ci_is_separate_and_runs_on_code_changes(self):
         triggers = workflow_triggers(ROOT / ".github/workflows/ci.yml")
