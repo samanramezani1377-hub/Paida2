@@ -167,6 +167,10 @@ def main():
     with psycopg.connect(args.database_url) as conn:
         conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
         result = compute_pagerank(args.work_db, source_edges(conn), iterations=args.iterations)
+    try:
+        args.work_db.unlink()
+    except FileNotFoundError:
+        pass
     scores = result.pop("scores")
     result.update({
         "algorithm": "host-pagerank-v1",
