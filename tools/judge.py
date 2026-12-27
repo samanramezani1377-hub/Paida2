@@ -500,6 +500,7 @@ def main():
               f"- Parallel retrieval: {snapshot.get('parallelism', {})}",
               f"- Candidate hits: {snapshot.get('candidate_hit_count', 0)}; unique URLs: {snapshot.get('unique_candidate_urls', 0)}; excerpts: {snapshot.get('excerpt_count', 0)}",
               f"- Queries resumed from the snapshot cache: {snapshot.get('resumed_query_count', 0)}",
+              f"- Excerpts reused from persistent cache: {snapshot.get('excerpt_cache_reused_count', 0)}",
               f"- Stage timings this run (seconds): {snapshot.get('stage_timings_seconds', {})}",
               f"- Unique query/passage pairs scored: {len(scores)}",
               f"- CrossEncoder CPU workers: {max(2, min(4, (os.cpu_count() or 4)//2))}",
