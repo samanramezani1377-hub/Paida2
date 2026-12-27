@@ -33,7 +33,7 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         # Stay on the free hosted runner while reusing immutable DB and Vespa checkpoints.
         self.assertIn("runs-on: ubuntu-latest", workflow)
         self.assertIn('index_store="$RUNNER_TEMP/paida2-main-index"', workflow)
-        self.assertIn("paida2-postgres-", workflow)
+        self.assertIn("paida2-postgres19-", workflow)
         self.assertIn("paida2-index-", workflow)
         self.assertIn("actions/cache", workflow)
         self.assertFalse((ROOT / ".github/workflows/build-judge-index.yml").exists())
