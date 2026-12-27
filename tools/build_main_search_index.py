@@ -791,6 +791,12 @@ def main():
             raise RuntimeError("Spam Scan audit has no page or site review records")
 
         state = read_state(args.state_file, snapshot[0])
+        if state.get("build_fingerprint") != INDEX_BUILD_FINGERPRINT:
+            # read_state has already established that this older fingerprint is explicitly compatible.
+            # Promote the checkpoint before any new work so the final bundle has one canonical identity.
+            state["build_fingerprint"] = INDEX_BUILD_FINGERPRINT
+            write_state(args.state_file, state)
+            print("Migrated compatible checkpoint fingerprint to the current builder identity.", flush=True)
         print(f"Resume position: pages={state['pages_processed']:,} "
               f"images={state['images_processed']:,} videos={state['videos_processed']:,}", flush=True)
         decompressor = zstandard.ZstdDecompressor()
