@@ -1,14 +1,52 @@
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from build_main_search_index import (
     legacy_authority_multiplier,
     legacy_spam_rank_factor,
     page_document,
+    read_state,
+    runner_resource_profile,
+    write_state,
 )
 from judge_text import index_stem_text, index_text, query_terms, surface_text
 
 
 class MainSearchIndexSignalTests(unittest.TestCase):
+    def test_runner_profile_respects_explicit_bounded_overrides(self):
+        with patch.dict(os.environ, {
+            "PAIDA_INDEX_BATCH_SIZE": "48",
+            "PAIDA_INDEX_FEED_WORKERS": "12",
+            "PAIDA_INDEX_EMBED_WORKERS": "3",
+        }):
+            profile = runner_resource_profile()
+        self.assertEqual(profile["batch_size"], 48)
+        self.assertEqual(profile["feed_workers"], 12)
+        self.assertEqual(profile["embedding_workers"], 3)
+        with patch.dict(os.environ, {
+            "PAIDA_INDEX_BATCH_SIZE": "999",
+            "PAIDA_INDEX_FEED_WORKERS": "999",
+            "PAIDA_INDEX_EMBED_WORKERS": "999",
+        }):
+            bounded = runner_resource_profile()
+        self.assertEqual(bounded["batch_size"], 128)
+        self.assertEqual(bounded["feed_workers"], 64)
+        self.assertEqual(bounded["embedding_workers"], 4)
+
+    def test_checkpoint_is_atomic_and_rejects_other_build_fingerprints(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "index-state.json"
+            state = read_state(path, "snapshot-a")
+            write_state(path, state)
+            self.assertEqual(read_state(path, "snapshot-a")["snapshot_id"], "snapshot-a")
+            state["build_fingerprint"] = "incompatible"
+            write_state(path, state)
+            with self.assertRaisesRegex(RuntimeError, "incompatible"):
+                read_state(path, "snapshot-a")
+
     def test_spam_factor_matches_paida1_weighting_and_trusted_override(self):
         ordinary = legacy_spam_rank_factor(
             "example.ir", 90, 80, 40, 30, False
