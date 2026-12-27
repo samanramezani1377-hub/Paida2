@@ -17,7 +17,6 @@
 | Crawl | async اولیه | SSRF guard، robots، retry، sitemap، page extraction و media metadata |
 | Persian | پیاده‌سازی اولیه | نرمال‌سازی، نیم‌فاصله، ریشه‌یابی محافظه‌کارانه و استثناها |
 | Date/news | پیاده‌سازی اولیه | Jalali/Gregorian parsing، metadata، JSON-LD، endpoint خبر |
-
 | API/UI | API async اولیه | وب، خبر، تصویر، ویدئو، health، readiness و کنترل admin |
 | Backup/restore | پیاده‌سازی اولیه PostgreSQL | custom-format dump و restore فقط به دیتابیس خالی Paida2 |
 | Deployment | زیرساخت اولیه | Docker Compose برای PostgreSQL/Vespa/TEI؛ systemd برای app و infrastructure |
