@@ -11,7 +11,7 @@ use crate::{
     rank::{
         LegacySpamSignals, Signals, analyze_content, asks_about_spam_subject,
         duplicates::fingerprint as duplicate_fingerprint, freshness, hamming_distance,
-        legacy_spam_rank_factor,
+        is_known_spam_host, legacy_spam_rank_factor,
     },
     storage::{PendingMedia, PendingPage, Storage},
 };
@@ -703,9 +703,19 @@ fn media_embedding_text(item: &PendingMedia) -> String {
 
 fn page_document(page: &PendingPage, embedding: &[f32]) -> Value {
     let analysis = analyze_content(&page.title, &page.body, page.outgoing_links);
-    let legacy_spam_factor = (1.0 - 0.9 * analysis.spam_risk.clamp(0.0, 1.0).powi(2))
-        * (1.0 + 0.2 * (analysis.quality.clamp(0.0, 1.0) - 0.5));
     let host = page.host.as_str();
+    let known_spam_host = is_known_spam_host(host);
+    let page_spam = if known_spam_host { analysis.spam_risk.max(0.95) } else { analysis.spam_risk };
+    let mut spam_signals = analysis.signals.clone();
+    if known_spam_host {
+        spam_signals.push(5);
+    }
+    let authority_multiplier = (1.0 + 0.15 * (page.inbound_sites as f32).ln_1p()).min(1.6);
+    let spam_factor = legacy_spam_rank_factor(LegacySpamSignals {
+        host, page_spam, page_spam_scored: true, site_spam: 0.0,
+        page_quality: analysis.quality, site_quality: page.site_quality.clamp(0.0, 1.0),
+        trusted: page.site_trusted, about_subject: false,
+    });
     let mut fields = json!({
         "doc_type": "page",
         "url": page.url.as_str(),
@@ -727,23 +737,25 @@ fn page_document(page: &PendingPage, embedding: &[f32]) -> Value {
         "language": page.language.as_str(),
         "fetched_at": page.fetched_at,
         "quality": analysis.quality,
-        "spam_risk": analysis.spam_risk,
-        "page_spam": analysis.spam_risk,
+        "spam_risk": page_spam,
+        "page_spam": page_spam,
         "page_spam_scored": true,
         "site_spam": 0.0,
-        "site_quality": 0.5,
-        "site_trust": 0.0,
+        "site_quality": page.site_quality.clamp(0.0, 1.0),
+        "site_trust": if page.site_trusted { 1.0 } else { 0.0 },
         "site_distrust": 0.0,
         "site_copied": 0.0,
         "site_pages": 0,
-        "trusted": false,
+        "trusted": page.site_trusted,
         "availability": "unchecked",
         "availability_checked_at": 0,
-        "inbound_sites": 0,
-        "authority": 0.0,
-        "authority_multiplier": 1.0,
-        "spam_rank_factor": legacy_spam_factor,
-        "spam_signals": [],
+        "inbound_sites": page.inbound_sites as i64,
+        "authority": ((authority_multiplier - 1.0) / 0.6).clamp(0.0, 1.0),
+        "authority_multiplier": authority_multiplier,
+        "spam_rank_factor": spam_factor,
+        "spam_signals": spam_signals,
+        "spam_score_version": 1,
+        "spam_signals_version": 1,
         "active": true,
         "embedding": {"values": embedding}
     });
@@ -758,6 +770,19 @@ fn page_document(page: &PendingPage, embedding: &[f32]) -> Value {
 
 fn media_document(item: &PendingMedia, embedding: &[f32]) -> Value {
     let host = item.page_host.as_str();
+    let analysis = analyze_content(&item.page_title, &item.page_body, item.page_outgoing_links);
+    let known_spam_host = is_known_spam_host(host);
+    let page_spam = if known_spam_host { analysis.spam_risk.max(0.95) } else { analysis.spam_risk };
+    let mut spam_signals = analysis.signals.clone();
+    if known_spam_host {
+        spam_signals.push(5);
+    }
+    let authority_multiplier = (1.0 + 0.15 * (item.inbound_sites as f32).ln_1p()).min(1.6);
+    let spam_factor = legacy_spam_rank_factor(LegacySpamSignals {
+        host, page_spam, page_spam_scored: true, site_spam: 0.0,
+        page_quality: analysis.quality, site_quality: item.site_quality.clamp(0.0, 1.0),
+        trusted: item.site_trusted, about_subject: false,
+    });
     let mut fields = json!({
         "doc_type": "media",
         "url": item.media_url.as_str(),
@@ -780,24 +805,26 @@ fn media_document(item: &PendingMedia, embedding: &[f32]) -> Value {
         "page_url": item.page_url.as_str(),
         "media_type": item.media_type.as_str(),
         "active": item.active,
-        "quality": 0.0,
-        "spam_risk": 0.0,
-        "page_spam": 0.0,
+        "quality": analysis.quality,
+        "spam_risk": page_spam,
+        "page_spam": page_spam,
         "page_spam_scored": true,
         "site_spam": 0.0,
-        "site_quality": 0.5,
-        "site_trust": 0.0,
+        "site_quality": item.site_quality.clamp(0.0, 1.0),
+        "site_trust": if item.site_trusted { 1.0 } else { 0.0 },
         "site_distrust": 0.0,
         "site_copied": 0.0,
         "site_pages": 0,
-        "trusted": false,
+        "trusted": item.site_trusted,
         "availability": "unchecked",
         "availability_checked_at": 0,
-        "inbound_sites": 0,
-        "authority": 0.0,
-        "authority_multiplier": 1.0,
-        "spam_rank_factor": 1.0,
-        "spam_signals": [],
+        "inbound_sites": item.inbound_sites as i64,
+        "authority": ((authority_multiplier - 1.0) / 0.6).clamp(0.0, 1.0),
+        "authority_multiplier": authority_multiplier,
+        "spam_rank_factor": spam_factor,
+        "spam_signals": spam_signals,
+        "spam_score_version": 1,
+        "spam_signals_version": 1,
         "embedding": {"values": embedding}
     });
     if let Some(width) = item.width {
