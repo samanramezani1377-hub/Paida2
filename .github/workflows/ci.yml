@@ -100,12 +100,14 @@ jobs:
         run: |
           set -euo pipefail
           report() {
-            docker logs --tail 200 vespa || true
+            set +e +o pipefail
+            docker logs --tail 200 vespa
             # The error text also goes into an annotation, readable through the API.
             text=$(cat "$RUNNER_TEMP/deploy.json" "$RUNNER_TEMP/smoke.log" 2>/dev/null | tail -c 3500)
             text=${text//'%'/'%25'}
             text=${text//$'\r'/'%0D'}
             text=${text//$'\n'/'%0A'}
+            [[ -n "$text" ]] || text="no deploy or smoke output; container: $(docker logs --tail 40 vespa 2>&1 | tail -c 3000 | tr '\n' ' ')"
             echo "::error title=Vespa smoke::${text}"
           }
           trap report ERR
