@@ -213,12 +213,13 @@ def score_all(results):
                 cache.update(json.loads(previous.read_text(encoding="utf-8")))
             except (OSError, ValueError):
                 pass
-    checkpoint = OUT / "scores.json"
-    if checkpoint.exists():
-        try:
-            cache.update(json.loads(checkpoint.read_text(encoding="utf-8")))
-        except (OSError, ValueError):
-            pass
+    checkpoint = Path(os.environ.get("JUDGE_SCORE_CACHE", str(OUT / "scores.json")))
+    for cache_path in {checkpoint, OUT / "scores.json"}:
+        if cache_path.exists():
+            try:
+                cache.update(json.loads(cache_path.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                pass
     wanted = {}
     for row in results:
         for variant in VARIANTS:
