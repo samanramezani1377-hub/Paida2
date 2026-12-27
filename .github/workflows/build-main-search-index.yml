@@ -178,10 +178,11 @@ jobs:
           else
             echo "Reusing snapshot-scoped PageRank projection from Actions cache."
           fi
-          python3 - "$pagerank_file" <<'PY'
-          import json,sys
+          EXPECTED_SNAPSHOT_ID="${{ steps.snapshot.outputs.id }}" python3 - "$pagerank_file" <<'PY'
+          import json,os,sys
           data=json.load(open(sys.argv[1],encoding="utf-8"))
           assert data.get("algorithm") == "host-pagerank-v1"
+          assert data.get("snapshot_id") == os.environ["EXPECTED_SNAPSHOT_ID"]
           assert int(data.get("node_count",0)) > 0 and int(data.get("edge_count",0)) > 0
           assert data.get("scores") and all(0.0 <= float(v) <= 1.0 for v in data["scores"].values())
           print("PageRank verified:", {k:v for k,v in data.items() if k != "scores"})
