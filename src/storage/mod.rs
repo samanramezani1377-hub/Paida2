@@ -329,8 +329,12 @@ impl Storage {
                     active: row.try_get("active")?,
                     page_title: row.try_get("page_title")?,
                     page_body: row.try_get("page_body")?,
-                    page_outgoing_links: usize::try_from(row.try_get::<i64, _>("page_outgoing_links")?).unwrap_or(usize::MAX),
-                    inbound_sites: usize::try_from(row.try_get::<i64, _>("inbound_sites")?).unwrap_or(0),
+                    page_outgoing_links: usize::try_from(
+                        row.try_get::<i64, _>("page_outgoing_links")?,
+                    )
+                    .unwrap_or(usize::MAX),
+                    inbound_sites: usize::try_from(row.try_get::<i64, _>("inbound_sites")?)
+                        .unwrap_or(0),
                     site_quality: row.try_get("site_quality")?,
                     site_trusted: row.try_get("site_trusted")?,
                 })
