@@ -27,6 +27,7 @@ VARIANTS = (
     "hybrid_full_no_spam",
     "hybrid_full_no_quality",
     "hybrid_full_no_trust",
+    "hybrid_full_no_authority",
     "hybrid_full",
 )
 _thread_local = threading.local()
