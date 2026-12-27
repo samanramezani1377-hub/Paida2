@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
+    scheduler::ResourceGovernor,
     process::persian::{compound_parts, index_stem_text, index_text, query_terms, surface_text},
     rank::{
         LegacySpamSignals, Signals, analyze_content, asks_about_spam_subject,
@@ -49,10 +50,15 @@ pub struct SearchIndex {
     vespa_url: String,
     embedding_url: String,
     client: Client,
+    governor: std::sync::Arc<ResourceGovernor>,
 }
 
 impl SearchIndex {
-    pub async fn open(vespa_url: &str, embedding_url: &str) -> Result<Self> {
+    pub async fn open(
+        vespa_url: &str,
+        embedding_url: &str,
+        governor: std::sync::Arc<ResourceGovernor>,
+    ) -> Result<Self> {
         let client = Client::builder()
             .connect_timeout(std::time::Duration::from_secs(5))
             .timeout(std::time::Duration::from_secs(30))
@@ -62,6 +68,7 @@ impl SearchIndex {
             vespa_url: vespa_url.trim_end_matches('/').to_owned(),
             embedding_url: embedding_url.trim_end_matches('/').to_owned(),
             client,
+            governor,
         };
         index.health_check().await?;
         Ok(index)
@@ -154,7 +161,7 @@ impl SearchIndex {
             .map(page_embedding_text)
             .chain(media.iter().map(media_embedding_text))
             .collect::<Vec<_>>();
-        let embeddings = self.embed_batch(&inputs, "passage: ").await?;
+        let embeddings = self.embed_batch(&inputs, "passage: ", true).await?;
         anyhow::ensure!(
             embeddings.len() == inputs.len(),
             "embedding service returned a mismatched batch length"
@@ -251,7 +258,7 @@ impl SearchIndex {
             return Ok(Vec::new());
         }
         let vector = self
-            .embed_batch(&[format!("query: {}", raw_query.trim())], "")
+            .embed_batch(&[format!("query: {}", raw_query.trim())], "", false)
             .await?
             .into_iter()
             .next()
@@ -527,7 +534,7 @@ impl SearchIndex {
             return Ok(Vec::new());
         }
         let vector = self
-            .embed_batch(&[format!("query: {}", raw_query.trim())], "")
+            .embed_batch(&[format!("query: {}", raw_query.trim())], "", false)
             .await?
             .into_iter()
             .next()
@@ -645,7 +652,12 @@ impl SearchIndex {
             .context("Vespa returned invalid search JSON")
     }
 
-    async fn embed_batch(&self, inputs: &[String], prefix: &str) -> Result<Vec<Vec<f32>>> {
+    async fn embed_batch(
+        &self,
+        inputs: &[String],
+        prefix: &str,
+        background_work: bool,
+    ) -> Result<Vec<Vec<f32>>> {
         if inputs.is_empty() {
             return Ok(Vec::new());
         }
@@ -661,6 +673,10 @@ impl SearchIndex {
             .collect::<Vec<_>>();
         let mut vectors = Vec::with_capacity(normalized.len());
         for batch in normalized.chunks(MAX_EMBED_BATCH) {
+            if background_work {
+                // Yield between TEI requests whenever an interactive search is active.
+                self.governor.wait_for_search_idle().await;
+            }
             let response = self
                 .client
                 .post(format!("{}/embed", self.embedding_url))
