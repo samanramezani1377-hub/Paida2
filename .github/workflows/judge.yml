@@ -244,10 +244,10 @@ jobs:
           OMP_NUM_THREADS: "1"
           MKL_NUM_THREADS: "1"
           OPENBLAS_NUM_THREADS: "1"
+          JUDGE_SCORE_CACHE: ${{ inputs.snapshot_store }}/judge-cache/${{ steps.snapshot.outputs.id }}/scores.json
         run: |
           set -euo pipefail
           python3 tools/judge.py
-          cp judged/scores.json "$SNAPSHOT_STORE/judge-cache/${{ steps.snapshot.outputs.id }}/scores.json"
 
       - name: Upload judged report and resumable content scores
         uses: actions/upload-artifact@v4
@@ -261,6 +261,7 @@ jobs:
             judged/judged.json
             judged/snapshot.json
             report/results.json
+            report/excerpts.json
             report/snapshot.json
           if-no-files-found: error
           compression-level: 6
