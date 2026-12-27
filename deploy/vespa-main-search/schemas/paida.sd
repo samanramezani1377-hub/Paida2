@@ -250,7 +250,7 @@ schema paida {
                                 + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
                                 + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
                                 + bm25(domain_surface) * 2.25
-                                + closeness(field, embedding) * 2.0 + pagerank * 2.0)
+                                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * quality_factor
                 + if(attribute(trusted), 0.25, 0.0)
                 - attribute(site_distrust) * 0.002 + authority * 0.25
         }
@@ -264,7 +264,7 @@ schema paida {
                                 + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
                                 + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
                                 + bm25(domain_surface) * 2.25
-                                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * spam_penalty_factor * quality_factor
+                                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * spam_penalty_factor
                 + if(attribute(trusted), 0.25, 0.0)
                 - attribute(site_distrust) * 0.002 + authority * 0.25
         }
