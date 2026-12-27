@@ -537,6 +537,7 @@ jobs:
             ${{ runner.temp }}/index-state.json
           if-no-files-found: error
           compression-level: 0
+          include-hidden-files: true
           retention-days: 90
       - name: Measure reusable PostgreSQL checkpoint size
         if: always()
