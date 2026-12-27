@@ -62,9 +62,22 @@ jobs:
           run-id: ${{ steps.database.outputs.run_id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/snapshot
-      - name: Verify downloaded PostgreSQL handoff
-        if: steps.pg-cache.outputs.cache-matched-key == ''
+      - name: Verify imported source dump and snapshot identity
         run: bash -e .github/scripts/search-index/step-02.sh
+      - name: Read immutable source snapshot identity
+        id: source-identity
+        run: echo "id=$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")" >> "$GITHUB_OUTPUT"
+      - name: Preserve imported source dataset as a long-lived immutable artifact
+        if: steps.database.outputs.source_is_durable != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-source-dataset-${{ steps.database.outputs.source_run_id }}-${{ steps.source-identity.outputs.id }}
+          path: |
+            ${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
+            ${{ runner.temp }}/snapshot/snapshot-id.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -80,17 +93,6 @@ jobs:
       - name: Verify restored database and establish read-only builder access
         id: snapshot
         run: bash -e .github/scripts/search-index/step-07.sh
-      - name: Preserve imported source dataset as a long-lived immutable artifact
-        if: steps.database.outputs.source_is_durable != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: paida2-source-dataset-${{ steps.database.outputs.source_run_id }}-${{ steps.snapshot.outputs.id }}
-          path: |
-            ${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
-            ${{ runner.temp }}/snapshot/snapshot-id.txt
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 90
       - name: Find latest resumable Vespa checkpoint artifact
         id: index-artifact
         env:
