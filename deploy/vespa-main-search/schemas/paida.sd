@@ -194,61 +194,99 @@ schema paida {
         }
     }
 
-    # Judge-only ablation profiles. They share the same candidate set per
-    # retrieval family so signal contributions can be compared fairly.
+    # Judge-only ablation profiles. Query sets are identical across profiles.
     rank-profile bm25_only inherits default {
-        first-phase {
-            expression: bm25(title) * 3.0 + bm25(description) * 1.5
-                + bm25(body) + bm25(anchor) * 2.0
-                + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
-                + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
-                + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
-                + bm25(domain_surface) * 2.25
-        }
+        first-phase { expression: bm25(title) * 3.0 + bm25(description) * 1.5
+                            + bm25(body) + bm25(anchor) * 2.0
+                            + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
+                            + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
+                            + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
+                            + bm25(domain_surface) * 2.25 }
     }
-
     rank-profile bm25_pagerank inherits default {
-        first-phase {
-            expression: bm25(title) * 3.0 + bm25(description) * 1.5
-                + bm25(body) + bm25(anchor) * 2.0
-                + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
-                + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
-                + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
-                + bm25(domain_surface) * 2.25 + pagerank * 2.0
-        }
+        first-phase { expression: bm25(title) * 3.0 + bm25(description) * 1.5
+                            + bm25(body) + bm25(anchor) * 2.0
+                            + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
+                            + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
+                            + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
+                            + bm25(domain_surface) * 2.25 + pagerank * 2.0 }
     }
-
     rank-profile hybrid_no_pagerank inherits default {
-        inputs {
-            query(q_embedding) tensor<float>(x[384])
-        }
+        inputs { query(q_embedding) tensor<float>(x[384]) }
+        first-phase { expression: bm25(title) * 3.0 + bm25(description) * 1.5
+                            + bm25(body) + bm25(anchor) * 2.0
+                            + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
+                            + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
+                            + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
+                            + bm25(domain_surface) * 2.25
+                            + closeness(field, embedding) * 2.0 }
+    }
+    rank-profile hybrid_full_no_pagerank inherits default {
+        inputs { query(q_embedding) tensor<float>(x[384]) }
         first-phase {
-            expression: bm25(title) * 3.0 + bm25(description) * 1.5
-                + bm25(body) + bm25(anchor) * 2.0
-                + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
-                + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
-                + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
-                + bm25(domain_surface) * 2.25
-                + closeness(field, embedding) * 2.0
+            expression: (bm25(title) * 3.0 + bm25(description) * 1.5
+                                + bm25(body) + bm25(anchor) * 2.0
+                                + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
+                                + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
+                                + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
+                                + bm25(domain_surface) * 2.25
+                                + closeness(field, embedding) * 2.0) * spam_rank_factor
+                + quality * 0.25 + if(attribute(trusted), 0.25, 0.0)
+                - attribute(site_distrust) * 0.002
         }
     }
-
-    rank-profile hybrid_full inherits default {
-        inputs {
-            query(q_embedding) tensor<float>(x[384])
-        }
+    rank-profile hybrid_full_no_spam inherits default {
+        inputs { query(q_embedding) tensor<float>(x[384]) }
         first-phase {
-            expression: (
-                bm25(title) * 3.0 + bm25(description) * 1.5
-                + bm25(body) + bm25(anchor) * 2.0
-                + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
-                + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
-                + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
-                + bm25(domain_surface) * 2.25
-                + closeness(field, embedding) * 2.0
-                + pagerank * 2.0
-            ) * spam_rank_factor + quality * 0.25
+            expression: (bm25(title) * 3.0 + bm25(description) * 1.5
+                                + bm25(body) + bm25(anchor) * 2.0
+                                + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
+                                + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
+                                + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
+                                + bm25(domain_surface) * 2.25
+                                + closeness(field, embedding) * 2.0 + pagerank * 2.0)
+                + quality * 0.25 + if(attribute(trusted), 0.25, 0.0)
+                - attribute(site_distrust) * 0.002
+        }
+    }
+    rank-profile hybrid_full_no_quality inherits default {
+        inputs { query(q_embedding) tensor<float>(x[384]) }
+        first-phase {
+            expression: (bm25(title) * 3.0 + bm25(description) * 1.5
+                                + bm25(body) + bm25(anchor) * 2.0
+                                + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
+                                + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
+                                + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
+                                + bm25(domain_surface) * 2.25
+                                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * spam_rank_factor
                 + if(attribute(trusted), 0.25, 0.0)
+                - attribute(site_distrust) * 0.002
+        }
+    }
+    rank-profile hybrid_full_no_trust inherits default {
+        inputs { query(q_embedding) tensor<float>(x[384]) }
+        first-phase {
+            expression: (bm25(title) * 3.0 + bm25(description) * 1.5
+                                + bm25(body) + bm25(anchor) * 2.0
+                                + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
+                                + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
+                                + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
+                                + bm25(domain_surface) * 2.25
+                                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * spam_rank_factor
+                + quality * 0.25
+        }
+    }
+    rank-profile hybrid_full inherits default {
+        inputs { query(q_embedding) tensor<float>(x[384]) }
+        first-phase {
+            expression: (bm25(title) * 3.0 + bm25(description) * 1.5
+                                + bm25(body) + bm25(anchor) * 2.0
+                                + bm25(domain) * 1.5 + bm25(domain_exact) * 12.0
+                                + bm25(title_surface) * 4.5 + bm25(description_surface) * 2.25
+                                + bm25(body_surface) * 1.5 + bm25(anchor_surface) * 3.0
+                                + bm25(domain_surface) * 2.25
+                                + closeness(field, embedding) * 2.0 + pagerank * 2.0) * spam_rank_factor
+                + quality * 0.25 + if(attribute(trusted), 0.25, 0.0)
                 - attribute(site_distrust) * 0.002
         }
     }
