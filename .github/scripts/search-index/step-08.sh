@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
-prefix="paida2-main-index-checkpoint-${SNAPSHOT_ID}-"
+checkpoint_prefix="paida2-main-index-checkpoint-${SNAPSHOT_ID}-"
+complete_name="paida2-main-search-index-${SNAPSHOT_ID}"
 item=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[]' \
-  | jq -sc --arg prefix "$prefix" 'map(select(.expired==false and (.name | startswith($prefix)))) | sort_by(.created_at) | last // empty')
+  | jq -sc --arg checkpoint_prefix "$checkpoint_prefix" --arg complete_name "$complete_name" '
+      map(select(.expired==false and
+        ((.name | startswith($checkpoint_prefix)) or .name == $complete_name)))
+      | sort_by(.created_at) | last // empty')
 if [[ -n "$item" ]]; then
-  echo "name=$(jq -r .name <<< "$item")" >> "$GITHUB_OUTPUT"
+  name=$(jq -r .name <<< "$item")
+  if [[ "$name" == "$complete_name" ]]; then kind=complete; else kind=resumable; fi
+  echo "name=$name" >> "$GITHUB_OUTPUT"
   echo "run_id=$(jq -r .workflow_run.id <<< "$item")" >> "$GITHUB_OUTPUT"
-  echo "Resuming from checkpoint artifact $(jq -r .name <<< "$item")."
+  echo "kind=$kind" >> "$GITHUB_OUTPUT"
+  echo "Resuming from latest $kind index artifact $name."
 else
-  echo "No checkpoint artifact yet; trying the legacy cache."
+  echo "No resumable or completed index artifact yet; trying the legacy cache."
 fi

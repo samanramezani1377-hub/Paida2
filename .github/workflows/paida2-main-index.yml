@@ -111,6 +111,7 @@ jobs:
         if: steps.index-artifact.outputs.name != ''
         env:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          CHECKPOINT_KIND: ${{ steps.index-artifact.outputs.kind }}
         run: bash -e .github/scripts/search-index/step-09.sh
       - name: Restore reusable main search-index checkpoint
         id: index-cache
