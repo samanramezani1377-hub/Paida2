@@ -99,6 +99,9 @@ schema paida {
         field authority_multiplier type float {
             indexing: attribute | summary
         }
+        field pagerank type float {
+            indexing: attribute | summary
+        }
         field spam_rank_factor type float {
             indexing: attribute | summary
         }
