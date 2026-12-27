@@ -92,6 +92,20 @@ jobs:
     name: Vespa application (deploy, feed, query)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_USER: paida
+          POSTGRES_PASSWORD: paida_ci_password
+          POSTGRES_DB: paida2_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U paida -d paida2_ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 30
     steps:
       - uses: actions/checkout@v4
       - name: Install Python dependencies
@@ -130,3 +144,23 @@ jobs:
           wait_for http://127.0.0.1:8080/state/v1/health
           sleep 10
           python3 tools/vespa_smoke.py 2>&1 | tee "$RUNNER_TEMP/smoke.log"
+
+          # The same steps as the manual index build, on synthetic rows.
+          docker run -d --name embeddings -p 8081:80 ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
+            --model-id intfloat/multilingual-e5-small --max-client-batch-size 128
+          wait_for http://127.0.0.1:8081/health
+          export PAIDA_DATABASE_URL=postgresql://paida:paida_ci_password@127.0.0.1:5432/paida2_ci
+          {
+            psql "$PAIDA_DATABASE_URL" -v ON_ERROR_STOP=1 -q -f migrations/0003_judge_snapshot.sql
+            python3 tools/pipeline_seed.py
+            # Twice: a restored database checkpoint already holds the reader role.
+            python3 tools/create_search_index_reader.py >/dev/null
+            password=$(python3 tools/create_search_index_reader.py)
+            export PAIDA_DATABASE_URL="postgresql://paida_search_index_reader:$password@127.0.0.1:5432/paida2_ci"
+            python3 tools/verify_search_index_reader.py
+            python3 tools/build_host_pagerank.py --database-url "$PAIDA_DATABASE_URL" \
+              --output "$RUNNER_TEMP/pagerank.json" --work-db "$RUNNER_TEMP/pagerank.sqlite"
+            python3 tools/build_main_search_index.py --database-url "$PAIDA_DATABASE_URL" \
+              --state-file "$RUNNER_TEMP/index-state.json" --pagerank-file "$RUNNER_TEMP/pagerank.json" \
+              --output "$RUNNER_TEMP/index-manifest.json"
+          } 2>&1 | tee "$RUNNER_TEMP/smoke.log"
