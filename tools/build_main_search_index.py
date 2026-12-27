@@ -593,6 +593,8 @@ def main():
         """).fetchone()
         if not snapshot:
             raise RuntimeError("no completed imported source dataset exists")
+        if pagerank_payload.get("snapshot_id") != snapshot[0]:
+            raise RuntimeError("host PageRank projection belongs to a different imported snapshot")
 
         # Do not publish a deceptively complete index if the Paida 1 spam scan
         # and its scored page/site data were not included in this immutable import.
@@ -666,7 +668,7 @@ def main():
             "pages_with_raw_spam_signals": page_score_counts[3],
             "site_rating_records": site_rating_count,
             "spam_model": "Paida1 spam::rank_factor v3 (imported page/site scores)",
-            "pagerank_summary": {key: pagerank_payload.get(key) for key in ("algorithm", "node_count", "edge_count", "iterations", "damping", "tolerance", "source_policy", "normalization")},
+            "pagerank_summary": {key: pagerank_payload.get(key) for key in ("snapshot_id", "algorithm", "node_count", "edge_count", "iterations", "damping", "tolerance", "source_policy", "normalization")},
             "ranking_signals": ["page_spam", "site_spam", "page_quality", "site_quality",
                 "trusted", "spam_signals", "inbound_sites", "authority_multiplier", "pagerank",
                 "availability", "anchor_text", "domain", "surface_forms"],
