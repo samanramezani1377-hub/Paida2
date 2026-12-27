@@ -1,4 +1,4 @@
-name: build-main-search-index.yml
+name: Paida2 Search Index
 on:
   # Building the primary search index is expensive and strictly manual.
   workflow_dispatch:
