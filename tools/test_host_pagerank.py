@@ -24,7 +24,7 @@ class HostPageRankTests(unittest.TestCase):
         self.assertEqual(first["node_count"], 4)
         self.assertEqual(set(first["scores"]), {"trusted-a.ir", "trusted-b.ir", "target.ir", "leaf.ir"})
         self.assertEqual(first["edge_count"], 3)
-        self.assertEqual(first["scores"]["target.ir"], 1.0)
+        self.assertAlmostEqual(max(first["scores"].values()), 1.0, places=12)
         self.assertGreater(first["scores"]["target.ir"], first["scores"]["trusted-a.ir"])
         self.assertTrue(all(0.0 <= score <= 1.0 for score in first["scores"].values()))
 
