@@ -66,8 +66,8 @@ class HostPageRankTests(unittest.TestCase):
         self.assertEqual(connection.name, "pagerank_host_edges")
         self.assertEqual(connection.cursor_instance.query.count("%s"), 1)
         self.assertNotIn("%%", connection.cursor_instance.query)
-        self.assertEqual(connection.cursor_instance.query.count("left(hl.source,4)='www.'"), 2)
-        self.assertEqual(connection.cursor_instance.query.count("left(hl.target,4)='www.'"), 2)
+        self.assertEqual(connection.cursor_instance.query.count("left(hl.source,4)='www.'"), 3)
+        self.assertEqual(connection.cursor_instance.query.count("left(hl.target,4)='www.'"), 1)
         self.assertEqual(connection.cursor_instance.params, (15552000,))
 
 
