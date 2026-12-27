@@ -165,7 +165,14 @@ def main():
     started = time.monotonic()
     with psycopg.connect(args.database_url) as conn:
         conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+        snapshot = conn.execute("""
+            SELECT snapshot_id FROM judge_snapshot.snapshot_imports
+            WHERE import_status='complete' ORDER BY completed_at DESC LIMIT 1
+        """).fetchone()
+        if not snapshot:
+            raise RuntimeError("no completed imported source dataset exists")
         result = compute_pagerank(args.work_db, source_edges(conn), iterations=args.iterations)
+    result["snapshot_id"] = snapshot[0]
     try:
         args.work_db.unlink()
     except FileNotFoundError:
