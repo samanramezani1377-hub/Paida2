@@ -1,28 +1,38 @@
 #!/usr/bin/env python3
-"""Generate content passages for the manual semantic Judge using Vespa only.
-
-The query file contains category labels and Persian queries only. It deliberately
-has no accepted-domain column or URL matching; relevance is judged by BGE CrossEncoder.
-"""
+"""Parallel, snapshot-bound retrieval for the manual Paida2 Judge."""
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
+import hashlib
 import json
 import os
-import re
+import threading
 import time
 from pathlib import Path
 
 from judge_text import index_text
 
 DIMENSION = 384
-TOP = 5
+TOP = 50
+QUERY_WORKERS = 12
+EMBED_WORKERS = 4
+EMBED_BATCH = 32
+VARIANTS = (
+    "bm25_only",
+    "bm25_pagerank",
+    "hybrid_no_pagerank",
+    "hybrid_full_no_pagerank",
+    "hybrid_full_no_spam",
+    "hybrid_full_no_quality",
+    "hybrid_full_no_trust",
+    "hybrid_full",
+)
+_thread_local = threading.local()
 
 
 def load_queries(path: Path):
-    category = "other"
-    rows = []
-    seen = set()
+    category, rows, seen = "other", [], set()
     for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = raw.strip()
         if not line:
@@ -33,9 +43,7 @@ def load_queries(path: Path):
         if line.startswith("#"):
             continue
         if "\t" in line:
-            raise ValueError(
-                f"{path}:{number}: expected one query per line; domain/rank columns are not accepted"
-            )
+            raise ValueError(f"{path}:{number}: expected one query per line")
         if line in seen:
             raise ValueError(f"{path}:{number}: duplicate query text")
         seen.add(line)
@@ -45,38 +53,107 @@ def load_queries(path: Path):
     return rows
 
 
-def embed_query(session, endpoint, query):
-    response = session.post(
+def session():
+    import requests
+    if not hasattr(_thread_local, "session"):
+        _thread_local.session = requests.Session()
+    return _thread_local.session
+
+
+def embed_batch(endpoint, rows):
+    response = session().post(
         f"{endpoint.rstrip('/')}/embed",
-        json={"inputs": [f"query: {query}"]},
-        timeout=120,
+        json={"inputs": [f"query: {row['query']}" for row in rows]},
+        timeout=180,
     )
     response.raise_for_status()
     vectors = response.json()
-    if len(vectors) != 1 or len(vectors[0]) != DIMENSION:
-        raise RuntimeError("query embedding response has an invalid shape")
-    return vectors[0]
+    if len(vectors) != len(rows) or any(len(v) != DIMENSION for v in vectors):
+        raise RuntimeError("embedding batch returned an invalid shape")
+    return vectors
+
+
+def search_variant(endpoint, query, vector, variant):
+    lexical = variant.startswith("bm25")
+    yql = (
+        'select * from paida where doc_type contains "page" AND userInput(@query)'
+        if lexical else
+        'select * from paida where doc_type contains "page" AND '
+        '(userInput(@query) OR ({targetHits: 200}nearestNeighbor(embedding,q_embedding)))'
+    )
+    body = {
+        "yql": yql,
+        "query": index_text(query),
+        "ranking": variant,
+        "language": "fa",
+        "hits": TOP,
+        "offset": 0,
+    }
+    if not lexical:
+        body["input.query(q_embedding)"] = vector
+    started = time.monotonic()
+    response = session().post(f"{endpoint.rstrip('/')}/search/", json=body, timeout=180)
+    response.raise_for_status()
+    payload = response.json()
+    root = payload.get("root", {})
+    if root.get("errors"):
+        raise RuntimeError(f"Vespa query error for {variant}: {root['errors']}")
+    hits = []
+    for child in root.get("children", [])[:TOP]:
+        fields = child.get("fields", {})
+        url = fields.get("url")
+        if not url:
+            continue
+        hits.append({
+            "url": url,
+            "host": fields.get("host", ""),
+            "title": fields.get("title_display", ""),
+            "description": fields.get("description_display", ""),
+            "vespa_score": float(child.get("relevance", 0.0)),
+            "signals": {
+                key: fields.get(key) for key in (
+                    "pagerank", "spam_rank_factor", "quality", "page_spam",
+                    "site_spam", "site_quality", "site_trust", "site_distrust",
+                    "trusted", "inbound_sites", "authority",
+                ) if key in fields
+            },
+        })
+    return hits, (time.monotonic() - started) * 1000
 
 
 def fetch_excerpts(conn, urls):
     if not urls:
         return {}
-    rows = conn.execute("""
-        SELECT url,title,description,body_z
-        FROM judge_snapshot.pages
-        WHERE url = ANY(%s)
-    """, (urls,)).fetchall()
     import zstandard
     decompressor = zstandard.ZstdDecompressor()
     excerpts = {}
-    for url, title, description, body_z in rows:
-        text = ""
-        if body_z:
-            text = decompressor.decompress(bytes(body_z), max_output_size=64 * 1024 * 1024).decode(
-                "utf-8", "replace"
-            )
-        excerpts[url] = text[:700]
+    unique = list(dict.fromkeys(urls))
+    for start in range(0, len(unique), 1000):
+        batch = unique[start:start + 1000]
+        rows = conn.execute("""
+            SELECT url,body_z FROM judge_snapshot.pages WHERE url = ANY(%s)
+        """, (batch,)).fetchall()
+        for url, body_z in rows:
+            text = ""
+            if body_z:
+                try:
+                    text = decompressor.decompress(
+                        bytes(body_z), max_output_size=64 * 1024 * 1024
+                    ).decode("utf-8", "replace")
+                except Exception:
+                    text = ""
+            excerpts[url] = text[:900]
+        print(f"loaded excerpts for {min(start + len(batch), len(unique))}/{len(unique)} unique URLs",
+              flush=True)
     return excerpts
+
+
+def atomic_json(path, payload):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                         encoding="utf-8")
+    temporary.replace(path)
 
 
 def main():
@@ -84,18 +161,21 @@ def main():
     parser.add_argument("--queries", type=Path, default=Path("queries/judge.tsv"))
     parser.add_argument("--output", type=Path, default=Path("report/results.json"))
     parser.add_argument("--snapshot-output", type=Path, default=Path("report/snapshot.json"))
+    parser.add_argument("--checkpoint", type=Path, default=Path("report/retrieval-checkpoint.json"))
     parser.add_argument("--database-url", default=os.environ.get("JUDGE_DATABASE_URL"))
     parser.add_argument("--vespa-url", default=os.environ.get("PAIDA_VESPA_URL", "http://127.0.0.1:8080"))
     parser.add_argument("--embedding-url", default=os.environ.get("PAIDA_EMBEDDING_URL", "http://127.0.0.1:8081"))
+    parser.add_argument("--expected-snapshot-id", default=os.environ.get("EXPECTED_SNAPSHOT_ID", ""))
     args = parser.parse_args()
     if not args.database_url:
         parser.error("--database-url or JUDGE_DATABASE_URL is required")
 
     import psycopg
-    import requests
     queries = load_queries(args.queries)
-    session = requests.Session()
-    results = []
+    query_hash = hashlib.sha256(
+        json.dumps(queries, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+
     with psycopg.connect(args.database_url) as conn:
         conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
         snapshot = conn.execute("""
@@ -106,74 +186,134 @@ def main():
         """).fetchone()
         if not snapshot:
             raise RuntimeError("Judge requires a completed, imported PostgreSQL snapshot")
-        for index, row in enumerate(queries, 1):
-            started = time.monotonic()
-            vector = embed_query(session, args.embedding_url, row["query"])
-            request = {
-                "yql": (
-                    'select * from paida where doc_type contains "page" AND '
-                    '(userInput(@query) OR ({targetHits: 200}nearestNeighbor(embedding,q_embedding)))'
-                ),
-                "query": index_text(row["query"]),
-                "input.query(q_embedding)": vector,
-                "ranking": "hybrid",
-                "language": "fa",
-                "hits": TOP,
-                "offset": 0,
-            }
-            response = session.post(
-                f"{args.vespa_url.rstrip('/')}/search/",
-                json=request,
-                timeout=120,
+        snapshot_id = str(snapshot[0])
+        if args.expected_snapshot_id and snapshot_id != args.expected_snapshot_id:
+            raise RuntimeError(
+                f"selected index snapshot {args.expected_snapshot_id} does not match "
+                f"the imported PostgreSQL snapshot {snapshot_id}"
             )
-            response.raise_for_status()
-            payload = response.json()
-            children = payload.get("root", {}).get("children", [])
-            hits = []
-            for child in children[:TOP]:
-                fields = child.get("fields", {})
-                url = fields.get("url")
-                if not url:
-                    continue
-                hits.append({
-                    "url": url,
-                    "host": fields.get("host", ""),
-                    "title": fields.get("title_display", ""),
-                    "description": fields.get("description_display", ""),
-                    "score": float(child.get("relevance", 0.0)),
-                })
-            excerpts = fetch_excerpts(conn, [hit["url"] for hit in hits])
-            for hit in hits:
-                hit["excerpt"] = excerpts.get(hit["url"], "")
-            results.append({
-                "category": row["category"],
-                "query": row["query"],
-                "hits": hits,
-                "retrieval_ms": round((time.monotonic() - started) * 1000, 2),
-            })
-            if index % 20 == 0 or index == len(queries):
-                print(f"retrieved {index}/{len(queries)} queries", flush=True)
 
+        state = {}
+        if args.checkpoint.exists():
+            try:
+                state = json.loads(args.checkpoint.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                state = {}
+        compatible = (
+            state.get("snapshot_id") == snapshot_id
+            and state.get("query_hash") == query_hash
+            and state.get("variants") == list(VARIANTS)
+            and state.get("top_k") == TOP
+        )
+        results = state.get("results", {}) if compatible else {}
+        print(
+            f"snapshot={snapshot_id}; queries={len(queries)}; variants={len(VARIANTS)}; "
+            f"top_k={TOP}; query_workers={QUERY_WORKERS}; embed_workers={EMBED_WORKERS}; "
+            f"resume={len(results)}/{len(queries)}",
+            flush=True,
+        )
+
+        missing_rows = [row for row in queries if row["query"] not in results]
+        vectors = {}
+        if missing_rows:
+            chunks = [missing_rows[i:i + EMBED_BATCH]
+                      for i in range(0, len(missing_rows), EMBED_BATCH)]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=EMBED_WORKERS) as pool:
+                futures = {pool.submit(embed_batch, args.embedding_url, chunk): chunk for chunk in chunks}
+                for future in concurrent.futures.as_completed(futures):
+                    chunk = futures[future]
+                    for row, vector in zip(chunk, future.result()):
+                        vectors[row["query"]] = vector
+
+            completed = 0
+            failures = []
+            with concurrent.futures.ThreadPoolExecutor(max_workers=QUERY_WORKERS) as pool:
+                futures = {
+                    pool.submit(
+                        retrieve_one, args.vespa_url, row, vectors[row["query"]]
+                    ): row for row in missing_rows
+                }
+                for future in concurrent.futures.as_completed(futures):
+                    row = futures[future]
+                    try:
+                        results[row["query"]] = future.result()
+                    except Exception as exc:
+                        failures.append({"query": row["query"], "error": str(exc)})
+                    completed += 1
+                    if completed % 10 == 0 or completed == len(missing_rows):
+                        atomic_json(args.checkpoint, {
+                            "snapshot_id": snapshot_id, "query_hash": query_hash,
+                            "variants": list(VARIANTS), "top_k": TOP,
+                            "retrieval_complete": False, "results": results,
+                            "failures": failures,
+                        })
+                        print(f"retrieved {completed}/{len(missing_rows)} missing queries",
+                              flush=True)
+            if failures:
+                raise RuntimeError(
+                    f"{len(failures)} query retrievals failed; successful work checkpointed. "
+                    + json.dumps(failures[:10], ensure_ascii=False)
+                )
+
+        rows = []
+        for query in queries:
+            item = results[query["query"]]
+            rows.append({
+                "category": query["category"], "query": query["query"],
+                "variants": item["variants"],
+                "retrieval_ms": item["retrieval_ms"],
+            })
+
+        all_urls = [
+            hit["url"] for row in rows for variant in VARIANTS
+            for hit in row["variants"][variant]["hits"]
+        ]
+        excerpts = fetch_excerpts(conn, all_urls)
+        for row in rows:
+            for variant in VARIANTS:
+                for hit in row["variants"][variant]["hits"]:
+                    hit["excerpt"] = excerpts.get(hit["url"], "")
         snapshot_data = {
-            "snapshot_id": snapshot[0],
+            "snapshot_id": snapshot_id,
             "source_artifacts": snapshot[1],
             "row_counts": snapshot[2],
             "source_summary": snapshot[3],
             "completed_at": snapshot[4].isoformat() if snapshot[4] else None,
             "query_count": len(queries),
-            "retrieval_engine": "Vespa hybrid BM25 + HNSW",
+            "variants": list(VARIANTS),
+            "retrieval_depth_per_variant": TOP,
+            "retrieval_engine": "Vespa BM25 and HNSW; same snapshot and query set",
             "embedding_model": "intfloat/multilingual-e5-small",
-            "reranker_model": "BAAI/bge-reranker-v2-m3",
-            "top_results_per_query": TOP,
+            "automatic_relevance_judge": "BAAI/bge-reranker-v2-m3",
+            "human_labels": False,
+            "parallelism": {
+                "query_workers": QUERY_WORKERS,
+                "embedding_workers": EMBED_WORKERS,
+                "embedding_batch_size": EMBED_BATCH,
+            },
         }
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+    args.output.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
     args.snapshot_output.parent.mkdir(parents=True, exist_ok=True)
     args.snapshot_output.write_text(json.dumps(snapshot_data, ensure_ascii=False, indent=2),
                                     encoding="utf-8")
-    print(f"saved {len(results)} judged-query inputs to {args.output}")
-    print(f"snapshot: {snapshot_data['snapshot_id']}")
+    atomic_json(args.checkpoint, {
+        "snapshot_id": snapshot_id, "query_hash": query_hash,
+        "variants": list(VARIANTS), "top_k": TOP,
+        "retrieval_complete": True, "results": results, "failures": [],
+    })
+    total = sum(len(row["variants"][name]["hits"]) for row in rows for name in VARIANTS)
+    print(f"saved {len(rows)} queries, {total} result candidates, snapshot={snapshot_id}")
+
+
+def retrieve_one(vespa_url, row, vector):
+    started = time.monotonic()
+    variants = {}
+    for variant in VARIANTS:
+        hits, elapsed = search_variant(vespa_url, row["query"], vector, variant)
+        variants[variant] = {"hits": hits, "retrieval_ms": round(elapsed, 2)}
+    return {"variants": variants, "retrieval_ms": round((time.monotonic() - started) * 1000, 2)}
 
 
 if __name__ == "__main__":
