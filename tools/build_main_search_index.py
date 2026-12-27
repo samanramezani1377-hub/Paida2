@@ -662,6 +662,7 @@ def main():
         manifest = {
             "snapshot_id": snapshot[0],
             "index_kind": "paida2-main-search",
+            "index_build_fingerprint": INDEX_BUILD_FINGERPRINT,
             "index_format_version": 1,
             "build_fingerprint": INDEX_BUILD_FINGERPRINT,
             "built_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
