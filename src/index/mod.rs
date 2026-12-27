@@ -558,16 +558,37 @@ impl SearchIndex {
             let host = field_string(fields, "host");
             let spam_factor = legacy_spam_rank_factor(LegacySpamSignals {
                 host: &host,
-                page_spam: fields.get("page_spam").and_then(Value::as_f64).unwrap_or(0.0) as f32,
-                page_spam_scored: fields.get("page_spam_scored").and_then(Value::as_bool).unwrap_or(false),
-                site_spam: fields.get("site_spam").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+                page_spam: fields
+                    .get("page_spam")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0) as f32,
+                page_spam_scored: fields
+                    .get("page_spam_scored")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                site_spam: fields
+                    .get("site_spam")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0) as f32,
                 page_quality: fields.get("quality").and_then(Value::as_f64).unwrap_or(0.5) as f32,
-                site_quality: fields.get("site_quality").and_then(Value::as_f64).unwrap_or(0.5) as f32,
-                trusted: fields.get("trusted").and_then(Value::as_bool).unwrap_or(false),
+                site_quality: fields
+                    .get("site_quality")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.5) as f32,
+                trusted: fields
+                    .get("trusted")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
                 about_subject,
             });
-            let authority = fields.get("authority_multiplier").and_then(Value::as_f64).unwrap_or(1.0) as f32;
-            let relevance = child.get("relevance").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+            let authority = fields
+                .get("authority_multiplier")
+                .and_then(Value::as_f64)
+                .unwrap_or(1.0) as f32;
+            let relevance = child
+                .get("relevance")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0) as f32;
             ranked.push(MediaHit {
                 media_url: media_url.to_owned(),
                 page_url: field_string(fields, "page_url"),
@@ -580,12 +601,21 @@ impl SearchIndex {
                 score: normalize_relevance(relevance) * spam_factor * authority.clamp(1.0, 1.6),
             });
         }
-        ranked.sort_by(|left, right| right.score.total_cmp(&left.score).then_with(|| left.media_url.cmp(&right.media_url)));
+        ranked.sort_by(|left, right| {
+            right
+                .score
+                .total_cmp(&left.score)
+                .then_with(|| left.media_url.cmp(&right.media_url))
+        });
         let mut per_site = HashMap::<String, usize>::new();
         let mut preferred = Vec::new();
         let mut deferred = Vec::new();
         for hit in ranked {
-            let site = hit.host.strip_prefix("www.").unwrap_or(&hit.host).to_owned();
+            let site = hit
+                .host
+                .strip_prefix("www.")
+                .unwrap_or(&hit.host)
+                .to_owned();
             let count = per_site.entry(site).or_default();
             if *count < 2 {
                 *count += 1;
@@ -728,16 +758,25 @@ fn page_document(page: &PendingPage, embedding: &[f32]) -> Value {
     let analysis = analyze_content(&page.title, &page.body, page.outgoing_links);
     let host = page.host.as_str();
     let known_spam_host = is_known_spam_host(host);
-    let page_spam = if known_spam_host { analysis.spam_risk.max(0.95) } else { analysis.spam_risk };
+    let page_spam = if known_spam_host {
+        analysis.spam_risk.max(0.95)
+    } else {
+        analysis.spam_risk
+    };
     let mut spam_signals = analysis.signals.clone();
     if known_spam_host {
         spam_signals.push(5);
     }
     let authority_multiplier = (1.0 + 0.15 * (page.inbound_sites as f32).ln_1p()).min(1.6);
     let spam_factor = legacy_spam_rank_factor(LegacySpamSignals {
-        host, page_spam, page_spam_scored: true, site_spam: 0.0,
-        page_quality: analysis.quality, site_quality: page.site_quality.clamp(0.0, 1.0),
-        trusted: page.site_trusted, about_subject: false,
+        host,
+        page_spam,
+        page_spam_scored: true,
+        site_spam: 0.0,
+        page_quality: analysis.quality,
+        site_quality: page.site_quality.clamp(0.0, 1.0),
+        trusted: page.site_trusted,
+        about_subject: false,
     });
     let mut fields = json!({
         "doc_type": "page",
@@ -795,16 +834,25 @@ fn media_document(item: &PendingMedia, embedding: &[f32]) -> Value {
     let host = item.page_host.as_str();
     let analysis = analyze_content(&item.page_title, &item.page_body, item.page_outgoing_links);
     let known_spam_host = is_known_spam_host(host);
-    let page_spam = if known_spam_host { analysis.spam_risk.max(0.95) } else { analysis.spam_risk };
+    let page_spam = if known_spam_host {
+        analysis.spam_risk.max(0.95)
+    } else {
+        analysis.spam_risk
+    };
     let mut spam_signals = analysis.signals.clone();
     if known_spam_host {
         spam_signals.push(5);
     }
     let authority_multiplier = (1.0 + 0.15 * (item.inbound_sites as f32).ln_1p()).min(1.6);
     let spam_factor = legacy_spam_rank_factor(LegacySpamSignals {
-        host, page_spam, page_spam_scored: true, site_spam: 0.0,
-        page_quality: analysis.quality, site_quality: item.site_quality.clamp(0.0, 1.0),
-        trusted: item.site_trusted, about_subject: false,
+        host,
+        page_spam,
+        page_spam_scored: true,
+        site_spam: 0.0,
+        page_quality: analysis.quality,
+        site_quality: item.site_quality.clamp(0.0, 1.0),
+        trusted: item.site_trusted,
+        about_subject: false,
     });
     let mut fields = json!({
         "doc_type": "media",
@@ -977,7 +1025,12 @@ mod tests {
         let fields = document.get("fields").unwrap();
         assert!(fields["page_spam"].as_f64().unwrap() >= 0.95);
         assert!(fields["authority_multiplier"].as_f64().unwrap() > 1.0);
-        assert!(fields["spam_signals"].as_array().unwrap().contains(&json!(5)));
+        assert!(
+            fields["spam_signals"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(5))
+        );
         assert_eq!(fields["inbound_sites"], json!(8));
     }
 
@@ -1006,7 +1059,12 @@ mod tests {
         let fields = document.get("fields").unwrap();
         assert!(fields["page_spam"].as_f64().unwrap() >= 0.95);
         assert!(fields["authority_multiplier"].as_f64().unwrap() > 1.0);
-        assert!(fields["spam_signals"].as_array().unwrap().contains(&json!(5)));
+        assert!(
+            fields["spam_signals"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(5))
+        );
     }
 
     #[test]
