@@ -16,6 +16,8 @@ import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from threading import Lock, local
+from requests.adapters import HTTPAdapter
 from urllib.parse import urlparse
 
 import psycopg
@@ -30,8 +32,12 @@ INDEX_BUILD_FINGERPRINT = "paida2-main-v4-e5-small-384-host-pagerank-judge-ablat
 
 
 def runner_resource_profile():
-    """Choose bounded build parallelism from the actual runner cgroup limits."""
+    """Choose high-throughput but bounded parallelism from actual cgroup/host limits."""
     cpu_count = max(1, os.cpu_count() or 1)
+    try:
+        cpu_count = min(cpu_count, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        pass
     try:
         quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
         if quota != "max" and int(period) > 0:
@@ -49,8 +55,7 @@ def runner_resource_profile():
                     break
         except (OSError, ValueError):
             continue
-    memory_total_bytes = 0
-    memory_available_bytes = 0
+    memory_total_bytes = memory_available_bytes = 0
     try:
         for line in Path("/proc/meminfo").read_text().splitlines():
             if line.startswith("MemTotal:"):
@@ -78,21 +83,39 @@ def runner_resource_profile():
         disk_free_bytes = shutil.disk_usage(runner_temp).free
     except OSError:
         disk_free_bytes = 0
-    batch = int(os.environ.get("PAIDA_INDEX_BATCH_SIZE", "64" if cpu_count >= 4 and memory_bytes >= 24 * 1024**3 else "32" if memory_bytes >= 6 * 1024**3 else "16"))
-    feed_workers = int(os.environ.get("PAIDA_INDEX_FEED_WORKERS", str(min(40, max(8, cpu_count * 8)))))
-    embedding_workers = int(os.environ.get("PAIDA_INDEX_EMBED_WORKERS", "2" if cpu_count >= 4 and memory_bytes >= 12 * 1024**3 else "1"))
+
+    # Reserve CPU and memory headroom for Vespa, PostgreSQL and inference.
+    if cpu_count >= 8 and memory_bytes >= 16 * 1024**3:
+        default_batch = 128
+    elif cpu_count >= 4 and memory_bytes >= 8 * 1024**3:
+        default_batch = 64
+    elif memory_bytes >= 4 * 1024**3:
+        default_batch = 32
+    else:
+        default_batch = 16
+    default_embed = min(8, max(1, cpu_count // 2))
+    if memory_bytes < 8 * 1024**3:
+        default_embed = min(default_embed, 2)
+    if memory_bytes < 4 * 1024**3:
+        default_embed = 1
+    default_feed = min(96, max(8, cpu_count * 8))
     if disk_free_bytes and disk_free_bytes < 8 * 1024**3:
-        batch = min(batch, 16)
-        feed_workers = min(feed_workers, 12)
-        embedding_workers = 1
+        default_batch = min(default_batch, 16)
+        default_feed = min(default_feed, 16)
+        default_embed = 1
+
+    batch = int(os.environ.get("PAIDA_INDEX_BATCH_SIZE", str(default_batch)))
+    feed_workers = int(os.environ.get("PAIDA_INDEX_FEED_WORKERS", str(default_feed)))
+    embedding_workers = int(os.environ.get("PAIDA_INDEX_EMBED_WORKERS", str(default_embed)))
     return {
         "cpu_count": cpu_count,
         "memory_available_bytes": memory_bytes,
         "memory_limit_bytes": memory_limit_bytes or memory_total_bytes,
         "disk_free_bytes": disk_free_bytes,
-        "batch_size": max(8, min(128, batch)),
-        "feed_workers": max(4, min(64, feed_workers)),
-        "embedding_workers": max(1, min(4, embedding_workers)),
+        "batch_size": max(8, min(256, batch)),
+        "feed_workers": max(4, min(128, feed_workers)),
+        "embedding_workers": max(1, min(16, embedding_workers)),
+        "selection": "cgroup-aware-cpu-memory-disk",
     }
 
 
@@ -100,6 +123,21 @@ RESOURCE_PROFILE = runner_resource_profile()
 BATCH_SIZE = RESOURCE_PROFILE["batch_size"]
 FEED_WORKERS = RESOURCE_PROFILE["feed_workers"]
 EMBED_WORKERS = RESOURCE_PROFILE["embedding_workers"]
+_THREAD_LOCAL = local()
+_METRIC_LOCK = Lock()
+
+
+def worker_session():
+    """One persistent HTTP connection pool per worker; no cross-thread Session sharing."""
+    session = getattr(_THREAD_LOCAL, "session", None)
+    if session is None:
+        session = requests.Session()
+        adapter = HTTPAdapter(pool_connections=2, pool_maxsize=2, max_retries=0)
+        session.mount("http://", adapter)
+        session.mount("https://", adapter)
+        _THREAD_LOCAL.session = session
+    return session
+
 
 # Mirrors Paida 1 src/spam.rs and src/store.rs ranking signals.
 SPAM_HOST_MARKS = ("backlink", "1xbet", "xborobet", "shartbandi", "onlinecasino",
@@ -234,7 +272,7 @@ def decode_body(blob, decompressor):
 def embed_batch(endpoint, texts):
     # Each worker owns its request connection; concurrent calls never share a mutable Session.
     started = time.monotonic()
-    response = requests.post(
+    response = worker_session().post(
         f"{endpoint.rstrip('/')}/embed",
         json={"inputs": [f"passage: {text}" for text in texts], "truncate": True},
         timeout=180,
@@ -267,13 +305,20 @@ def clean_fields(document):
     }}
 
 
-def feed_one(vespa_url, doc_id, document):
+def feed_one(vespa_url, doc_id, document, metrics=None):
     document = clean_fields(document)
     url = f"{vespa_url.rstrip('/')}/document/v1/paida/paida/docid/{doc_id}"
     for attempt in range(1, FEED_ATTEMPTS + 1):
         try:
-            # /document/v1: POST writes a whole document, PUT is a partial update.
-            response = requests.post(url, json=document, timeout=180)
+            # Reuse keep-alive connections; one Session belongs to each worker thread.
+            request_started = time.monotonic()
+            response = worker_session().post(url, json=document, timeout=(10, 180))
+            if metrics is not None:
+                with _METRIC_LOCK:
+                    metrics["feed_http_requests"] += 1
+                    metrics["feed_http_seconds"] += time.monotonic() - request_started
+                    if attempt > 1:
+                        metrics["feed_retries"] += attempt - 1
         except (requests.ConnectionError, requests.Timeout):
             if attempt == FEED_ATTEMPTS:
                 raise
@@ -404,7 +449,7 @@ def run_pages(conn, session, vespa_url, embedding_url, state_path, state, decomp
             if not body.strip() and not (row[2] or "").strip():
                 continue
             doc = page_document(row, body, vector, pagerank_scores.get(normalize_host(row[1] or urlparse(row[0]).hostname), 0.0))
-            feed_futures.append(feed_pool.submit(feed_one, vespa_url, stable_id("page", row[0]), doc))
+            feed_futures.append(feed_pool.submit(feed_one, vespa_url, stable_id("page", row[0]), doc, metrics))
         feed_started = time.monotonic()
         for future in as_completed(feed_futures):
             future.result()
@@ -506,7 +551,7 @@ def run_media_kind(conn, session, vespa_url, embedding_url, kind,
                                  row[5], row[6], row[7], row[8], vector, ranking,
                                  pagerank_scores.get(normalize_host(row[2] or urlparse(row[1]).hostname), 0.0))
             media_key = f"{kind}\n{row[1]}\n{row[0]}"
-            feed_futures.append(feed_pool.submit(feed_one, vespa_url, stable_id("media", media_key), doc))
+            feed_futures.append(feed_pool.submit(feed_one, vespa_url, stable_id("media", media_key), doc, metrics))
         feed_started = time.monotonic()
         for future_item in as_completed(feed_futures):
             future_item.result()
@@ -676,7 +721,8 @@ def main():
         decompressor = zstandard.ZstdDecompressor()
         metrics = {"embedding_seconds": 0.0, "feed_seconds": 0.0,
                    "source_query_seconds": 0.0, "source_fetch_seconds": 0.0,
-                   "decompression_seconds": 0.0,
+                   "decompression_seconds": 0.0, "feed_http_requests": 0,
+                   "feed_http_seconds": 0.0, "feed_retries": 0,
                    "pages_seconds": 0.0, "image_seconds": 0.0, "video_seconds": 0.0,
                    "pages_batches": 0, "image_batches": 0, "video_batches": 0}
         phase_started = time.monotonic()
@@ -779,6 +825,9 @@ def main():
                 "decompression": round(metrics["decompression_seconds"], 3),
                 "embedding": round(metrics["embedding_seconds"], 3),
                 "vespa_feed": round(metrics["feed_seconds"], 3),
+                "vespa_http_request_time_sum": round(metrics["feed_http_seconds"], 3),
+                "vespa_http_requests": metrics["feed_http_requests"],
+                "vespa_feed_retries": metrics["feed_retries"],
             },
             "batch_counts": {
                 "pages": metrics["pages_batches"],
@@ -798,7 +847,8 @@ def main():
             f"cpu={RESOURCE_PROFILE['cpu_count']} "
             f"memory_available_gib={RESOURCE_PROFILE['memory_available_bytes'] / 1024**3:.1f} "
             f"batch={BATCH_SIZE} feed_workers={FEED_WORKERS} "
-            f"embedding_workers={EMBED_WORKERS}",
+            f"embedding_workers={EMBED_WORKERS} "
+            f"feed_http_pool=thread-local keep-alive",
             flush=True,
         )
 
