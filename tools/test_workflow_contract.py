@@ -63,6 +63,8 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("--expected-snapshot-id", workflow)
         self.assertIn("retrieval-checkpoint.json", workflow)
         self.assertIn("metrics.json", workflow)
+        self.assertIn('manifest.get("judge_schema_version") != 2', workflow)
+        self.assertIn("--jobs=4", workflow)
         self.assertIn("GITHUB_STEP_SUMMARY", (ROOT / "tools/judge.py").read_text(encoding="utf-8"))
         self.assertNotIn("build_main_search_index.py", workflow)
 
