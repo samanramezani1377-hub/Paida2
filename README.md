@@ -20,6 +20,7 @@ PostgreSQL برای تراکنش‌های عملیاتی انتخاب شده و 
 - docs/INDEPENDENT_REBUILD_POLICY_FA.md
 - docs/PLAN_FA.md
 - docs/SOURCE_MAP_FA.md
+- docs/NETWORK_OUTAGE_RESILIENCE_FA.md — الزام عدم وابستگی runtime به اینترنت بین‌الملل و آزمون پذیرش آفلاین
 - docs/DEPLOYMENT_OPERATIONS_FA.md
 - docs/EXECUTION_BOUNDARIES_FA.md — تفکیک مسئولیت GitHub Actions و VPS، سیاست منابع و شکاف‌های اجرایی
 - docs/BENCHMARK_PROTOCOL_FA.md
