@@ -320,13 +320,14 @@ jobs:
             -v "$RUNNER_TEMP/embedding-cache:/data" \
             ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
             --model-id intfloat/multilingual-e5-small --max-client-batch-size 128
-          # Keep a lightweight resource timeline throughout service startup and indexing.
+          # Sample host and per-container CPU/RAM every 2 seconds. The embeddings
+          # container row isolates inference-service CPU from Vespa and PostgreSQL.
           nohup bash -c 'while true; do
-            echo "===== $(date -u +%FT%TZ) ====="
-            free -h
-            df -h "$RUNNER_TEMP" || true
-            docker stats --no-stream paida2-main-vespa paida2-main-embeddings 2>&1 || true
-            sleep 15
+            printf "===== %s =====\\n" "$(date -u +%FT%TZ)"
+            awk '/^cpu / {print "HOST_CPU_TICKS " $0}' /proc/stat
+            awk '/MemAvailable:/ {print "HOST_MEM_AVAILABLE " $2 " kB"}' /proc/meminfo
+            docker stats --no-stream --format "CONTAINER {{.Name}} CPU={{.CPUPerc}} MEM={{.MemUsage}} MEM_PCT={{.MemPerc}}" paida2-main-vespa paida2-main-embeddings 2>&1 || true
+            sleep 2
           done' > "$RUNNER_TEMP/resource-monitor.log" 2>&1 < /dev/null &
           echo $! > "$RUNNER_TEMP/resource-monitor.pid"
           config=0; embed=0
