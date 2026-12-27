@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS judge_snapshot.host_links (
 );
 CREATE INDEX IF NOT EXISTS judge_host_links_target_idx ON judge_snapshot.host_links(target);
 CREATE INDEX IF NOT EXISTS judge_host_links_target_seen_idx
-    ON judge_snapshot.host_links(target, last_seen DESC) INCLUDE (source);
+    ON judge_snapshot.host_links(target, last_seen DESC);
 CREATE TABLE IF NOT EXISTS judge_snapshot.anchors (
     target TEXT NOT NULL,
     source TEXT NOT NULL,
@@ -91,7 +91,7 @@ CREATE TABLE IF NOT EXISTS judge_snapshot.anchor_observations (
     pair_hash BYTEA NOT NULL PRIMARY KEY
 );
 CREATE INDEX IF NOT EXISTS judge_anchor_observations_target_seen_idx
-    ON judge_snapshot.anchor_observations(target, last_seen DESC) INCLUDE (source, anchor_text);
+    ON judge_snapshot.anchor_observations(target, last_seen DESC);
 CREATE TABLE IF NOT EXISTS judge_snapshot.trusted_hosts (host TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS judge_snapshot.foreign_hosts (host TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS judge_snapshot.turns (
