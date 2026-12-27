@@ -28,7 +28,6 @@ jobs:
       - name: Set the indexing time budget
         run: echo "PAIDA_BUILD_DEADLINE=$(( $(date +%s) + 290 * 60 ))" >> "$GITHUB_ENV"
       - name: Automatically select the newest valid source dataset
-
         id: database
         env:
           GH_TOKEN: ${{ github.token }}
