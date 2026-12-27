@@ -82,9 +82,10 @@ class MainSearchIndexSignalTests(unittest.TestCase):
             0.7, 10, 70, 2, 3, 100, False, "healthy", 120,
             "0102030405060708", 4, "لینک ورودی معتبر", 3, 2,
         )
-        doc = page_document(row, "متن فارسی برای تست", [0.0] * 384)["fields"]
+        doc = page_document(row, "متن فارسی برای تست", [0.0] * 384, 0.73)["fields"]
         self.assertEqual(doc["spam_signals"], list(bytes.fromhex("0102030405060708")))
         self.assertEqual(doc["inbound_sites"], 4)
+        self.assertEqual(doc["pagerank"], 0.73)
         self.assertEqual(doc["authority_multiplier"], legacy_authority_multiplier(4))
         self.assertIn("لینک", doc["anchor"])
         self.assertEqual(doc["availability"], "healthy")
