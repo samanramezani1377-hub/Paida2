@@ -125,7 +125,7 @@ def source_edges(conn):
     cur = conn.cursor(name="pagerank_host_edges")
     cur.itersize = 50000
     cur.execute("""
-        SELECT DISTINCT
+        SELECT
           CASE WHEN hl.source LIKE 'www.%' THEN substring(hl.source from 5) ELSE hl.source END,
           CASE WHEN hl.target LIKE 'www.%' THEN substring(hl.target from 5) ELSE hl.target END
         FROM judge_snapshot.host_links hl
@@ -143,7 +143,6 @@ def source_edges(conn):
           AND regexp_replace(lower(hl.source),
               '(specialis|socialis|commercialis|officialis|financialis|artificialis|racialis|provincialis)',
               ' ', 'g') !~ '(backlink|1xbet|xborobet|shartbandi|onlinecasino|viagra|cialis|levitra|baclofen|cymbalta|tramadol|canadianpharm|withoutdoctor|withoutprescription)'
-        ORDER BY 1,2
     """, (LOOKBACK_SECONDS,))
     try:
         while rows := cur.fetchmany(50000):
