@@ -51,6 +51,10 @@ def validate_bundle(root: Path) -> dict:
     fingerprint = manifest.get("index_build_fingerprint") or manifest.get("build_fingerprint")
     if not fingerprint or state.get("build_fingerprint") != fingerprint:
         raise ValueError("index build fingerprint is missing or differs between manifest and checkpoint")
+    if manifest.get("build_status") != "complete" or manifest.get("all_phases_completed") is not True:
+        raise ValueError("manifest does not certify completion of all index phases")
+    if int(manifest.get("final_checkpoint_sequence", -1)) != int(state.get("checkpoint_sequence", 0)):
+        raise ValueError("manifest final checkpoint sequence differs from bundled state")
     if pagerank.get("algorithm") != "host-pagerank-v1" or not pagerank.get("scores"):
         raise ValueError("PageRank projection is missing or incompatible")
 
@@ -59,6 +63,9 @@ def validate_bundle(root: Path) -> dict:
         "images": int(manifest.get("image_documents_fed", -1)),
         "videos": int(manifest.get("video_documents_fed", -1)),
     }
+    source_counts = manifest.get("source_document_counts")
+    if not isinstance(source_counts, dict) or {key: int(source_counts.get(key, -1)) for key in counts} != counts:
+        raise ValueError("indexed document counts do not exactly cover the source snapshot")
     for kind, expected in counts.items():
         actual = int(state.get(f"{kind}_processed", -1))
         if expected < 0 or actual != expected:
