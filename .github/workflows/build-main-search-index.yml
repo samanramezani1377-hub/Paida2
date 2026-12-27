@@ -18,9 +18,6 @@ jobs:
   index:
     runs-on: ubuntu-latest
     timeout-minutes: 350
-    services:
-      postgres:
-        image: postgres:19
         env:
           POSTGRES_USER: paida
           POSTGRES_PASSWORD: paida_snapshot_temp_only
@@ -58,39 +55,32 @@ jobs:
           echo "Using imported PostgreSQL database artifact $name from run $run_id"
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
-      - name: Restore immutable PostgreSQL handoff cache
-        id: source-cache
+      - name: Restore reusable PostgreSQL snapshot state
+        id: pg-cache
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/snapshot
-          key: ${{ runner.os }}-paida2-source-${{ steps.database.outputs.name }}
-      - name: Download PostgreSQL handoff only on cache miss
-        if: steps.source-cache.outputs.cache-hit != 'true'
+          path: ${{ runner.temp }}/postgres-data
+          key: ${{ runner.os }}-paida2-postgres-${{ steps.database.outputs.name }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-paida2-postgres-${{ steps.database.outputs.name }}-
+      - name: Download PostgreSQL handoff only on database-cache miss
+        if: steps.pg-cache.outputs.cache-hit != 'true'
         uses: actions/download-artifact@v4
         with:
           name: ${{ steps.database.outputs.name }}
           run-id: ${{ steps.database.outputs.run_id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/snapshot
-      - name: Verify database artifact and record initial runner disk capacity
-        id: source-size
+      - name: Verify downloaded PostgreSQL handoff
+        if: steps.pg-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           test -s "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump"
           test -s "$RUNNER_TEMP/snapshot/snapshot-id.txt"
-          size=$(du -sb "$RUNNER_TEMP/snapshot" | awk '{print $1}')
-          echo "Imported PostgreSQL dump size:"
           stat -c '%n %s bytes' "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump"
           du -sh "$RUNNER_TEMP/snapshot"
-          if (( size <= 6442450944 )); then echo "cacheable=true" >> "$GITHUB_OUTPUT"; else echo "cacheable=false" >> "$GITHUB_OUTPUT"; fi
-          echo "Runner disk after artifact download:"
           df -h / "$RUNNER_TEMP"
-      - name: Save reusable PostgreSQL handoff artifact
-        if: steps.source-cache.outputs.cache-hit != 'true' && steps.source-size.outputs.cacheable == 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/snapshot
-          key: ${{ runner.os }}-paida2-source-${{ steps.database.outputs.name }}
+      - uses: actions/setup-python@v5
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -100,24 +90,51 @@ jobs:
           sudo apt-get install --yes zstd zip
           python3 -m pip install --upgrade pip
           python3 -m pip install "psycopg[binary]==3.2.*" "zstandard>=0.23,<1" requests
-      - name: Restore imported database and enforce read-only index-builder access
+      - name: Start reusable PostgreSQL snapshot database
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/snapshot"
-          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
-            psql -h 127.0.0.1 -U paida -d paida2_search_index -v ON_ERROR_STOP=1 \
-            -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='paida_snapshot_reader') THEN CREATE ROLE paida_snapshot_reader NOLOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF; END \$\$;"
+          mkdir -p "$RUNNER_TEMP/postgres-data"
+          docker run -d --name paida2-main-postgres --network host \
+            -e POSTGRES_USER=paida -e POSTGRES_PASSWORD="$PGPASSWORD" \
+            -e POSTGRES_DB=paida2_search_index \
+            -v "$RUNNER_TEMP/postgres-data:/var/lib/postgresql/data" postgres:19
+          for attempt in $(seq 1 60); do
+            if docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
+              pg_isready -h 127.0.0.1 -U paida -d paida2_search_index >/dev/null 2>&1; then
+              break
+            fi
+            if (( attempt == 60 )); then docker logs --tail 300 paida2-main-postgres || true; exit 1; fi
+            sleep 2
+          done
+      - name: Restore imported database only on cache miss
+        if: steps.pg-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          started=$SECONDS
           docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" \
             -v "$RUNNER_TEMP/snapshot:/snapshot:ro" postgres:19 \
             pg_restore -h 127.0.0.1 -U paida -d paida2_search_index --exit-on-error --no-owner --no-acl \
             /snapshot/paida2-judge-snapshot.dump
+          echo "PostgreSQL restore elapsed: $((SECONDS-started))s"
+      - name: Verify restored database and establish read-only builder access
+        id: snapshot
+        run: |
+          set -euo pipefail
           docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
             psql -h 127.0.0.1 -U paida -d paida2_search_index -v ON_ERROR_STOP=1 \
-            -c "GRANT USAGE ON SCHEMA judge_snapshot TO paida_snapshot_reader; GRANT SELECT ON ALL TABLES IN SCHEMA judge_snapshot TO paida_snapshot_reader; ALTER ROLE paida_snapshot_reader SET default_transaction_read_only=on;"
+            -c "DO \\$\\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='paida_snapshot_reader') THEN CREATE ROLE paida_snapshot_reader NOLOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF; END \\$\\$; GRANT USAGE ON SCHEMA judge_snapshot TO paida_snapshot_reader; GRANT SELECT ON ALL TABLES IN SCHEMA judge_snapshot TO paida_snapshot_reader; ALTER ROLE paida_snapshot_reader SET default_transaction_read_only=on;"
+          snapshot_id=$(docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
+            psql -h 127.0.0.1 -U paida -d paida2_search_index -At -v ON_ERROR_STOP=1 \
+            -c "SELECT snapshot_id FROM judge_snapshot.snapshot_imports WHERE import_status='complete' ORDER BY completed_at DESC LIMIT 1")
+          [[ -n "$snapshot_id" ]] || { echo "No completed snapshot found in PostgreSQL." >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/snapshot"
+          printf '%s\\n' "$snapshot_id" > "$RUNNER_TEMP/snapshot/snapshot-id.txt"
+          echo "id=$snapshot_id" >> "$GITHUB_OUTPUT"
           password=$(python3 tools/create_search_index_reader.py)
           echo "::add-mask::$password"
           echo "PAIDA_DATABASE_URL=postgresql://paida_search_index_reader:$password@127.0.0.1:5432/paida2_search_index" >> "$GITHUB_ENV"
           PAIDA_DATABASE_URL="postgresql://paida_search_index_reader:$password@127.0.0.1:5432/paida2_search_index" python3 tools/verify_search_index_reader.py
+      - name: Restore or checkpoint reusable main search-index state
       - name: Restore or checkpoint reusable main search-index state
         uses: actions/cache@v4
         with:
@@ -321,8 +338,27 @@ jobs:
           if-no-files-found: warn
           compression-level: 6
           retention-days: 14
-      - name: Stop temporary inference services
+      - name: Stop temporary database and inference services
         if: always()
         run: |
           if [[ -f "$RUNNER_TEMP/resource-monitor.pid" ]]; then kill "$(cat "$RUNNER_TEMP/resource-monitor.pid")" 2>/dev/null || true; fi
-          docker rm -f paida2-main-embeddings paida2-main-vespa >/dev/null 2>&1 || true
+          docker stop --time 120 paida2-main-postgres >/dev/null 2>&1 || true
+          docker rm -f paida2-main-postgres paida2-main-embeddings paida2-main-vespa >/dev/null 2>&1 || true
+      - name: Measure reusable PostgreSQL checkpoint size
+        if: always()
+        id: pg-checkpoint
+        run: |
+          set -euo pipefail
+          size=$(du -sb "$RUNNER_TEMP/postgres-data" 2>/dev/null | awk '{print $1+0}')
+          if (( size > 0 && size <= 6442450944 )) && [[ -s "$RUNNER_TEMP/postgres-data/PG_VERSION" ]]; then
+            echo "cacheable=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "cacheable=false" >> "$GITHUB_OUTPUT"
+            echo "PostgreSQL cache skipped: checkpoint is absent or larger than 6 GiB."
+          fi
+      - name: Save reusable PostgreSQL snapshot state
+        if: always() && steps.pg-checkpoint.outputs.cacheable == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/postgres-data
+          key: ${{ runner.os }}-paida2-postgres-${{ steps.database.outputs.name }}-${{ github.run_id }}
