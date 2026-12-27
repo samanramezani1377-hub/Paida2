@@ -64,8 +64,14 @@ def validate_bundle(root: Path) -> dict:
         if expected < 0 or actual != expected:
             raise ValueError(f"{kind} checkpoint count {actual} does not match manifest count {expected}")
         cursor_key = {"pages": "pages_last_url", "images": "images_last_key", "videos": "videos_last_key"}[kind]
-        if expected > 0 and not state.get(cursor_key):
-            raise ValueError(f"{kind} checkpoint cursor is missing")
+        cursor = state.get(cursor_key)
+        if expected > 0:
+            if kind == "pages":
+                valid_cursor = isinstance(cursor, str) and bool(cursor)
+            else:
+                valid_cursor = isinstance(cursor, (list, tuple)) and len(cursor) == 2 and all(bool(part) for part in cursor)
+            if not valid_cursor:
+                raise ValueError(f"{kind} checkpoint cursor is missing or malformed")
     if int(state.get("checkpoint_sequence", 0)) <= 0:
         raise ValueError("final checkpoint sequence is missing")
 
