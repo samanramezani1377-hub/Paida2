@@ -7,6 +7,7 @@ from unittest.mock import patch
 from build_main_search_index import (
     legacy_authority_multiplier,
     legacy_spam_rank_factor,
+    legacy_spam_components,
     page_document,
     read_state,
     runner_resource_profile,
@@ -61,6 +62,15 @@ class MainSearchIndexSignalTests(unittest.TestCase):
             1.0,
         )
 
+    def test_spam_and_quality_components_are_independently_exposed(self):
+        spam, quality = legacy_spam_components("example.ir", 90, 80, 40, 30, False)
+        self.assertLess(spam, 1.0)
+        self.assertLess(quality, 1.0)
+        self.assertAlmostEqual(
+            legacy_spam_rank_factor("example.ir", 90, 80, 40, 30, False),
+            spam * quality,
+        )
+
     def test_unscored_known_spam_host_gets_legacy_penalty(self):
         self.assertLess(
             legacy_spam_rank_factor("1xbet-example.test", None, 0, 50, 50),
@@ -86,6 +96,8 @@ class MainSearchIndexSignalTests(unittest.TestCase):
         self.assertEqual(doc["spam_signals"], list(bytes.fromhex("0102030405060708")))
         self.assertEqual(doc["inbound_sites"], 4)
         self.assertEqual(doc["pagerank"], 0.73)
+        self.assertGreaterEqual(doc["spam_penalty_factor"], 0.0)
+        self.assertGreater(doc["quality_factor"], 0.0)
         self.assertEqual(doc["authority_multiplier"], legacy_authority_multiplier(4))
         self.assertIn("لینک", doc["anchor"])
         self.assertEqual(doc["availability"], "healthy")
