@@ -1,0 +1,740 @@
+name: Paida2 Search Index
+on:
+  # Building the primary search index is expensive and strictly manual.
+  workflow_dispatch:
+    inputs:
+      database_run_id:
+        description: Optional Import Snapshot run ID; blank selects the latest available handoff
+        required: false
+        default: ""
+        type: string
+      allow_initial_build:
+        description: One-time explicit permission to create the first Vespa index only when no resumable checkpoint exists
+        required: false
+        default: false
+        type: boolean
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: paida2-main-search-index
+  cancel-in-progress: false
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      PAIDA_DATABASE_URL: postgresql://paida:paida_snapshot_temp_only@127.0.0.1:5432/paida2_search_index
+      PGPASSWORD: paida_snapshot_temp_only
+      PAIDA_VESPA_URL: http://127.0.0.1:8080
+      PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set the indexing time budget
+        run: echo "PAIDA_BUILD_DEADLINE=$(( $(date +%s) + 290 * 60 ))" >> "$GITHUB_ENV"
+      - name: Resolve reusable imported PostgreSQL database
+        id: database
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_RUN_ID: ${{ inputs.database_run_id }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$REQUESTED_RUN_ID" ]]; then
+            run_id="$REQUESTED_RUN_ID"
+            item=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts" --jq '.artifacts | map(select(.expired==false and (.name | startswith("paida2-judge-database-")))) | sort_by(.created_at) | last')
+          else
+            item=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts | map(select(.expired==false and (.name | startswith("paida2-judge-database-")))) | sort_by(.created_at) | last')
+            run_id=$(jq -r '.workflow_run.id // empty' <<< "$item")
+          fi
+          name=$(jq -r '.name // empty' <<< "$item")
+          artifact_id=$(jq -r '.id // empty' <<< "$item")
+          [[ -n "$run_id" && -n "$name" && -n "$artifact_id" ]] || {
+            echo "No imported PostgreSQL database artifact exists. Supply a successful Import run ID or create the database handoff first." >&2
+            exit 1
+          }
+          echo "Using imported PostgreSQL database artifact $name from run $run_id"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "artifact_id=$artifact_id" >> "$GITHUB_OUTPUT"
+      - name: Restore reusable PostgreSQL snapshot state
+        id: pg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/postgres-data
+          key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-
+      - name: Restore or save immutable source-dump cache
+        id: source-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
+            ${{ runner.temp }}/snapshot/snapshot-id.txt
+          key: ${{ runner.os }}-paida2-source-${{ steps.database.outputs.name }}
+      - name: Download PostgreSQL handoff only on source-cache miss
+        if: steps.source-cache.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.database.outputs.name }}
+          run-id: ${{ steps.database.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/snapshot
+      - name: Verify downloaded PostgreSQL handoff
+        if: steps.pg-cache.outputs.cache-matched-key == ''
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump"
+          test -s "$RUNNER_TEMP/snapshot/snapshot-id.txt"
+          stat -c '%n %s bytes' "$RUNNER_TEMP/snapshot/paida2-judge-snapshot.dump"
+          du -sh "$RUNNER_TEMP/snapshot"
+          df -h / "$RUNNER_TEMP"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install indexing dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes zstd zip unzip
+          python3 -m pip install --upgrade pip
+          python3 -m pip install "psycopg[binary]==3.2.*" "zstandard>=0.23,<1" requests "pyvespa[feed]==1.2.13"
+      - name: Start reusable PostgreSQL snapshot database
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/postgres-data"
+          docker run -d --name paida2-main-postgres --network host \
+            -e POSTGRES_USER=paida -e POSTGRES_PASSWORD="$PGPASSWORD" \
+            -e POSTGRES_DB=paida2_search_index \
+            -v "$RUNNER_TEMP/postgres-data:/var/lib/postgresql" postgres:19
+          for attempt in $(seq 1 60); do
+            if docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
+              pg_isready -h 127.0.0.1 -U paida -d paida2_search_index >/dev/null 2>&1; then
+              break
+            fi
+            if (( attempt == 60 )); then docker logs --tail 300 paida2-main-postgres || true; exit 1; fi
+            sleep 2
+          done
+      - name: Restore imported database only on cache miss
+        if: steps.pg-cache.outputs.cache-matched-key == ''
+        run: |
+          set -euo pipefail
+          started=$SECONDS
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" \
+            -v "$RUNNER_TEMP/snapshot:/snapshot:ro" postgres:19 \
+            pg_restore -h 127.0.0.1 -U paida -d paida2_search_index --exit-on-error --no-owner --no-acl \
+            /snapshot/paida2-judge-snapshot.dump
+          echo "PostgreSQL restore elapsed: $((SECONDS-started))s"
+      - name: Ensure high-throughput source lookup indexes
+        run: |
+          set -euo pipefail
+          # Cached/imported snapshots may predate the covering indexes. Create them
+          # idempotently before the read-only index builder starts.
+          # Anchor targets are full page URLs and can exceed PostgreSQL's maximum
+          # B-tree index tuple size. Index a fixed-size digest, then retain the
+          # exact target predicate in the query to rule out hash collisions.
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
+            psql -h 127.0.0.1 -U paida -d paida2_search_index -v ON_ERROR_STOP=1 \
+            -c "CREATE INDEX IF NOT EXISTS judge_anchor_observations_target_hash_seen_idx ON judge_snapshot.anchor_observations((md5(target)), last_seen DESC)"
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
+            psql -h 127.0.0.1 -U paida -d paida2_search_index -v ON_ERROR_STOP=1 \
+            -c "CREATE INDEX IF NOT EXISTS judge_host_links_target_seen_idx ON judge_snapshot.host_links(target, last_seen DESC)"
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
+            psql -h 127.0.0.1 -U paida -d paida2_search_index -v ON_ERROR_STOP=1 \
+            -c "ANALYZE judge_snapshot.anchor_observations; ANALYZE judge_snapshot.host_links;"
+      - name: Verify restored database and establish read-only builder access
+        id: snapshot
+        run: |
+          set -euo pipefail
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
+            psql -h 127.0.0.1 -U paida -d paida2_search_index -v ON_ERROR_STOP=1 \
+            -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='paida_snapshot_reader') THEN CREATE ROLE paida_snapshot_reader NOLOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF; END \$\$; GRANT USAGE ON SCHEMA judge_snapshot TO paida_snapshot_reader; GRANT SELECT ON ALL TABLES IN SCHEMA judge_snapshot TO paida_snapshot_reader; ALTER ROLE paida_snapshot_reader SET default_transaction_read_only=on;"
+          snapshot_id=$(docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:19 \
+            psql -h 127.0.0.1 -U paida -d paida2_search_index -At -v ON_ERROR_STOP=1 \
+            -c "SELECT snapshot_id FROM judge_snapshot.snapshot_imports WHERE import_status='complete' ORDER BY completed_at DESC LIMIT 1")
+          [[ -n "$snapshot_id" ]] || { echo "No completed snapshot found in PostgreSQL." >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/snapshot"
+          source_snapshot_id=$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")
+          [[ "$source_snapshot_id" == "$snapshot_id" ]] || {
+            echo "::error::Imported dump snapshot ID ($source_snapshot_id) differs from restored database snapshot ID ($snapshot_id)."
+            exit 1
+          }
+          printf '%s\n' "$snapshot_id" > "$RUNNER_TEMP/snapshot/snapshot-id.txt"
+          echo "id=$snapshot_id" >> "$GITHUB_OUTPUT"
+          password=$(python3 tools/create_search_index_reader.py)
+          echo "::add-mask::$password"
+          echo "PAIDA_DATABASE_URL=postgresql://paida_search_index_reader:$password@127.0.0.1:5432/paida2_search_index" >> "$GITHUB_ENV"
+          PAIDA_DATABASE_URL="postgresql://paida_search_index_reader:$password@127.0.0.1:5432/paida2_search_index" python3 tools/verify_search_index_reader.py
+      - name: Find latest resumable Vespa checkpoint artifact
+        id: index-artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+        run: |
+          set -euo pipefail
+          prefix="paida2-main-index-checkpoint-${SNAPSHOT_ID}-"
+          item=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[]' \
+            | jq -sc --arg prefix "$prefix" 'map(select(.expired==false and (.name | startswith($prefix)))) | sort_by(.created_at) | last // empty')
+          if [[ -n "$item" ]]; then
+            echo "name=$(jq -r .name <<< "$item")" >> "$GITHUB_OUTPUT"
+            echo "run_id=$(jq -r .workflow_run.id <<< "$item")" >> "$GITHUB_OUTPUT"
+            echo "Resuming from checkpoint artifact $(jq -r .name <<< "$item")."
+          else
+            echo "No checkpoint artifact yet; trying the legacy cache."
+          fi
+      - name: Download resumable Vespa checkpoint artifact
+        if: steps.index-artifact.outputs.name != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.index-artifact.outputs.name }}
+          run-id: ${{ steps.index-artifact.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/paida2-checkpoint-restore
+      - name: Restore downloaded Vespa checkpoint files
+        if: steps.index-artifact.outputs.name != ''
+        run: |
+          set -euo pipefail
+          bash tools/index_checkpoint.sh unpack "$RUNNER_TEMP/paida2-checkpoint-restore/index-checkpoint.tar.zst"
+          rm -rf "$RUNNER_TEMP/paida2-checkpoint-restore"
+      - name: Restore reusable main search-index checkpoint
+        id: index-cache
+        if: steps.index-artifact.outputs.name == ''
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/paida2-main-index/vespa-var
+            ${{ runner.temp }}/index-state.json
+          key: ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/workflows/build-main-search-index.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-${{ hashFiles('deploy/vespa-main-search/**', 'tools/build_main_search_index.py', 'tools/build_host_pagerank.py', '.github/workflows/build-main-search-index.yml') }}-
+            ${{ runner.os }}-paida2-index-${{ steps.database.outputs.name }}-
+      - name: Require a compatible resumable Vespa checkpoint or explicit first-build approval
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          ALLOW_INITIAL_BUILD: ${{ inputs.allow_initial_build }}
+        run: |
+          set -euo pipefail
+          state_file="$RUNNER_TEMP/index-state.json"
+          vespa_dir="$RUNNER_TEMP/paida2-main-index/vespa-var"
+          has_state=false
+          has_vespa=false
+          [[ ! -s "$state_file" ]] || has_state=true
+          if [[ -d "$vespa_dir" ]] && find "$vespa_dir" -mindepth 1 -print -quit | grep -q .; then
+            has_vespa=true
+          fi
+
+          if [[ "$has_state" == false && "$has_vespa" == false ]]; then
+            if [[ "$ALLOW_INITIAL_BUILD" != "true" ]]; then
+              echo "::error::No resumable index checkpoint exists. For the one-time initial build, explicitly enable allow_initial_build; otherwise this workflow refuses to start from zero."
+              exit 1
+            fi
+            echo "Explicit first-build approval received for snapshot $SNAPSHOT_ID."
+            mkdir -p "$vespa_dir"
+          elif [[ "$has_state" == true && "$has_vespa" == true ]]; then
+            PYTHONPATH=tools python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+import build_main_search_index as builder
+
+state_path = Path(os.environ["RUNNER_TEMP"]) / "index-state.json"
+expected_snapshot = os.environ["SNAPSHOT_ID"]
+raw = json.loads(state_path.read_text(encoding="utf-8"))
+state = builder.read_state(state_path, expected_snapshot)
+pages = int(state.get("pages_processed", 0))
+images = int(state.get("images_processed", 0))
+videos = int(state.get("videos_processed", 0))
+total = pages + images + videos
+if total <= 0:
+    raise SystemExit(
+        "Restored checkpoint contains no confirmed indexed documents; "
+        "refusing to resume an empty or unconfirmed checkpoint."
+    )
+if pages > 0 and not state.get("pages_last_url"):
+    raise SystemExit("Checkpoint page progress is missing its resume cursor.")
+for kind, count in (("images", images), ("videos", videos)):
+    cursor = state.get(f"{kind}_last_key")
+    if count > 0 and not (isinstance(cursor, list) and len(cursor) == 2 and all(cursor)):
+        raise SystemExit(f"Checkpoint {kind} progress is missing its composite cursor.")
+print(
+    "Verified resumable checkpoint:",
+    f"snapshot_id={expected_snapshot}",
+    f"build_fingerprint={raw.get('build_fingerprint')}",
+    f"pages={pages}",
+    f"images={images}",
+    f"videos={videos}",
+    f"checkpoint_sequence={state.get('checkpoint_sequence', 'legacy')}",
+)
+PY
+          else
+            echo "::error::Checkpoint is incomplete: state file and Vespa data must either both exist or both be absent. Refusing to combine partial state with a fresh index."
+            exit 1
+          fi
+      - name: Check minimum runner resources before PageRank
+        run: |
+          set -euo pipefail
+          free -h
+          df -h / "$RUNNER_TEMP"
+          available_bytes=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -n 1 | tr -d ' ')
+          available_memory_kb=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)
+          minimum_disk=$((3 * 1024 * 1024 * 1024))
+          minimum_memory_kb=$((2 * 1024 * 1024))
+          if (( available_bytes < minimum_disk )); then
+            echo "Insufficient disk space before PageRank: available=$available_bytes required=$minimum_disk bytes." >&2
+            exit 1
+          fi
+          if (( available_memory_kb < minimum_memory_kb )); then
+            echo "Insufficient memory before PageRank: available=${available_memory_kb}KiB required=${minimum_memory_kb}KiB." >&2
+            exit 1
+          fi
+      - name: Restore reusable host PageRank projection
+        id: pagerank-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pagerank.json
+          key: ${{ runner.os }}-paida2-pagerank-${{ steps.database.outputs.name }}-${{ steps.snapshot.outputs.id }}-${{ hashFiles('tools/build_host_pagerank.py') }}
+      - name: Build or reuse local host PageRank projection
+        run: |
+          set -euo pipefail
+          pagerank_file="$RUNNER_TEMP/pagerank.json"
+          if [[ ! -s "$pagerank_file" ]]; then
+            python3 tools/build_host_pagerank.py \
+              --database-url "$PAIDA_DATABASE_URL" \
+              --output "$pagerank_file" \
+              --work-db "$RUNNER_TEMP/pagerank-work.sqlite"
+            rm -f "$RUNNER_TEMP/pagerank-work.sqlite"
+          else
+            echo "Reusing snapshot-scoped PageRank projection from Actions cache."
+          fi
+          EXPECTED_SNAPSHOT_ID="${{ steps.snapshot.outputs.id }}" python3 - "$pagerank_file" <<'PY'
+          import json,os,sys
+          data=json.load(open(sys.argv[1],encoding="utf-8"))
+          assert data.get("algorithm") == "host-pagerank-v1"
+          assert data.get("snapshot_id") == os.environ["EXPECTED_SNAPSHOT_ID"]
+          assert int(data.get("node_count",0)) > 0 and int(data.get("edge_count",0)) > 0
+          assert data.get("scores") and all(0.0 <= float(v) <= 1.0 for v in data["scores"].values())
+          print("PageRank verified:", {k:v for k,v in data.items() if k != "scores"})
+          PY
+      - name: Save host PageRank projection
+        if: steps.pagerank-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/pagerank.json
+          key: ${{ steps.pagerank-cache.outputs.cache-primary-key }}
+      - name: Check minimum runner resources before Vespa startup
+        run: |
+          set -euo pipefail
+          free -h
+          df -h / "$RUNNER_TEMP"
+          available_bytes=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -n 1 | tr -d ' ')
+          available_memory_kb=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)
+          minimum_disk=$((3 * 1024 * 1024 * 1024))
+          minimum_memory_kb=$((2 * 1024 * 1024))
+          if (( available_bytes < minimum_disk )); then
+            echo "Insufficient disk space before Vespa/indexing: available=$available_bytes required=$minimum_disk bytes." >&2
+            exit 1
+          fi
+          if (( available_memory_kb < minimum_memory_kb )); then
+            echo "Insufficient available memory before Vespa/indexing: available=${available_memory_kb}KiB required=${minimum_memory_kb}KiB." >&2
+            exit 1
+          fi
+      - name: Start Vespa and E5 inference
+        run: |
+          set -Eeuo pipefail
+          diagnostics() {
+            rc=$?
+            echo "::group::Container and runner diagnostics (exit $rc)"
+            free -h || true
+            df -h / "$RUNNER_TEMP" || true
+            docker ps -a --no-trunc || true
+            for name in paida2-main-vespa paida2-main-embeddings; do
+              echo "===== $name inspect ====="
+              docker inspect "$name" --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}} started={{.State.StartedAt}} finished={{.State.FinishedAt}}' 2>&1 || true
+              echo "===== $name logs ====="
+              docker logs --timestamps "$name" 2>&1 | tail -n 500 || true
+            done
+            echo "::endgroup::"
+            return "$rc"
+          }
+          trap diagnostics ERR
+          echo "Runner resources before service startup:"
+          free -h
+          df -h / "$RUNNER_TEMP"
+          index_store="$RUNNER_TEMP/paida2-main-index"
+          mkdir -p "$index_store/vespa-var" "$RUNNER_TEMP/embedding-cache"
+          echo "Using ephemeral standard-runner index state at $index_store"
+          # The Vespa container is ephemeral; its snapshot-scoped state is checkpointed in Actions cache.
+          sudo chown -R 1000:1000 "$index_store/vespa-var"
+          sudo chmod 0755 "$index_store/vespa-var"
+          docker run -d --name paida2-main-vespa --hostname vespa --privileged \
+            --ulimit nofile=65535:65535 -p 8080:8080 -p 19071:19071 \
+            -v "$index_store/vespa-var:/opt/vespa/var" vespaengine/vespa:8.763.13
+          docker run -d --name paida2-main-embeddings -p 8081:80 \
+            -v "$RUNNER_TEMP/embedding-cache:/data" \
+            ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
+            --model-id intfloat/multilingual-e5-small --max-client-batch-size 128
+          # Sample host and per-container CPU/RAM every 2 seconds. The embeddings
+          # container row isolates inference-service CPU from Vespa and PostgreSQL.
+          nohup bash -c 'while true; do
+            printf "===== %s =====\\n" "$(date -u +%FT%TZ)"
+            awk '/^cpu / {print "HOST_CPU_TICKS " $0}' /proc/stat
+            awk '/MemAvailable:/ {print "HOST_MEM_AVAILABLE " $2 " kB"}' /proc/meminfo
+            docker stats --no-stream --format "CONTAINER {{.Name}} CPU={{.CPUPerc}} MEM={{.MemUsage}} MEM_PCT={{.MemPerc}}" paida2-main-vespa paida2-main-embeddings 2>&1 || true
+            sleep 2
+          done' > "$RUNNER_TEMP/resource-monitor.log" 2>&1 < /dev/null &
+          echo $! > "$RUNNER_TEMP/resource-monitor.pid"
+          config=0; embed=0
+          # Vespa's serving endpoint does not become healthy until its application
+          # package is deployed. Wait only for configserver and E5 here; the next step
+          # deploys the application and then verifies serving health.
+          for attempt in $(seq 1 120); do
+            config=0; embed=0
+            curl -fsS --max-time 5 http://127.0.0.1:19071/state/v1/health >/dev/null && config=1 || true
+            curl -fsS --max-time 5 http://127.0.0.1:8081/health >/dev/null && embed=1 || true
+            if [[ "$config" == 1 && "$embed" == 1 ]]; then
+              echo "Vespa configserver and E5 embedding endpoints are healthy; serving will be checked after application deployment."
+              docker stats --no-stream paida2-main-vespa paida2-main-embeddings || true
+              trap - ERR
+              exit 0
+            fi
+            for name in paida2-main-vespa paida2-main-embeddings; do
+              state=$(docker inspect "$name" --format '{{.State.Status}}' 2>/dev/null || echo missing)
+              if [[ "$state" != "running" ]]; then
+                echo "Container $name entered state $state before becoming healthy."
+                docker logs --timestamps "$name" 2>&1 | tail -n 500 || true
+                docker inspect "$name" --format '{{json .State}}' || true
+                exit 1
+              fi
+            done
+            if (( attempt % 6 == 0 )); then
+              echo "Waiting for Vespa configserver and E5: attempt=$attempt/120 config=$config E5=$embed"
+              free -h
+            fi
+            sleep 10
+          done
+          echo "Timed out waiting for Vespa configserver/E5 endpoints after 20 minutes."
+          exit 1
+      - name: Deploy primary Paida2 Vespa application
+        run: |
+          set -euo pipefail
+          (cd deploy/vespa-main-search && zip -qr "$RUNNER_TEMP/app.zip" .)
+          deploy_status=$(curl --silent --show-error --retry 5 --retry-delay 5 \
+            -o "$RUNNER_TEMP/vespa-deploy-response.json" \
+            -w '%{http_code}' -X POST -H "Content-Type: application/zip" \
+            --data-binary @"$RUNNER_TEMP/app.zip" \
+            http://127.0.0.1:19071/application/v2/tenant/default/prepareandactivate)
+          echo "Vespa application deployment HTTP status: $deploy_status"
+          cat "$RUNNER_TEMP/vespa-deploy-response.json"
+          [[ "$deploy_status" =~ ^2 ]] || {
+            echo "Vespa rejected the primary search application package (HTTP $deploy_status)." >&2
+            exit 1
+          }
+          for attempt in $(seq 1 180); do
+            serving_status=$(curl --silent --show-error --max-time 5 \
+              -o "$RUNNER_TEMP/vespa-serving-health.json" \
+              -w '%{http_code}' http://127.0.0.1:8080/state/v1/health || true)
+            if [[ "$serving_status" == "200" ]]; then
+              echo "Vespa serving endpoint is healthy after application deployment."
+              cat "$RUNNER_TEMP/vespa-serving-health.json"
+              exit 0
+            fi
+            if (( attempt % 6 == 0 )); then
+              echo "Waiting for Vespa serving health: attempt=$attempt/180 HTTP=$serving_status"
+              docker logs --tail 80 paida2-main-vespa 2>&1 || true
+            fi
+            sleep 10
+          done
+          echo "Vespa serving endpoint did not become healthy after application deployment." >&2
+          cat "$RUNNER_TEMP/vespa-serving-health.json" 2>/dev/null || true
+          exit 1
+      - name: Build primary page, image and video search index
+        run: |
+          set -euo pipefail
+          # exec lets the runner's cancellation signal reach the builder itself.
+          exec python3 tools/build_main_search_index.py --database-url "$PAIDA_DATABASE_URL" \
+            --vespa-url "$PAIDA_VESPA_URL" --embedding-url "$PAIDA_EMBEDDING_URL" \
+            --state-file "$RUNNER_TEMP/index-state.json" \
+            --pagerank-file "$RUNNER_TEMP/pagerank.json" \
+            --output "$RUNNER_TEMP/snapshot/index-manifest.json"
+      - name: Assemble, validate and checksum the complete portable index bundle
+        id: final
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          SOURCE_ARTIFACT_NAME: ${{ steps.database.outputs.name }}
+          SOURCE_ARTIFACT_ID: ${{ steps.database.outputs.artifact_id }}
+          SOURCE_RUN_ID: ${{ steps.database.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          docker stop --time 180 paida2-main-vespa
+          snapshot="$RUNNER_TEMP/snapshot"
+          test -s "$snapshot/paida2-judge-snapshot.dump"
+          test -s "$snapshot/index-manifest.json"
+          test -s "$RUNNER_TEMP/index-state.json"
+          test -s "$RUNNER_TEMP/pagerank.json"
+          test -s "$snapshot/snapshot-id.txt"
+          [[ "$(cat "$snapshot/snapshot-id.txt")" == "$SNAPSHOT_ID" ]]
+          cp "$snapshot/paida2-judge-snapshot.dump" "$snapshot/source-dataset.dump"
+          cp "$RUNNER_TEMP/index-state.json" "$snapshot/index-state.json"
+          cp "$RUNNER_TEMP/pagerank.json" "$snapshot/pagerank.json"
+          (cd deploy/vespa-main-search && zip -qr "$snapshot/vespa-application.zip" .)
+          sudo tar --numeric-owner --zstd -cf "$snapshot/vespa-index.tar.zst" -C "$RUNNER_TEMP/paida2-main-index/vespa-var" .
+          sudo chown "$(id -u):$(id -g)" "$snapshot/vespa-index.tar.zst"
+          # Validate every portable archive before publishing.
+          docker run --rm -v "$snapshot:/snapshot:ro" postgres:19 pg_restore --list /snapshot/source-dataset.dump > "$RUNNER_TEMP/source-dump-contents.txt"
+          test -s "$RUNNER_TEMP/source-dump-contents.txt"
+          tar --zstd -tf "$snapshot/vespa-index.tar.zst" > "$RUNNER_TEMP/vespa-archive-contents.txt"
+          test -s "$RUNNER_TEMP/vespa-archive-contents.txt"
+          unzip -t "$snapshot/vespa-application.zip"
+          cat > "$snapshot/BUNDLE_README.md" <<'EOF'
+          # Paida2 main search-index bundle
+
+          This immutable bundle contains the imported PostgreSQL source dataset, the complete Vespa data directory, the exact Vespa application package, the host PageRank projection, the final builder checkpoint, manifests, provenance and SHA-256 checksums.
+
+          ## Identity and compatibility
+
+          The snapshot-id.txt file is canonical. It must match index-manifest.json, index-state.json, pagerank.json and bundle-metadata.json. Never mix files from different snapshot IDs or builder fingerprints.
+
+          ## Verify
+
+          Run sha256sum --check SHA256SUMS, python3 tools/verify_main_search_bundle.py ., tar --zstd -tf vespa-index.tar.zst, unzip -t vespa-application.zip, and pg_restore --list source-dataset.dump before restore.
+
+          ## Restore overview
+
+          1. Create a PostgreSQL database and restore source-dataset.dump with pg_restore --exit-on-error --no-owner --no-acl.
+          2. Start the Vespa image version recorded in index-manifest.json, mount the extracted vespa-index.tar.zst contents at /opt/vespa/var, and allow Vespa to recover its transaction log.
+          3. Deploy vespa-application.zip through the Vespa configserver prepare/activate endpoint.
+          4. Check Vespa config and serving health, then compare live document counts with the manifest before enabling search traffic.
+          5. Keep index-state.json and pagerank.json with this snapshot for audit and future compatible continuation; never resume with a different snapshot or fingerprint.
+
+          The bundle is a self-contained data and application handoff; it does not contain runtime secrets, user accounts, or embedding inference model weights. The runtime must provide the configured multilingual E5-small embedding service for query embeddings.
+          EOF
+          jq -n --arg snapshot_id "$SNAPSHOT_ID" \
+            --arg source_artifact_name "$SOURCE_ARTIFACT_NAME" \
+            --arg source_artifact_id "$SOURCE_ARTIFACT_ID" \
+            --arg source_run_id "$SOURCE_RUN_ID" \
+            --arg commit_sha "$GITHUB_SHA" \
+            --arg workflow_run_id "$GITHUB_RUN_ID" \
+            --arg workflow_attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg created_at_utc "$(date -u +%FT%TZ)" \
+            --arg vespa_image "vespaengine/vespa:8.763.13" \
+            '{snapshot_id:$snapshot_id,source:{artifact_name:$source_artifact_name,artifact_id:$source_artifact_id,run_id:$source_run_id},build:{commit_sha:$commit_sha,workflow_run_id:$workflow_run_id,workflow_attempt:$workflow_attempt,created_at_utc:$created_at_utc,vespa_image:$vespa_image}}' \
+            > "$snapshot/bundle-metadata.json"
+          cd "$snapshot"
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' | sort -z | xargs -0 sha256sum > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          python3 "$GITHUB_WORKSPACE/tools/verify_main_search_bundle.py" "$snapshot"
+          snapshot_id=$(cat snapshot-id.txt)
+          echo "id=$snapshot_id" >> "$GITHUB_OUTPUT"
+      - name: Publish the complete immutable main search-index bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-main-search-index-${{ steps.final.outputs.id }}
+          path: |
+            ${{ runner.temp }}/snapshot/**
+            !${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - name: Download and independently verify the published bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: paida2-main-search-index-${{ steps.final.outputs.id }}
+          path: ${{ runner.temp }}/published-bundle-verification
+      - name: Verify published bundle contents and archive readability
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/published-bundle-verification"
+          sha256sum --check "$bundle/SHA256SUMS"
+          python3 tools/verify_main_search_bundle.py "$bundle"
+          tar --zstd -tf "$bundle/vespa-index.tar.zst" >/dev/null
+          unzip -t "$bundle/vespa-application.zip"
+          docker run --rm -v "$bundle:/bundle:ro" postgres:19 pg_restore --list /bundle/source-dataset.dump >/dev/null
+          echo "Published artifact was downloaded and independently verified."
+      - name: Collect failure diagnostics
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set +e
+          if [[ "$JOB_STATUS" == "success" ]]; then
+            echo "Job succeeded; failure diagnostics are not needed."
+            exit 0
+          fi
+          out="$RUNNER_TEMP/paida2-failure-diagnostics"
+          mkdir -p "$out/container-logs"
+          {
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "run_attempt=$GITHUB_RUN_ATTEMPT"
+            echo "event=$GITHUB_EVENT_NAME"
+            echo "ref=$GITHUB_REF"
+            echo "sha=$GITHUB_SHA"
+            echo "job_status=$JOB_STATUS"
+            echo "captured_at=$(date -u +%FT%TZ)"
+          } > "$out/run-metadata.txt"
+          free -h > "$out/memory.txt" 2>&1
+          df -h > "$out/disk.txt" 2>&1
+          uname -a > "$out/runner.txt" 2>&1
+          (docker version; docker info) > "$out/docker-info.txt" 2>&1
+          docker ps -a --no-trunc > "$out/docker-ps.txt" 2>&1
+          docker stats --no-stream > "$out/docker-stats.txt" 2>&1
+          for name in paida2-main-vespa paida2-main-embeddings; do
+            docker inspect "$name" --format 'name={{.Name}} status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}} started={{.State.StartedAt}} finished={{.State.FinishedAt}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' > "$out/$name-inspect.txt" 2>&1
+            docker logs --timestamps --details --tail 3000 "$name" > "$out/container-logs/$name.log" 2>&1
+          done
+          for endpoint in 'vespa-config|http://127.0.0.1:19071/state/v1/health' 'vespa-serving|http://127.0.0.1:8080/state/v1/health' 'e5|http://127.0.0.1:8081/health'; do
+            label="${endpoint%%|*}"; url="${endpoint#*|}"
+            curl -sS --max-time 10 -D "$out/$label-headers.txt" -o "$out/$label-body.txt" -w 'http_code=%{http_code}\ntime_total=%{time_total}\n' "$url" > "$out/$label-curl.txt" 2>&1 || true
+          done
+          cp "$RUNNER_TEMP/resource-monitor.log" "$out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/vespa-deploy-response.json" "$out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/vespa-serving-health.json" "$out/" 2>/dev/null || true
+          (journalctl -u docker --no-pager -n 1000 || true) > "$out/docker-journal.txt" 2>&1
+          (dmesg -T 2>/dev/null | tail -n 1000 || true) > "$out/kernel-messages.txt"
+          if [[ -d "$RUNNER_TEMP/snapshot" ]]; then
+            find "$RUNNER_TEMP/snapshot" -maxdepth 2 -type f -printf '%p %s bytes\n' > "$out/snapshot-files.txt" 2>&1
+            for f in index-manifest.json snapshot-id.txt; do
+              [[ ! -f "$RUNNER_TEMP/snapshot/$f" ]] || cp "$RUNNER_TEMP/snapshot/$f" "$out/"
+            done
+            cp "$RUNNER_TEMP/index-state.json" "$out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/pagerank.json" "$out/" 2>/dev/null || true
+          fi
+          echo "Failure diagnostics collected at $out"
+      - name: Upload failure diagnostics
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-main-search-index-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/paida2-failure-diagnostics/
+          if-no-files-found: warn
+          compression-level: 6
+          retention-days: 14
+      - name: Stop temporary database and inference services
+        id: cleanup
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/resource-monitor.pid" ]]; then kill "$(cat "$RUNNER_TEMP/resource-monitor.pid")" 2>/dev/null || true; fi
+          docker stop --time 120 paida2-main-postgres >/dev/null 2>&1 || true
+          pg_state=$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' paida2-main-postgres 2>/dev/null || echo missing)
+          if [[ "$pg_state" == "exited 0 false" ]]; then echo "pg_clean=true" >> "$GITHUB_OUTPUT"; else echo "pg_clean=false" >> "$GITHUB_OUTPUT"; fi
+          docker stop --time 180 paida2-main-vespa >/dev/null 2>&1 || true
+          vespa_state=$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' paida2-main-vespa 2>/dev/null || echo missing)
+          if [[ "$vespa_state" == "exited 0 false" ]]; then
+            echo "vespa_clean=true" >> "$GITHUB_OUTPUT"
+            sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/paida2-main-index/vespa-var" 2>/dev/null || true
+          else
+            echo "vespa_clean=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ "$pg_state" == "exited 0 false" ]]; then
+            sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/postgres-data" 2>/dev/null || true
+          fi
+          docker rm -f paida2-main-postgres paida2-main-embeddings paida2-main-vespa >/dev/null 2>&1 || true
+      - name: Measure reusable Vespa checkpoint size
+        if: always()
+        id: index-checkpoint
+        run: |
+          set -euo pipefail
+          # Vespa replays its transaction log, so save even after an unclean stop.
+          if [[ -d "$RUNNER_TEMP/paida2-main-index/vespa-var" && -s "$RUNNER_TEMP/index-state.json" ]]; then
+            echo "cacheable=true" >> "$GITHUB_OUTPUT"
+            echo "Checkpoint state: $(cat "$RUNNER_TEMP/index-state.json")"
+          else
+            echo "cacheable=false" >> "$GITHUB_OUTPUT"
+            echo "No confirmed batch yet; nothing to save."
+          fi
+      - name: Pack resumable Vespa checkpoint
+        id: index-pack
+        if: ${{ always() && steps.index-checkpoint.outputs.cacheable == 'true' && (cancelled() || failure()) }}
+        run: bash tools/index_checkpoint.sh pack
+      - name: Upload resumable Vespa checkpoint after cancellation or failure
+        if: ${{ always() && steps.index-pack.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-main-index-checkpoint-${{ steps.snapshot.outputs.id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/index-checkpoint.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - name: Summarize CPU resource telemetry
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/paida2-resource-telemetry"
+          mkdir -p "$out"
+          log="$RUNNER_TEMP/resource-monitor.log"
+          if [[ -s "$log" ]]; then
+            cp "$log" "$out/resource-monitor.log"
+            awk '
+              /^HOST_CPU_TICKS / {
+                total=0
+                for (i=3; i<=10; i++) total += $i
+                idle=$6+$7
+                if (seen && total>prev_total) {
+                  pct=100*(total-prev_total-(idle-prev_idle))/(total-prev_total)
+                  host_sum+=pct
+                  if (host_n==0 || pct>host_peak) host_peak=pct
+                  host_n++
+                }
+                prev_total=total
+                prev_idle=idle
+                seen=1
+              }
+              /^CONTAINER paida2-main-embeddings / {
+                for (i=3; i<=NF; i++) if ($i ~ /^CPU=/) {
+                  value=$i
+                  sub(/^CPU=/,"",value)
+                  sub(/%$/,"",value)
+                  if (value ~ /^[0-9]+([.][0-9]+)?$/) {
+                    value+=0
+                    embed_sum+=value
+                    if (embed_n==0 || value>embed_peak) embed_peak=value
+                    embed_n++
+                  }
+                }
+              }
+              END {
+                printf "host_cpu_average_percent=%.2f\nhost_cpu_peak_percent=%.2f\nhost_cpu_intervals=%d\n", host_n?host_sum/host_n:0, host_peak, host_n
+                printf "embedding_cpu_average_percent=%.2f\nembedding_cpu_peak_percent=%.2f\nembedding_cpu_samples=%d\n", embed_n?embed_sum/embed_n:0, embed_peak, embed_n
+              }
+            ' "$out/resource-monitor.log" > "$out/summary.txt"
+          else
+            echo "No resource-monitor samples were captured." > "$out/summary.txt"
+          fi
+          {
+            echo "### CPU resource telemetry"
+            echo
+            echo 'CPU values are sampled approximately every 2 seconds.'
+            echo
+            echo '~~~text'
+            cat "$out/summary.txt"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload CPU resource telemetry
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-cpu-resource-telemetry-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/paida2-resource-telemetry/
+          if-no-files-found: warn
+          compression-level: 6
+          retention-days: 30
+      - name: Measure reusable PostgreSQL checkpoint size
+        if: always()
+        id: pg-checkpoint
+        run: |
+          set -euo pipefail
+          size=0
+          if [[ -d "$RUNNER_TEMP/postgres-data" ]]; then size=$(du -sb "$RUNNER_TEMP/postgres-data" | awk '{print $1+0}'); fi
+          echo "PostgreSQL checkpoint: size=$size clean=${{ steps.cleanup.outputs.pg_clean }}"
+          if [[ "${{ steps.cleanup.outputs.pg_clean }}" == "true" ]] && (( size > 0 && size <= 6442450944 )) && [[ -s "$RUNNER_TEMP/postgres-data/19/docker/PG_VERSION" ]]; then
+            echo "cacheable=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "cacheable=false" >> "$GITHUB_OUTPUT"
+            echo "PostgreSQL cache skipped: checkpoint is absent or larger than 6 GiB."
+          fi
+      - name: Save reusable PostgreSQL snapshot state
+        if: always() && steps.pg-checkpoint.outputs.cacheable == 'true' && steps.snapshot.outputs.id != ''
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/postgres-data
+          key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.name }}-${{ github.run_id }}-${{ github.run_attempt }}
