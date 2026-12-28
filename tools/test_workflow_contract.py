@@ -23,7 +23,7 @@ def workflow_triggers(path):
 
 class WorkflowSafetyContractTests(unittest.TestCase):
     def test_primary_search_index_build_is_manual_only(self):
-        path = ROOT / ".github/workflows/paida2-main-index.yml"
+        path = ROOT / ".github/workflows/paida2-search-index.yml"
         triggers = workflow_triggers(path)
         self.assertEqual(triggers, {"workflow_dispatch"})
         workflow = path.read_text(encoding="utf-8") + "\n" + "\n".join(
@@ -174,7 +174,7 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("tools.test_tei_log_parser", workflow)
 
 
-    def test_embedding_benchmark_tei_parser_is_covered_by_ci(self):
+    def test_embedding_benchmark_tei_server_timings_are_covered_by_ci(self):
         benchmark = (ROOT / "tools/benchmark_embedding_workers.py").read_text(encoding="utf-8")
         parser = (ROOT / "tools/tei_log_parser.py").read_text(encoding="utf-8")
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
