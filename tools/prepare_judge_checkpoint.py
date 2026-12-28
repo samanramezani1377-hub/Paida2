@@ -65,6 +65,21 @@ def main() -> None:
     sidecar = root / "snapshot/source-dataset.sha256"
     if not sidecar.is_file() or sidecar.read_text().split()[0] != source_sha:
         raise SystemExit("checkpoint source checksum sidecar mismatch")
+    sums = root / "snapshot/SHA256SUMS"
+    if not sums.is_file():
+        raise SystemExit("checkpoint SHA256SUMS is missing")
+    checked = 0
+    for line in sums.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        expected, filename = line.split(None, 1)
+        filename = filename.lstrip("* ")
+        target = (root / "snapshot" / filename).resolve()
+        if target.parent != (root / "snapshot").resolve() or not target.is_file() or sha256(target) != expected:
+            raise SystemExit("checkpoint file checksum failed: " + filename)
+        checked += 1
+    if checked < 7:
+        raise SystemExit("checkpoint checksum manifest is incomplete")
     # Ensure this exact application package defines every Judge profile before allowing evaluation.
     required_profiles = {
         "bm25_only", "bm25_pagerank", "hybrid_no_pagerank",
