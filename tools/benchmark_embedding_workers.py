@@ -22,6 +22,8 @@ from pathlib import Path
 
 import requests
 
+from tei_log_parser import parse_server_timings
+
 
 def percentile(values: list[float], fraction: float) -> float:
     if not values:
@@ -50,42 +52,6 @@ def docker_sample(container: str) -> tuple[float, int, float] | None:
         return float(cpu.rstrip("%")), memory_bytes(used), float(mem_pct.rstrip("%"))
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):
         return None
-
-
-def parse_server_timings(container: str, since: str) -> tuple[list[float], list[float], str]:
-    try:
-        result = subprocess.run(
-            ["docker", "logs", "--since", since, "--tail", "20000", container],
-            check=True, capture_output=True, text=True, timeout=20,
-        )
-        raw = result.stdout + result.stderr
-    except (OSError, subprocess.SubprocessError) as exc:
-        return [], [], f"docker_logs_unavailable: {exc}"
-    queue_values: list[float] = []
-    inference_values: list[float] = []
-    for line in raw.splitlines():
-        try:
-            item = json.loads(line)
-        except json.JSONDecodeError:
-            item = None
-        found_structured_timing = False
-        if isinstance(item, dict):
-            fields = item.get("fields", item)
-            if isinstance(fields, dict):
-                for key, target in (("queue_time", queue_values), ("inference_time", inference_values)):
-                    value = fields.get(key)
-                    if value is not None:
-                        match = re.search(r"[0-9]+(?:[.][0-9]+)?", str(value))
-                        if match:
-                            target.append(float(match.group(0)))
-                            found_structured_timing = True
-        if found_structured_timing:
-            continue
-        for key, target in (("queue_time", queue_values), ("inference_time", inference_values)):
-            match = re.search(rf"{key}[\\\":= ]+([0-9]+(?:[.][0-9]+)?)", line, re.IGNORECASE)
-            if match:
-                target.append(float(match.group(1)))
-    return queue_values, inference_values, raw[-50000:]
 
 
 def metrics_snapshot(endpoint: str) -> str:
