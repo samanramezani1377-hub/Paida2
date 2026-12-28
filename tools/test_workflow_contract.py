@@ -165,6 +165,15 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertNotIn("workflow_run", triggers)
 
 
+    def test_embedding_benchmark_tei_parser_is_covered_by_ci(self):
+        benchmark = (ROOT / "tools/benchmark_embedding_workers.py").read_text(encoding="utf-8")
+        parser = (ROOT / "tools/tei_log_parser.py").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("parse_server_timings", benchmark)
+        self.assertIn("ANSI_ESCAPE", parser)
+        self.assertIn("tools.test_tei_log_parser", workflow)
+
+
 if __name__ == "__main__":
     unittest.main()
 ", workflow)
