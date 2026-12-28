@@ -5,16 +5,6 @@ name: Judge
 on:
   workflow_dispatch:
     inputs:
-      runner_label:
-        description: "Self-hosted Linux x64 runner label with enough RAM and SSD"
-        required: true
-        default: paida-large-disk
-        type: string
-      snapshot_store:
-        description: "Persistent directory containing imported snapshot versions"
-        required: true
-        default: /srv/paida2/main-search-indexes
-        type: string
       snapshot_id:
         description: "Optional exact imported snapshot ID; blank uses current/latest"
         required: false
@@ -32,7 +22,7 @@ concurrency:
 jobs:
   judge:
     name: Judge search quality (parallel retrieval, automatic relevance and ranking ablations)
-    runs-on: ${{ inputs.runner_label }}
+    runs-on: ubuntu-latest
     timeout-minutes: 350
     services:
       postgres:
@@ -53,8 +43,8 @@ jobs:
       PAIDA_DATABASE_URL: postgresql://paida:paida_judge_temp_only@127.0.0.1:5432/paida2_judge
       PAIDA_VESPA_URL: http://127.0.0.1:8080
       PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
-      SNAPSHOT_STORE: ${{ inputs.snapshot_store }}
-      HF_HOME: ${{ inputs.snapshot_store }}/huggingface-cache
+      SNAPSHOT_STORE: ${{ runner.temp }}/paida2-snapshot-store
+      HF_HOME: ${{ runner.temp }}/paida2-snapshot-store/huggingface-cache
 
     steps:
       - name: Checkout Paida2
@@ -232,7 +222,7 @@ jobs:
           OMP_NUM_THREADS: "1"
           MKL_NUM_THREADS: "1"
           OPENBLAS_NUM_THREADS: "1"
-          JUDGE_SCORE_CACHE: ${{ inputs.snapshot_store }}/judge-cache/${{ steps.files.outputs.id }}/scores.json
+          JUDGE_SCORE_CACHE: ${{ runner.temp }}/paida2-snapshot-store/judge-cache/${{ steps.files.outputs.id }}/scores.json
         run: |
           set -euo pipefail
           python3 tools/judge.py
