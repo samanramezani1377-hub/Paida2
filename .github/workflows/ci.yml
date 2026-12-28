@@ -207,6 +207,7 @@ jobs:
                   f"{fmt(row.get('tei_server_inference_p95_seconds'))}s | "
                   f"{row['client_queue_wait_p95_seconds']:.4f}s | "
                   f"{fmt(cpu_avg)}/{fmt(cpu_peak)}% | {ram_text} |"
+              )
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as handle:
               handle.write(chr(10).join(lines))
           PY
