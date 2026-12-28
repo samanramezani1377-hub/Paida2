@@ -124,7 +124,7 @@ jobs:
                   and .workflow_run.head_branch == "main"
               )
             ]
-            | sort_by(.created_at, .id)
+            | sort_by([.created_at, .id])
             | last // empty
           ' <<< "$artifacts")
 
