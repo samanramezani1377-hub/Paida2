@@ -34,8 +34,8 @@ class AutomaticMetricTests(unittest.TestCase):
     def test_aggregate_reports_empty_query_count(self):
         result = aggregate([{
             "ndcg_at_10": 0.5, "mrr_at_10": 0.25, "precision_at_10": 0.2,
-            "recall_at_50_candidate_pool": 0.4, "hits": [],
-            "relevant_in_top_10": 0, "relevant_in_top_50": 0, "retrieval_ms": 10,
+            "recall_at_10_candidate_pool": 0.4, "hits": [],
+            "relevant_in_top_10": 0, "relevant_in_top_k": 0, "retrieval_ms": 10,
         }])
         self.assertEqual(result["no_result_queries"], 1)
         self.assertEqual(result["ndcg_at_10"], 0.5)

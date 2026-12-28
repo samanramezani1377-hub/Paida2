@@ -15,8 +15,11 @@ from pathlib import Path
 from judge_text import index_text
 
 DIMENSION = 384
-TOP = 50
-QUERY_WORKERS = 12
+TOP = 10  # only the first ten results of each variant are judged and reported
+CAP_POOL = 50  # the site cap needs a deeper hybrid_full list to still fill ten places
+QUERY_WORKERS = 4  # one per core; more only makes summary reads time out
+ATTEMPTS = 4
+MAX_FAILED_SHARE = 0.02
 EMBED_WORKERS = 4
 EMBED_BATCH = 32
 EXCERPT_WORKERS = 4
@@ -33,6 +36,13 @@ VESPA_VARIANTS = (
 )
 SITE_CAP = 2
 VARIANTS = VESPA_VARIANTS + ("hybrid_full_site_cap2",)
+SIGNAL_FIELDS = (
+    "pagerank", "spam_rank_factor", "quality", "page_spam", "site_spam", "site_quality",
+    "site_trust", "site_distrust", "trusted", "inbound_sites", "authority",
+)
+# Never ask for body text or vectors: large summaries are what time out.
+SUMMARY_FIELDS = ",".join(("url", "site_host", "title_display", "description_display")
+                          + SIGNAL_FIELDS)
 _thread_local = threading.local()
 
 
@@ -98,9 +108,9 @@ def embed_batch(endpoint, rows):
 def search_variant(endpoint, query, vector, variant):
     lexical = variant.startswith("bm25")
     yql = (
-        'select * from paida where doc_type contains "page" AND userInput(@query)'
+        f'select {SUMMARY_FIELDS} from paida where doc_type contains "page" AND userInput(@query)'
         if lexical else
-        'select * from paida where doc_type contains "page" AND '
+        f'select {SUMMARY_FIELDS} from paida where doc_type contains "page" AND '
         '(userInput(@query) OR ({targetHits: 200}nearestNeighbor(embedding,q_embedding)))'
     )
     body = {
@@ -108,7 +118,7 @@ def search_variant(endpoint, query, vector, variant):
         "query": index_text(query),
         "ranking": variant,
         "language": "fa",
-        "hits": TOP,
+        "hits": CAP_POOL if variant == "hybrid_full" else TOP,
         "offset": 0,
         # Vespa's 0.5 s default is meant for serving. An evaluation on a small
         # runner must wait for full results instead of failing or degrading.
@@ -117,13 +127,20 @@ def search_variant(endpoint, query, vector, variant):
     }
     if not lexical:
         body["input.query(q_embedding)"] = vector
-    started = time.monotonic()
-    response = session().post(f"{endpoint.rstrip('/')}/search/", json=body, timeout=180)
-    response.raise_for_status()
-    payload = response.json()
-    root = payload.get("root", {})
-    if root.get("errors"):
-        raise RuntimeError(f"Vespa query error for {variant}: {root['errors']}")
+    for attempt in range(1, ATTEMPTS + 1):
+        started = time.monotonic()
+        try:
+            response = session().post(f"{endpoint.rstrip('/')}/search/", json=body, timeout=180)
+            response.raise_for_status()
+            root = response.json().get("root", {})
+            if root.get("errors"):
+                raise RuntimeError(f"Vespa query error for {variant}: {root['errors']}")
+            break
+        except Exception:
+            # A cold index times out on first reads and succeeds once pages are cached.
+            if attempt == ATTEMPTS:
+                raise
+            time.sleep(5 * attempt)
     hits = []
     for child in root.get("children", [])[:TOP]:
         fields = child.get("fields", {})
@@ -137,11 +154,7 @@ def search_variant(endpoint, query, vector, variant):
             "description": fields.get("description_display", ""),
             "vespa_score": float(child.get("relevance", 0.0)),
             "signals": {
-                key: fields.get(key) for key in (
-                    "pagerank", "spam_rank_factor", "quality", "page_spam",
-                    "site_spam", "site_quality", "site_trust", "site_distrust",
-                    "trusted", "inbound_sites", "authority",
-                ) if key in fields
+                key: fields.get(key) for key in SIGNAL_FIELDS if key in fields
             },
         })
     return hits, (time.monotonic() - started) * 1000
@@ -329,14 +342,22 @@ def main():
                         print(f"retrieved {completed}/{len(missing_rows)} missing queries",
                               flush=True)
             retrieval_seconds = time.monotonic() - retrieval_started
-            if failures:
+            if len(failures) > max(5, int(len(queries) * MAX_FAILED_SHARE)):
                 raise RuntimeError(
                     f"{len(failures)} query retrievals failed; successful work checkpointed. "
                     + json.dumps(failures[:10], ensure_ascii=False)
                 )
 
+        skipped = [query["query"] for query in queries if query["query"] not in results]
+        if len(skipped) == len(queries):
+            raise RuntimeError("every query retrieval failed: " + json.dumps(failures[:5], ensure_ascii=False))
+        if skipped:
+            print(f"::warning::{len(skipped)} queries were left out after retries: "
+                  + ", ".join(skipped[:10]), flush=True)
         rows = []
         for query in queries:
+            if query["query"] not in results:
+                continue
             item = results[query["query"]]
             rows.append({
                 "category": query["category"], "query": query["query"],
@@ -367,7 +388,8 @@ def main():
             "row_counts": snapshot[2],
             "source_summary": snapshot[3],
             "completed_at": snapshot[4].isoformat() if snapshot[4] else None,
-            "query_count": len(queries),
+            "query_count": len(rows),
+            "skipped_queries": skipped,
             "variants": list(VARIANTS),
             "index_manifest_sha256": manifest_hash,
             "index_build_fingerprint": manifest.get("index_build_fingerprint"),
@@ -407,7 +429,7 @@ def main():
         "snapshot_id": snapshot_id, "query_hash": query_hash,
         "variants": list(VARIANTS), "top_k": TOP,
         "index_manifest_sha256": manifest_hash,
-        "retrieval_complete": True, "results": results, "failures": [],
+        "retrieval_complete": not skipped, "results": results, "failures": [],
     })
     total = sum(len(row["variants"][name]["hits"]) for row in rows for name in VARIANTS)
     print(f"saved {len(rows)} queries, {total} result candidates, snapshot={snapshot_id}")
@@ -422,6 +444,8 @@ def retrieve_one(vespa_url, row, vector):
     diverse, host_counts = [], {}
     for hit in variants["hybrid_full"]["hits"]:
         host = (hit.get("host") or "").lower().removeprefix("www.")
+        if len(diverse) == TOP:
+            break
         if host_counts.get(host, 0) >= SITE_CAP:
             continue
         host_counts[host] = host_counts.get(host, 0) + 1
@@ -431,6 +455,7 @@ def retrieve_one(vespa_url, row, vector):
         "retrieval_ms": variants["hybrid_full"]["retrieval_ms"],
         "postprocess": {"per_host_limit": SITE_CAP, "source_variant": "hybrid_full"},
     }
+    variants["hybrid_full"]["hits"] = variants["hybrid_full"]["hits"][:TOP]
     return {"variants": variants, "retrieval_ms": round((time.monotonic() - started) * 1000, 2)}
 
 

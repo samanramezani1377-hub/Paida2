@@ -85,3 +85,29 @@ if empty:
     raise SystemExit(f"Judge retrieval returned nothing for: {empty}")
 print(f"Judge retrieval passed for {len(rows)} queries")
 PY
+
+# Run the evaluator on those results. A pre-filled score cache stands in for the
+# multi-gigabyte model, so this checks pairing, metrics and report writing.
+repo="$PWD"
+(
+  cd "$RUNNER_TEMP"
+  PYTHONPATH="$repo/tools" python3 - <<'PY'
+import json
+from pathlib import Path
+import judge
+rows = json.loads(Path("report/results.json").read_text(encoding="utf-8"))
+excerpts = json.loads(Path("report/excerpts.json").read_text(encoding="utf-8"))
+cache = {}
+for row in rows:
+    for variant in judge.VARIANTS:
+        for hit in row["variants"][variant]["hits"]:
+            hit["excerpt"] = excerpts.get(hit["url"], "")
+            for passage in judge.passages(hit):
+                cache[judge.key(row["query"], passage)] = 0.6
+Path("judged").mkdir(exist_ok=True)
+Path("judged/scores.json").write_text(json.dumps(cache), encoding="utf-8")
+PY
+  python3 "$repo/tools/judge.py" >/dev/null
+  test -s judged/summary.md && test -s judged/metrics.json
+)
+echo "Judge evaluation passed"

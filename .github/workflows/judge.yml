@@ -236,6 +236,7 @@ jobs:
           key: paida2-judge-${{ runner.os }}-${{ steps.files.outputs.id }}-${{ hashFiles('queries/judge.tsv', 'tools/judge.py', 'tools/judge_search.py', 'tools/judge_text.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             paida2-judge-${{ runner.os }}-${{ steps.files.outputs.id }}-${{ hashFiles('queries/judge.tsv', 'tools/judge.py', 'tools/judge_search.py', 'tools/judge_text.py') }}-
+            paida2-judge-${{ runner.os }}-${{ steps.files.outputs.id }}-
 
       - name: Prepare restored CrossEncoder score cache
         run: |
@@ -265,6 +266,9 @@ jobs:
             --checkpoint "$SNAPSHOT_STORE/judge-cache/$EXPECTED_SNAPSHOT_ID/retrieval-checkpoint.json" \
             --excerpt-cache "$SNAPSHOT_STORE/judge-cache/$EXPECTED_SNAPSHOT_ID/excerpts.json" \
             --queries queries/judge.tsv
+
+      - name: Free CPU and memory for scoring
+        run: docker stop paida2-judge-vespa paida2-judge-embeddings
 
       - name: Judge every candidate and generate complete metrics
         env:

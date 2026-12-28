@@ -193,17 +193,22 @@ VARIANTS = (
     "hybrid_full_no_quality", "hybrid_full_no_trust",
     "hybrid_full_no_authority", "hybrid_full", "hybrid_full_site_cap2",
 )
-TOP_K = 50
+TOP_K = 10
 METRIC_K = 10
 
 
 def passages(hit):
     title = hit.get("title", "")
-    return title, "\n".join((title, hit.get("description", ""), hit.get("excerpt", "")))
+    return ("\n".join((title, hit.get("description", ""), hit.get("excerpt", ""))),)
 
 
 def key(query, text):
     return hashlib.sha1("\0".join((MODEL, query, text)).encode("utf-8")).hexdigest()
+
+
+def cpu_workers():
+    """One single-threaded model process per core."""
+    return max(1, min(4, os.cpu_count() or 1))
 
 
 def score_all(results):
@@ -229,7 +234,7 @@ def score_all(results):
                     cache_key = key(row["query"], passage)
                     wanted[cache_key] = (row["query"], passage)
     todo = [item for item in wanted if item not in cache]
-    workers = max(2, min(4, (os.cpu_count() or 4) // 2))
+    workers = cpu_workers()
     print(f"Judge pairs={len(wanted)} cached={len(wanted)-len(todo)} pending={len(todo)} workers={workers}",
           flush=True)
 
@@ -302,7 +307,7 @@ def query_variant_metrics(row, variant, scores, union_relevant):
     top10 = ranked[:METRIC_K]
     first = next((i for i, (_, score, _) in enumerate(top10, 1) if score >= RELEVANT), None)
     relevant10 = sum(score >= RELEVANT for _, score, _ in top10)
-    relevant50 = sum(score >= RELEVANT for _, score, _ in ranked[:TOP_K])
+    relevant_pool_hits = sum(score >= RELEVANT for _, score, _ in ranked[:TOP_K])
     ideal = sorted((grade_value for _, grade_value in union_relevant), reverse=True)[:METRIC_K]
     actual = [grade_value for _, _, grade_value in top10]
     ideal_dcg = dcg(ideal)
@@ -311,8 +316,8 @@ def query_variant_metrics(row, variant, scores, union_relevant):
         "precision_at_10": relevant10 / METRIC_K,
         "mrr_at_10": 1 / first if first else 0.0,
         "ndcg_at_10": dcg(actual) / ideal_dcg if ideal_dcg else 0.0,
-        "recall_at_50_candidate_pool": relevant50 / max(len(union_relevant), 1),
-        "relevant_in_top_10": relevant10, "relevant_in_top_50": relevant50,
+        "recall_at_10_candidate_pool": relevant_pool_hits / max(len(union_relevant), 1),
+        "relevant_in_top_10": relevant10, "relevant_in_top_k": relevant_pool_hits,
         "retrieval_ms": row["variants"][variant]["retrieval_ms"],
     }
 
@@ -348,11 +353,11 @@ def aggregate(rows):
     return {
         "queries": n, "ndcg_at_10": avg("ndcg_at_10"),
         "mrr_at_10": avg("mrr_at_10"), "precision_at_10": avg("precision_at_10"),
-        "recall_at_50_candidate_pool": avg("recall_at_50_candidate_pool"),
+        "recall_at_10_candidate_pool": avg("recall_at_10_candidate_pool"),
         "no_result_queries": sum(not row["hits"] for row in rows),
         "no_relevant_top10": sum(row["relevant_in_top_10"] == 0 for row in rows),
         "relevant_top10_total": sum(row["relevant_in_top_10"] for row in rows),
-        "relevant_top50_total": sum(row["relevant_in_top_50"] for row in rows),
+        "relevant_top_k_total": sum(row["relevant_in_top_k"] for row in rows),
         "mean_retrieval_ms": avg("retrieval_ms"),
     }
 
@@ -401,9 +406,9 @@ def main():
             "comparison": label, "from": before, "to": after,
             "delta_ndcg_at_10": round(overall[after]["ndcg_at_10"] - overall[before]["ndcg_at_10"], 5),
             "delta_mrr_at_10": round(overall[after]["mrr_at_10"] - overall[before]["mrr_at_10"], 5),
-            "delta_recall_at_50_candidate_pool": round(
-                overall[after]["recall_at_50_candidate_pool"] -
-                overall[before]["recall_at_50_candidate_pool"], 5),
+            "delta_recall_at_10_candidate_pool": round(
+                overall[after]["recall_at_10_candidate_pool"] -
+                overall[before]["recall_at_10_candidate_pool"], 5),
         })
 
     details = []
@@ -441,46 +446,46 @@ def main():
     lines = [
         f"# Paida2 Judge — snapshot {snapshot.get('snapshot_id')}", "",
         f"- Evaluation scope: **{snapshot.get('evaluation_scope', 'complete_index')}**",
-        f"- Queries: **{len(results)}**",
+        f"- Queries: **{len(results)}** (left out after retrieval errors: {len(snapshot.get('skipped_queries', []))})",
         f"- Variants: **{len(VARIANTS)}**; top **{TOP_K}** candidates per variant",
         f"- Automatic judge: {MODEL}; human labels: **none**",
-        "- Recall@50 denominator is the unique relevant candidate pool found across all tested variants, not corpus-wide recall.",
+        "- Recall@10 denominator is the unique relevant candidate pool found across all tested variants, not corpus-wide recall.",
         "- nDCG/MRR/Recall are automatic-model estimates, not human-ground-truth metrics.", "",
         "## Overall metrics", "",
-        "| Variant | nDCG@10 | MRR@10 | P@10 | Candidate-pool Recall@50 | No relevant Top 10 | Mean retrieval ms |",
+        "| Variant | nDCG@10 | MRR@10 | P@10 | Candidate-pool Recall@10 | No relevant Top 10 | Mean retrieval ms |",
         "|---|---:|---:|---:|---:|---:|---:|",
     ]
     for variant in VARIANTS:
         m = overall[variant]
         lines.append(
             f"| {variant} | {m['ndcg_at_10']:.4f} | {m['mrr_at_10']:.4f} | "
-            f"{m['precision_at_10']:.4f} | {m['recall_at_50_candidate_pool']:.4f} | "
+            f"{m['precision_at_10']:.4f} | {m['recall_at_10_candidate_pool']:.4f} | "
             f"{m['no_relevant_top10']} | {m['mean_retrieval_ms']:.1f} |"
         )
     lines += ["", "## Ablation deltas (to minus from)", "",
-              "| Comparison | Δ nDCG@10 | Δ MRR@10 | Δ Recall@50 |",
+              "| Comparison | Δ nDCG@10 | Δ MRR@10 | Δ Recall@10 |",
               "|---|---:|---:|---:|"]
     for item in ablations:
         lines.append(
             f"| {item['comparison']} | {item['delta_ndcg_at_10']:+.4f} | "
-            f"{item['delta_mrr_at_10']:+.4f} | {item['delta_recall_at_50_candidate_pool']:+.4f} |"
+            f"{item['delta_mrr_at_10']:+.4f} | {item['delta_recall_at_10_candidate_pool']:+.4f} |"
         )
     lines += ["", "## Per-category metrics", ""]
     for variant in VARIANTS:
         lines += [f"### {variant}", "",
-                  "| Category | Queries | nDCG@10 | MRR@10 | P@10 | Recall@50 |",
+                  "| Category | Queries | nDCG@10 | MRR@10 | P@10 | Recall@10 |",
                   "|---|---:|---:|---:|---:|---:|"]
         for category, m in categories[variant].items():
             lines.append(
                 f"| {category} | {m['queries']} | {m['ndcg_at_10']:.4f} | "
                 f"{m['mrr_at_10']:.4f} | {m['precision_at_10']:.4f} | "
-                f"{m['recall_at_50_candidate_pool']:.4f} |"
+                f"{m['recall_at_10_candidate_pool']:.4f} |"
             )
         lines.append("")
     lines += [
         "## Per-query results — every query",
         "",
-        "| Query | Category | Full nDCG@10 | Full MRR@10 | Full P@10 | Full Recall@50 | Site-cap nDCG@10 | Site-cap MRR@10 |",
+        "| Query | Category | Full nDCG@10 | Full MRR@10 | Full P@10 | Full Recall@10 | Site-cap nDCG@10 | Site-cap MRR@10 |",
         "|---|---|---:|---:|---:|---:|---:|---:|",
     ]
     for row in enriched:
@@ -489,7 +494,7 @@ def main():
         lines.append(
             f"| {row['query']} | {row['category']} | {full['ndcg_at_10']:.3f} | "
             f"{full['mrr_at_10']:.3f} | {full['precision_at_10']:.3f} | "
-            f"{full['recall_at_50_candidate_pool']:.3f} | "
+            f"{full['recall_at_10_candidate_pool']:.3f} | "
             f"{diverse['ndcg_at_10']:.3f} | {diverse['mrr_at_10']:.3f} |"
         )
     lines += ["", "## Weak queries in hybrid_full", ""]
@@ -511,14 +516,14 @@ def main():
               f"- Excerpts reused from persistent cache: {snapshot.get('excerpt_cache_reused_count', 0)}",
               f"- Stage timings this run (seconds): {snapshot.get('stage_timings_seconds', {})}",
               f"- Unique query/passage pairs scored: {len(scores)}",
-              f"- CrossEncoder CPU workers: {max(2, min(4, (os.cpu_count() or 4)//2))}",
+              f"- CrossEncoder CPU workers: {cpu_workers()}",
               "- Query embedding is batched; query retrieval and model inference are parallel.",
               "- Retrieval and scoring checkpoints are resumable and scoped to the selected snapshot.",
               "", "## Method and limitations", "",
               "- Automatic score grading: <0.25=0, 0.25–0.50=1, 0.50–0.75=2, ≥0.75=3; relevant threshold=0.50.",
-              "- Candidate-pool Recall@50 is not full-corpus recall because only the union of tested top-50 lists is known.",
+              "- Candidate-pool Recall@10 is not full-corpus recall because only the union of tested top-10 lists is known.",
               "- Freshness is audited separately; current Vespa Judge profiles do not apply query-dependent freshness reranking.",
-              "- The site-cap variant applies a two-results-per-host post-filter to the full-profile top-50 candidate list; it does not fetch beyond that list.",
+              "- The site-cap variant applies a two-results-per-host post-filter to the full-profile top-10 candidate list; it does not fetch beyond that list.",
               "- Trust ablation removes explicit trusted/distrust ranking boosts; PageRank graph source eligibility still uses the graph builder trust/spam policy.",
               "- All rank-profile comparisons require an index built with the current Judge schema profiles.", ""]
     summary = "\n".join(lines)
@@ -537,7 +542,7 @@ def main():
             detail_lines.append(
                 f"#### {variant}: nDCG@10={metric['ndcg_at_10']:.4f}, "
                 f"MRR@10={metric['mrr_at_10']:.4f}, P@10={metric['precision_at_10']:.4f}, "
-                f"Recall@50={metric['recall_at_50_candidate_pool']:.4f}"
+                f"Recall@10={metric['recall_at_10_candidate_pool']:.4f}"
             )
             for position, hit in enumerate(variant_data["top10"], 1):
                 signal_text = ", ".join(
