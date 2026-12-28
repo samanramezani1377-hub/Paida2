@@ -131,6 +131,30 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("retention-days: 90", preserve_workflow.read_text(encoding="utf-8"))
         self.assertIn("paida2-source-dataset-", preserve_workflow.read_text(encoding="utf-8"))
 
+    def test_human_search_test_is_manual_and_uses_the_latest_checkpoint(self):
+        path = ROOT / ".github/workflows/human-search-test.yml"
+        workflow = path.read_text(encoding="utf-8")
+        self.assertEqual(workflow_triggers(path), {"workflow_dispatch"})
+        self.assertIn("duration_minutes", workflow)
+        self.assertIn("minutes < 1 || minutes > 300", workflow)
+        self.assertIn("runs-on: ubuntu-latest", workflow)
+        self.assertIn("cancel-in-progress: true", workflow)
+        self.assertIn("paida2-main-index-checkpoint-", workflow)
+        self.assertIn("verify_human_search_checkpoint.py", workflow)
+        self.assertIn("vespaengine/vespa:8.763.13", workflow)
+        self.assertIn("text-embeddings-inference:cpu-1.10", workflow)
+        self.assertIn("prepareandactivate", workflow)
+        self.assertIn("cloudflared tunnel", workflow)
+        self.assertIn("source artifact is not imported", workflow)
+        self.assertNotIn("pg_restore", workflow)
+        self.assertNotIn("source-dataset.dump", workflow)
+        self.assertNotIn("paida2-main-search-index-", workflow)
+        verifier = (ROOT / "tools/verify_human_search_checkpoint.py").read_text(encoding="utf-8")
+        self.assertIn("resumable-manifest.json", verifier)
+        self.assertIn("index_build_fingerprint", verifier)
+        self.assertIn("SHA256SUMS", verifier)
+        self.assertIn("vespa-application.zip", verifier)
+
     def test_judge_is_a_manual_consumer_of_the_primary_index(self):
         path = ROOT / ".github/workflows/judge.yml"
         triggers = workflow_triggers(path)
