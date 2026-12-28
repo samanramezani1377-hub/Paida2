@@ -12,6 +12,7 @@ import argparse
 import concurrent.futures
 import json
 import math
+import re
 import statistics
 import subprocess
 import threading
@@ -30,10 +31,11 @@ def percentile(values: list[float], fraction: float) -> float:
 
 
 def memory_bytes(value: str) -> int:
-    value = value.strip()
+    match = re.match(r"^([0-9]+(?:\\.[0-9]+)?)(B|KiB|MiB|GiB)$", value.strip())
+    if not match:
+        raise ValueError(f"unrecognized Docker memory value: {value!r}")
     units = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3}
-    number, unit = value.split()
-    return int(float(number) * units[unit])
+    return int(float(match.group(1)) * units[match.group(2)])
 
 
 def docker_sample(container: str) -> tuple[float, int, float] | None:
