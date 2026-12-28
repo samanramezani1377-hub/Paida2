@@ -144,6 +144,7 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("vespaengine/vespa:8.763.13", workflow)
         self.assertIn("text-embeddings-inference:cpu-1.10", workflow)
         self.assertIn("prepareandactivate", workflow)
+        self.assertIn("totalCount > 0", workflow)
         self.assertIn("cloudflared tunnel", workflow)
         self.assertIn("source artifact is not imported", workflow)
         self.assertNotIn("pg_restore", workflow)
