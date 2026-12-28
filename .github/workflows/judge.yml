@@ -81,18 +81,28 @@ jobs:
             complete=$(jq -c '[.[]|select(.expired==false and (.name|startswith("paida2-main-search-index-")))]|sort_by(.created_at)|last // empty' <<<"$all")
             resumable=$(jq -c '[.[]|select(.expired==false and (.name|startswith("paida2-main-index-checkpoint-")))]|sort_by(.created_at)|last // empty' <<<"$all")
           fi
+          local_path=""
           if [[ -n "$complete" && "$complete" != null ]]; then
-            kind=complete; selected="$complete"; echo "Newest complete index selected."
-          elif [[ -n "$resumable" && "$resumable" != null ]]; then
-            kind=resumable; selected="$resumable"
-            echo "::warning::No complete index exists; using newest checkpoint. Evaluation is partial."
+            kind=complete; selected="$complete"; echo "Newest complete GitHub index selected."
+            name=$(jq -r '.name' <<<"$selected"); run_id=$(jq -r '.workflow_run.id' <<<"$selected")
           else
-            echo "No non-expired complete index or resumable checkpoint exists." >&2; exit 1
+            candidate=""
+            if [[ -e "$SNAPSHOT_STORE/current" ]]; then candidate=$(readlink -f "$SNAPSHOT_STORE/current"); fi
+            if [[ -n "$candidate" && -s "$candidate/source-dataset.dump" && -s "$candidate/vespa-index.tar.zst" && -s "$candidate/index-manifest.json" ]]; then
+              kind=complete; local_path="$candidate"; name=""; run_id=""
+              echo "Using the available local complete index because no complete GitHub artifact exists."
+            elif [[ -n "$resumable" && "$resumable" != null ]]; then
+              kind=resumable; selected="$resumable"
+              name=$(jq -r '.name' <<<"$selected"); run_id=$(jq -r '.workflow_run.id' <<<"$selected")
+              echo "::warning::No complete index exists; using newest checkpoint. Evaluation is partial."
+            else
+              echo "No complete index or resumable checkpoint exists." >&2; exit 1
+            fi
           fi
-          name=$(jq -r '.name' <<<"$selected"); run_id=$(jq -r '.workflow_run.id' <<<"$selected")
           echo "kind=$kind" >> "$GITHUB_OUTPUT"
           echo "artifact_name=$name" >> "$GITHUB_OUTPUT"
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "local_path=$local_path" >> "$GITHUB_OUTPUT"
           if [[ "$kind" == resumable ]]; then
             mkdir -p "$RUNNER_TEMP/paida2-judge-checkpoint" "$RUNNER_TEMP/paida2-judge-checkpoint-source"
             gh run download "$run_id" --name "$name" --dir "$RUNNER_TEMP/paida2-judge-checkpoint"
@@ -105,7 +115,7 @@ jobs:
           fi
 
       - name: Download selected complete index artifact
-        if: steps.snapshot.outputs.kind == 'complete'
+        if: steps.snapshot.outputs.kind == 'complete' && steps.snapshot.outputs.local_path == ''
         uses: actions/download-artifact@v4
         with:
           name: ${{ steps.snapshot.outputs.artifact_name }}
@@ -118,7 +128,8 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${{ steps.snapshot.outputs.kind }}" == complete ]]; then
-            path="$RUNNER_TEMP/paida2-judge-snapshot"
+            path="${{ steps.snapshot.outputs.local_path }}"
+            if [[ -z "$path" ]]; then path="$RUNNER_TEMP/paida2-judge-snapshot"; fi
           else
             path="$RUNNER_TEMP/paida2-judge-checkpoint-ready"
           fi
