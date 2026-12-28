@@ -139,7 +139,7 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("duration_minutes", workflow)
         self.assertIn("minutes < 1 || minutes > 300", workflow)
         self.assertIn("runs-on: ubuntu-latest", workflow)
-        self.assertIn("cancel-in-progress: true", workflow)
+        self.assertIn('GITHUB_REF\" != \"refs/heads/main', workflow)\n        self.assertIn("cancel-in-progress: true", workflow)
         self.assertIn("paida2-main-index-checkpoint-", workflow)
         self.assertIn("verify_human_search_checkpoint.py", workflow)
         self.assertIn("vespaengine/vespa:8.763.13", workflow)
