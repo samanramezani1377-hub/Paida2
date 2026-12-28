@@ -43,8 +43,6 @@ jobs:
       PAIDA_DATABASE_URL: postgresql://paida:paida_judge_temp_only@127.0.0.1:5432/paida2_judge
       PAIDA_VESPA_URL: http://127.0.0.1:8080
       PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
-      SNAPSHOT_STORE: ${{ runner.temp }}/paida2-snapshot-store
-      HF_HOME: ${{ runner.temp }}/paida2-snapshot-store/huggingface-cache
 
     steps:
       - name: Checkout Paida2
@@ -56,6 +54,13 @@ jobs:
           python-version: "3.12"
 
       - name: Prefer latest complete index, otherwise latest resumable checkpoint
+
+      - name: Initialize temporary paths
+        run: |
+          set -euo pipefail
+          echo "SNAPSHOT_STORE=$RUNNER_TEMP/paida2-snapshot-store" >> "$GITHUB_ENV"
+          echo "HF_HOME=$RUNNER_TEMP/paida2-snapshot-store/huggingface-cache" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/paida2-snapshot-store" "$RUNNER_TEMP/paida2-snapshot-store/huggingface-cache"
         id: snapshot
         env:
           GH_TOKEN: ${{ github.token }}
