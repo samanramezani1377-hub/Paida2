@@ -276,9 +276,10 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP"
           sha256sum --check index-checkpoint.tar.zst.sha256
-          tar --zstd -tf index-checkpoint.tar.zst | grep -qx 'snapshot/source-dataset.sha256'
-          ! tar --zstd -tf index-checkpoint.tar.zst | grep -qx 'snapshot/source-dataset.dump'
-          tar --zstd -tf index-checkpoint.tar.zst | grep -Eq '^paida2-main-index/vespa-var/?$'
+          tar --zstd -tf index-checkpoint.tar.zst > checkpoint-files.txt
+          grep -qx 'snapshot/source-dataset.sha256' checkpoint-files.txt
+          if grep -qx 'snapshot/source-dataset.dump' checkpoint-files.txt; then exit 1; fi
+          grep -Eq '^paida2-main-index/vespa-var/?$' checkpoint-files.txt
       - name: Upload resumable source + index bundle after cancellation or failure
         if: ${{ always() && steps.index-pack.outcome == 'success' }}
         uses: actions/upload-artifact@v4

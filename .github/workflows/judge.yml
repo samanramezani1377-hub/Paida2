@@ -57,6 +57,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
           echo "SNAPSHOT_STORE=$RUNNER_TEMP/paida2-snapshot-store" >> "$GITHUB_ENV"
           echo "HF_HOME=$RUNNER_TEMP/paida2-snapshot-store/huggingface-cache" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/paida2-snapshot-store" "$RUNNER_TEMP/paida2-snapshot-store/huggingface-cache"
@@ -124,7 +126,7 @@ jobs:
             resolved_id=$(jq -r '.id // empty' <<<"$source_artifact")
             resolved_name=$(jq -r '.name // empty' <<<"$source_artifact")
             source_run=$(jq -r '.workflow_run.id // empty' <<<"$source_artifact")
-            expired=$(jq -r '.expired // true' <<<"$source_artifact")
+            expired=$(jq -r '.expired' <<<"$source_artifact")
             [[ "$resolved_id" == "$source_artifact_id" && "$resolved_name" == "$source_name" && "$expired" == "false" && "$source_run" =~ ^[0-9]+$ ]] || {
               echo "Checkpoint source artifact is missing, expired, renamed, or has no owning workflow run; refusing to substitute another dataset." >&2
               exit 1
@@ -192,6 +194,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/vespa-var" "$SNAPSHOT_STORE/embedding-cache"
           tar --zstd -xf "${{ steps.files.outputs.path }}/vespa-index.tar.zst" \
             -C "$RUNNER_TEMP/vespa-var"
+          rm -f "${{ steps.files.outputs.path }}/vespa-index.tar.zst"
+          # Vespa runs as uid 1000 and must be able to write its restored data.
+          sudo chown -R 1000:1000 "$RUNNER_TEMP/vespa-var"
+          df -h /
           docker rm -f paida2-judge-vespa paida2-judge-embeddings >/dev/null 2>&1 || true
           docker run -d --name paida2-judge-vespa --hostname vespa --privileged \
             --ulimit nofile=65535:65535 \

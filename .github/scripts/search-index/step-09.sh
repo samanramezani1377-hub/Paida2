@@ -24,7 +24,9 @@ elif [[ "$CHECKPOINT_KIND" == "resumable" && -s "$archive" ]]; then
   if [[ -s "$archive.sha256" ]]; then
     (cd "$restore_dir" && sha256sum --check index-checkpoint.tar.zst.sha256)
   fi
-  if tar --zstd -tf "$archive" | grep -qx 'snapshot/source-dataset.dump'; then
+  listing="$restore_dir/files.txt"
+  tar --zstd -tf "$archive" > "$listing"
+  if grep -qx 'snapshot/source-dataset.dump' "$listing"; then
     # Older full checkpoints embedded a duplicate source dump. Verify it once
     # against the selected immutable source, then discard the duplicate.
     bash tools/index_checkpoint.sh unpack "$archive"
@@ -35,7 +37,7 @@ elif [[ "$CHECKPOINT_KIND" == "resumable" && -s "$archive" ]]; then
       echo "Legacy checkpoint embeds a different source dataset; refusing restore." >&2; exit 1;
     }
     rm -f "$RUNNER_TEMP/snapshot/source-dataset.dump"
-  elif tar --zstd -tf "$archive" | grep -qx 'snapshot/resumable-manifest.json'; then
+  elif grep -qx 'snapshot/resumable-manifest.json' "$listing"; then
     bash tools/index_checkpoint.sh unpack "$archive"
     test "$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")" = "$SNAPSHOT_ID"
     (cd "$RUNNER_TEMP/snapshot" && sha256sum --check SHA256SUMS)

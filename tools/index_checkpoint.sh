@@ -45,10 +45,12 @@ case "${1:?pack or unpack}" in
     (cd "$RUNNER_TEMP" && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
     ;;
   unpack)
-    if tar --zstd -tf "$archive" | grep -qx 'snapshot/resumable-manifest.json'; then
+    listing=$(mktemp)
+    tar --zstd -tf "$archive" > "$listing"
+    if grep -qx 'snapshot/resumable-manifest.json' "$listing"; then
       sudo tar --numeric-owner -C "$RUNNER_TEMP" -I zstd -xpf "$archive"
       sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/index-state.json"
-    elif tar --zstd -tf "$archive" | grep -qx 'snapshot/source-dataset.dump'; then
+    elif grep -qx 'snapshot/source-dataset.dump' "$listing"; then
       # Legacy full checkpoint: preserve the currently selected source file.
       sudo tar --numeric-owner -C "$RUNNER_TEMP" -I zstd -xpf "$archive"
       sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/index-state.json"

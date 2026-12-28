@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare a Judge-compatible view of a verified resumable Paida2 checkpoint."""
 from __future__ import annotations
-import hashlib, json, shutil, sys, tarfile, zipfile
+import hashlib, json, shutil, sys, zipfile
 from pathlib import Path
 
 def sha256(path: Path) -> str:
@@ -28,6 +28,7 @@ def main() -> None:
     if any(p.startswith("/") or ".." in Path(p).parts for p in listing):
         raise SystemExit("checkpoint archive contains an unsafe path")
     subprocess.run(["tar", "--zstd", "-xf", str(archive), "-C", str(checkpoint)], check=True)
+    archive.unlink()  # free disk space; its checksum is already verified
     root = checkpoint
     manifest_path = root / "snapshot/resumable-manifest.json"
     metadata_path = root / "snapshot/bundle-metadata.json"
@@ -105,14 +106,14 @@ def main() -> None:
     if missing:
         raise SystemExit("checkpoint Vespa application lacks required Judge ranking profiles: " + ", ".join(missing))
     output.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(dump, output / "source-dataset.dump")
+    shutil.move(str(dump), output / "source-dataset.dump")
     shutil.copy2(state_path, output / "index-state.json")
     shutil.copy2(pagerank_path, output / "pagerank.json")
     shutil.copy2(root / "snapshot/snapshot-id.txt", output / "snapshot-id.txt")
-    with tarfile.open(output / "vespa-index.tar", "w") as tf:
-        tf.add(vespa_dir, arcname=".")
-    subprocess.run(["zstd", "-T0", "-1", "-f", str(output / "vespa-index.tar"), "-o", str(output / "vespa-index.tar.zst")], check=True)
-    (output / "vespa-index.tar").unlink()
+    # Stream straight into zstd: an intermediate .tar would double the disk use.
+    subprocess.run(["tar", "-I", "zstd -T0 -1", "-cf", str(output / "vespa-index.tar.zst"),
+                    "-C", str(vespa_dir), "."], check=True)
+    shutil.rmtree(vespa_dir)
     judge_manifest = {
         "snapshot_id": sid, "judge_schema_version": 2,
         "ranking_profiles": sorted(required_profiles),
