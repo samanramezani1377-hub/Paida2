@@ -62,3 +62,26 @@ for kind, count in expected.items():
     if found != count:
         raise SystemExit(f"resume lost or duplicated documents: {kind} expected {count}, found {found}")
 PY
+
+# Run the Judge retrieval step against the same restored index.
+printf '# category: ci\nمتن ساختگی\nصفحه آزمایشی\n' > "$RUNNER_TEMP/queries.tsv"
+python3 - <<'PY'
+import json, os, sys
+sys.path.insert(0, "tools")
+from judge_search import VESPA_VARIANTS
+with open(os.path.join(os.environ["RUNNER_TEMP"], "judge-manifest.json"), "w") as out:
+    json.dump({"judge_schema_version": 2, "ranking_profiles": list(VESPA_VARIANTS),
+               "page_documents_fed": 150}, out)
+PY
+python3 tools/judge_search.py --database-url "$PAIDA_DATABASE_URL" \
+  --index-manifest "$RUNNER_TEMP/judge-manifest.json" --queries "$RUNNER_TEMP/queries.tsv" \
+  --output "$RUNNER_TEMP/report/results.json" --snapshot-output "$RUNNER_TEMP/report/snapshot.json" \
+  --checkpoint "$RUNNER_TEMP/report/retrieval.json" --excerpt-cache "$RUNNER_TEMP/report/excerpts-cache.json"
+python3 - <<'PY'
+import json, os
+rows = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "report", "results.json")))
+empty = [(r["query"], v) for r in rows for v, d in r["variants"].items() if not d["hits"]]
+if empty:
+    raise SystemExit(f"Judge retrieval returned nothing for: {empty}")
+print(f"Judge retrieval passed for {len(rows)} queries")
+PY

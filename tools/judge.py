@@ -247,7 +247,14 @@ def score_all(results):
         pool = model.start_multi_process_pool(target_devices=["cpu"] * workers)
         try:
             wave = workers * 64
+            deadline = float(os.environ.get("JUDGE_DEADLINE") or "inf")
             for start in range(0, len(todo), wave):
+                if time.time() >= deadline:
+                    # Stop inside the job limit so the score cache is saved.
+                    message = (f"Time budget reached with {start}/{len(todo)} pairs scored; "
+                               "run Judge again to continue from the saved scores.")
+                    print(f"::error title=Judge scoring::{message}", flush=True)
+                    raise SystemExit(message)
                 batch = todo[start:start + wave]
                 predicted = model.predict(
                     [wanted[item] for item in batch], batch_size=64, pool=pool,

@@ -110,6 +110,10 @@ def search_variant(endpoint, query, vector, variant):
         "language": "fa",
         "hits": TOP,
         "offset": 0,
+        # Vespa's 0.5 s default is meant for serving. An evaluation on a small
+        # runner must wait for full results instead of failing or degrading.
+        "timeout": "60s",
+        "ranking.softtimeout.enable": False,
     }
     if not lexical:
         body["input.query(q_embedding)"] = vector
@@ -141,6 +145,31 @@ def search_variant(endpoint, query, vector, variant):
             },
         })
     return hits, (time.monotonic() - started) * 1000
+
+
+def wait_until_searchable(endpoint, expected_pages, timeout_seconds=1800):
+    """A restored index answers health checks long before all documents are loaded."""
+    deadline = time.monotonic() + timeout_seconds
+    previous, last = None, "no response"
+    while time.monotonic() < deadline:
+        try:
+            root = session().post(f"{endpoint.rstrip('/')}/search/", json={
+                "yql": 'select url from paida where doc_type contains "page"',
+                "hits": 0, "timeout": "60s",
+            }, timeout=90).json().get("root", {})
+            count = root.get("fields", {}).get("totalCount", 0)
+            full = root.get("coverage", {}).get("full", False)
+            last = f"pages={count}, full_coverage={full}, errors={root.get('errors')}"
+            if count > 0 and full and not root.get("errors") and count == previous:
+                print(f"index is searchable: pages={count}, checkpoint recorded={expected_pages}",
+                      flush=True)
+                return
+            previous = count
+        except Exception as error:
+            last = f"{type(error).__name__}: {error}"
+        print(f"waiting for the restored index: {last}", flush=True)
+        time.sleep(15)
+    raise RuntimeError(f"restored index never became searchable: {last}")
 
 
 def fetch_excerpts(database_url, urls):
@@ -263,6 +292,7 @@ def main():
         retrieval_started = time.monotonic()
         retrieval_seconds = 0.0
         if missing_rows:
+            wait_until_searchable(args.vespa_url, manifest.get("page_documents_fed"))
             chunks = [missing_rows[i:i + EMBED_BATCH]
                       for i in range(0, len(missing_rows), EMBED_BATCH)]
             with concurrent.futures.ThreadPoolExecutor(max_workers=EMBED_WORKERS) as pool:
@@ -405,4 +435,12 @@ def retrieve_one(vespa_url, row, vector):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        if os.environ.get("GITHUB_ACTIONS"):
+            # Publish the reason as an annotation, readable through the API.
+            text = f"{type(error).__name__}: {error}"[:3000]
+            text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            print(f"::error title=Judge retrieval::{text}", flush=True)
+        raise
