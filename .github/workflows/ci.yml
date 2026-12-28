@@ -162,6 +162,55 @@ jobs:
           bash tools/ci_resume_test.sh 2>&1 | tee "$RUNNER_TEMP/smoke.log"
           python3 tools/vespa_smoke.py 2>&1 | tee -a "$RUNNER_TEMP/smoke.log"
 
+      - name: Benchmark embedding concurrency (2, 4 and 6 workers)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/embedding-cpu-telemetry"
+          python3 tools/benchmark_embedding_workers.py \
+            --endpoint http://127.0.0.1:8081 \
+            --container embeddings \
+            --workers 2,4,6 \
+            --batch-size 64 \
+            --batches 16 \
+            --output "$RUNNER_TEMP/embedding-cpu-telemetry/worker-benchmark.json"
+
+      - name: Summarize embedding worker benchmark
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          path = Path(os.environ["RUNNER_TEMP"]) / "embedding-cpu-telemetry/worker-benchmark.json"
+          if not path.exists():
+              print("Benchmark report unavailable (benchmark step did not complete).")
+              raise SystemExit(0)
+          report = json.loads(path.read_text())
+          lines = [
+              "### Controlled E5 embedding concurrency benchmark",
+              "",
+              "Same synthetic document payload and 64-document batches; each worker setting processes 1,024 documents.",
+              "",
+              "| Workers | Docs/s | Request p50 | Request p95 | Client queue p95 | CPU avg/peak | RAM peak |",
+              "|---:|---:|---:|---:|---:|---:|---:|",
+          ]
+          for row in report["results"]:
+              cpu_avg = row["embedding_container_cpu_avg_percent_of_one_core"]
+              cpu_peak = row["embedding_container_cpu_peak_percent_of_one_core"]
+              ram = row["embedding_container_memory_peak_bytes"]
+              fmt = lambda value: "n/a" if value is None else f"{value:.2f}"
+              ram_text = "n/a" if ram is None else f"{ram / 1024**3:.2f} GiB"
+              lines.append(
+                  f"| {row['workers']} | {row['documents_per_second']:.2f} | "
+                  f"{row['request_latency_p50_seconds']:.3f}s | "
+                  f"{row['request_latency_p95_seconds']:.3f}s | "
+                  f"{row['client_queue_wait_p95_seconds']:.4f}s | "
+                  f"{fmt(cpu_avg)}/{fmt(cpu_peak)}% | {ram_text} |"
+              )
+          lines += ["", "Request latency includes TEI-side queueing plus inference. Client queue wait is executor scheduling delay; raw TEI queue/request metrics are attached when exposed by the service.", ""]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as handle:
+              handle.write("\\n".join(lines))
+          PY
+
       - name: Summarize embedding CPU usage
         if: always()
         shell: bash
