@@ -147,6 +147,7 @@ RESOURCE_PROFILE = runner_resource_profile()
 BATCH_SIZE = RESOURCE_PROFILE["batch_size"]
 FEED_WORKERS = RESOURCE_PROFILE["feed_workers"]
 EMBED_WORKERS = RESOURCE_PROFILE["embedding_workers"]
+MAX_EMBED_PENDING_BATCHES = max(1, min(32, EMBED_WORKERS * 2))
 FEED_CONNECTIONS = max(4, min(16, FEED_WORKERS // 4))
 _THREAD_LOCAL = local()
 _METRIC_LOCK = Lock()
@@ -539,6 +540,7 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
     started = time.monotonic()
     run_initial_processed = processed
     pending = []
+    inflight = set()
     exhausted = False
 
     def queue_next():
@@ -557,6 +559,7 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
         submitted_at = time.monotonic()
         future = embed_pool.submit(embed_batch, embedding_url, texts, metrics, submitted_at)
         pending.append((rows, bodies, future, submitted_at))
+        inflight.add(future)
 
     def feed_ready(rows, bodies, embedding_future, submitted_at):
         nonlocal processed, last_url
@@ -593,24 +596,24 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
             )
 
     with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
-        # Keep at most one submitted batch per worker: no unbounded executor backlog.
-        # Observe completions as they happen, but commit/feed in source order so the
-        # monotonic URL checkpoint can never skip an unfinished earlier batch.
+        # Keep at most two batches per worker in memory and at most one active
+        # request per worker. Refill freed workers as soon as any request completes.
+        # Feed/checkpoint in source order so a slow earlier batch cannot be skipped.
         # On graceful shutdown, drain every submitted batch before returning.
         completed = set()
         while pending or (not exhausted and not shutdown_requested()):
-            while not shutdown_requested() and not exhausted and len(pending) < EMBED_WORKERS:
+            while (not shutdown_requested() and not exhausted
+                   and len(pending) < MAX_EMBED_PENDING_BATCHES
+                   and len(inflight) < EMBED_WORKERS):
                 queue_next()
-            if not pending:
-                continue
-            if pending[0][2] not in completed:
-                unfinished = [item[2] for item in pending if item[2] not in completed]
-                done, _ = wait(unfinished, return_when=FIRST_COMPLETED)
-                completed.update(done)
             while pending and pending[0][2] in completed:
                 rows, bodies, future, submitted_at = pending.pop(0)
                 completed.discard(future)
                 feed_ready(rows, bodies, future, submitted_at)
+            if inflight:
+                done, _ = wait(inflight, return_when=FIRST_COMPLETED)
+                inflight.difference_update(done)
+                completed.update(done)
     cur.close()
     metrics["pages_seconds"] += time.monotonic() - started
     return processed
@@ -681,6 +684,7 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
         submitted_at = time.monotonic()
         future = embed_pool.submit(embed_batch, embedding_url, texts, metrics, submitted_at)
         pending.append((rows, future, submitted_at))
+        inflight.add(future)
 
     def feed_ready(rows, future, submitted_at):
         nonlocal processed, last_key
@@ -720,22 +724,23 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
             )
 
     with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
-        # Bound submitted batches to active workers and retain source-order commits.
+        # Bound completed results in memory while keeping active workers busy.
+        # Preserve source-order feeds so checkpoints remain monotonic and resumable.
         # On graceful shutdown, drain every submitted batch before returning.
         completed = set()
         while pending or (not exhausted and not shutdown_requested()):
-            while not shutdown_requested() and not exhausted and len(pending) < EMBED_WORKERS:
+            while (not shutdown_requested() and not exhausted
+                   and len(pending) < MAX_EMBED_PENDING_BATCHES
+                   and len(inflight) < EMBED_WORKERS):
                 queue_next()
-            if not pending:
-                continue
-            if pending[0][1] not in completed:
-                unfinished = [item[1] for item in pending if item[1] not in completed]
-                done, _ = wait(unfinished, return_when=FIRST_COMPLETED)
-                completed.update(done)
             while pending and pending[0][1] in completed:
                 rows, future, submitted_at = pending.pop(0)
                 completed.discard(future)
                 feed_ready(rows, future, submitted_at)
+            if inflight:
+                done, _ = wait(inflight, return_when=FIRST_COMPLETED)
+                inflight.difference_update(done)
+                completed.update(done)
     cur.close()
     metrics[f"{kind}_seconds"] += time.monotonic() - started
     return processed
