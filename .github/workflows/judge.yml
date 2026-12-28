@@ -53,13 +53,14 @@ jobs:
         with:
           python-version: "3.12"
 
-
       - name: Initialize temporary paths
+        shell: bash
         run: |
           set -euo pipefail
           echo "SNAPSHOT_STORE=$RUNNER_TEMP/paida2-snapshot-store" >> "$GITHUB_ENV"
           echo "HF_HOME=$RUNNER_TEMP/paida2-snapshot-store/huggingface-cache" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/paida2-snapshot-store" "$RUNNER_TEMP/paida2-snapshot-store/huggingface-cache"
+
       - name: Prefer latest complete index, otherwise latest resumable checkpoint
         id: snapshot
         env:
