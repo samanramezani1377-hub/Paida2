@@ -35,6 +35,7 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("paida2-main-search-index-", workflow)
         # Stay on the free hosted runner while reusing immutable DB and Vespa checkpoints.
         self.assertIn("runs-on: ubuntu-latest", workflow)
+        self.assertIn('GITHUB_REF" != "refs/heads/main"', workflow)
         self.assertIn('index_store="$RUNNER_TEMP/paida2-main-index"', workflow)
         self.assertIn("paida2-postgres19-", workflow)
         self.assertIn("paida2-index-", workflow)
