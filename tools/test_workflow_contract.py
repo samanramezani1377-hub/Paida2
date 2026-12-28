@@ -145,7 +145,7 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("text-embeddings-inference:cpu-1.10", workflow)
         self.assertIn("prepareandactivate", workflow)
         self.assertIn("totalCount > 0", workflow)
-        self.assertIn("cloudflared tunnel", workflow)
+        self.assertIn('cloudflared\" tunnel --no-autoupdate', workflow)
         self.assertIn("source artifact is not imported", workflow)
         self.assertNotIn("pg_restore", workflow)
         self.assertNotIn("source-dataset.dump", workflow)
