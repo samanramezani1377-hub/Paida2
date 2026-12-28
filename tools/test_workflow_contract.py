@@ -105,6 +105,64 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("index-checkpoint.tar.zst.sha256", workflow)
         self.assertIn("PAIDA_INDEX_EMBED_WORKERS=8", workflow)
         self.assertIn("Verify packaged resumable source + index handoff", workflow)
+        self.assertIn("grep -Eq '^paida2-main-index/vespa-var/?        self.assertIn("tools/verify_resumable_checkpoint.py", workflow)
+        self.assertIn("eligible_host_links AS MATERIALIZED", builder)
+        self.assertIn("max_connections=FEED_CONNECTIONS", builder)
+        self.assertIn("FEED_CONNECTIONS", builder)
+        self.assertIn("new docs/s", builder)
+        self.assertIn("write_progress_metrics", builder)
+        self.assertIn("index-progress-metrics.json", builder)
+        self.assertIn("embedding_wait_seconds", builder)
+        verifier = (ROOT / "tools/verify_resumable_checkpoint.py").read_text(encoding="utf-8")
+        self.assertIn("source-dataset.sha256", verifier)
+        self.assertIn("SOURCE_ARTIFACT_ID", verifier)
+        self.assertIn("resumable-manifest.json", verifier)
+        checkpoint_tool = (ROOT / "tools/index_checkpoint.sh").read_text(encoding="utf-8")
+        pack_section = checkpoint_tool.split("  pack)", 1)[1].split("  unpack)", 1)[0]
+        self.assertNotIn("snapshot/source-dataset.dump", pack_section)
+        self.assertIn("snapshot/source-dataset.sha256", pack_section)
+        preserve_workflow = ROOT / ".github/workflows/preserve-paida2-source.yml"
+        self.assertEqual(workflow_triggers(preserve_workflow), {"workflow_dispatch"})
+        self.assertIn("retention-days: 90", preserve_workflow.read_text(encoding="utf-8"))
+        self.assertIn("paida2-source-dataset-", preserve_workflow.read_text(encoding="utf-8"))
+
+    def test_judge_is_a_manual_consumer_of_the_primary_index(self):
+        path = ROOT / ".github/workflows/judge.yml"
+        triggers = workflow_triggers(path)
+        self.assertEqual(triggers, {"workflow_dispatch"})
+        workflow = path.read_text(encoding="utf-8")
+        self.assertIn("paida2-main-search-index-", workflow)
+        self.assertIn("source-dataset.dump", workflow)
+        self.assertIn("Retrieve all Judge variants in parallel", workflow)
+        self.assertIn("--expected-snapshot-id", workflow)
+        self.assertIn("retrieval-checkpoint.json", workflow)
+        self.assertIn("metrics.json", workflow)
+        self.assertIn('manifest.get("judge_schema_version") != 2', workflow)
+        self.assertIn("--jobs=4", workflow)
+        self.assertIn("GITHUB_STEP_SUMMARY", (ROOT / "tools/judge.py").read_text(encoding="utf-8"))
+        self.assertNotIn("build_main_search_index.py", workflow)
+
+    def test_judge_ablation_profiles_exist_in_vespa_schema(self):
+        schema = (ROOT / "deploy/vespa-main-search/schemas/paida.sd").read_text(encoding="utf-8")
+        for profile in (
+            "bm25_only", "bm25_pagerank", "hybrid_no_pagerank",
+            "hybrid_full_no_pagerank", "hybrid_full_no_spam",
+            "hybrid_full_no_quality", "hybrid_full_no_trust",
+            "hybrid_full_no_authority", "hybrid_full",
+        ):
+            self.assertIn(f"rank-profile {profile}", schema)
+
+    def test_ci_is_separate_and_runs_on_code_changes(self):
+        triggers = workflow_triggers(ROOT / ".github/workflows/ci.yml")
+        self.assertIn("push", triggers)
+        self.assertIn("pull_request", triggers)
+        self.assertNotIn("schedule", triggers)
+        self.assertNotIn("workflow_run", triggers)
+
+
+if __name__ == "__main__":
+    unittest.main()
+", workflow)
         self.assertIn("tools/verify_resumable_checkpoint.py", workflow)
         self.assertIn("eligible_host_links AS MATERIALIZED", builder)
         self.assertIn("max_connections=FEED_CONNECTIONS", builder)
