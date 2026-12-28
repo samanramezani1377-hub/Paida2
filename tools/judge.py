@@ -433,6 +433,7 @@ def main():
 
     lines = [
         f"# Paida2 Judge — snapshot {snapshot.get('snapshot_id')}", "",
+        f"- Evaluation scope: **{snapshot.get('evaluation_scope', 'complete_index')}**",
         f"- Queries: **{len(results)}**",
         f"- Variants: **{len(VARIANTS)}**; top **{TOP_K}** candidates per variant",
         f"- Automatic judge: {MODEL}; human labels: **none**",
