@@ -31,7 +31,7 @@ def percentile(values: list[float], fraction: float) -> float:
 
 
 def memory_bytes(value: str) -> int:
-    match = re.match(r"^([0-9]+(?:\\.[0-9]+)?)(B|KiB|MiB|GiB)$", value.strip())
+    match = re.match(r"^([0-9]+(?:[.][0-9]+)?)(B|KiB|MiB|GiB)$", value.strip())
     if not match:
         raise ValueError(f"unrecognized Docker memory value: {value!r}")
     units = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3}
