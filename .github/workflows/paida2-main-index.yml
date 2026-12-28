@@ -275,7 +275,52 @@ jobs:
           sha256sum --check index-checkpoint.tar.zst.sha256
           tar --zstd -tf index-checkpoint.tar.zst | grep -qx 'snapshot/source-dataset.sha256'
           ! tar --zstd -tf index-checkpoint.tar.zst | grep -qx 'snapshot/source-dataset.dump'
-          tar --zstd -tf index-checkpoint.tar.zst | grep -qx 'paida2-main-index/vespa-var'
+          tar --zstd -tf index-checkpoint.tar.zst | grep -Eq '^paida2-main-index/vespa-var/?
+      - name: Upload resumable source + index bundle after cancellation or failure
+        if: ${{ always() && steps.index-pack.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-main-index-checkpoint-${{ steps.snapshot.outputs.id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/index-checkpoint.tar.zst
+            ${{ runner.temp }}/index-checkpoint.tar.zst.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - name: Summarize CPU resource telemetry
+        if: always()
+        shell: bash
+        run: bash -e .github/scripts/search-index/step-21.sh
+      - name: Upload CPU resource telemetry
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-cpu-resource-telemetry-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/paida2-resource-telemetry/
+          if-no-files-found: warn
+          compression-level: 6
+          retention-days: 90
+      - name: Measure reusable PostgreSQL checkpoint size
+        if: always()
+        id: pg-checkpoint
+        run: |
+          set -euo pipefail
+          size=0
+          if [[ -d "$RUNNER_TEMP/postgres-data" ]]; then size=$(du -sb "$RUNNER_TEMP/postgres-data" | awk '{print $1+0}'); fi
+          echo "PostgreSQL checkpoint: size=$size clean=${{ steps.cleanup.outputs.pg_clean }}"
+          if [[ "${{ steps.cleanup.outputs.pg_clean }}" == "true" ]] && (( size > 0 && size <= 6442450944 )) && [[ -s "$RUNNER_TEMP/postgres-data/19/docker/PG_VERSION" ]]; then
+            echo "cacheable=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "cacheable=false" >> "$GITHUB_OUTPUT"
+            echo "PostgreSQL cache skipped: checkpoint is absent or larger than 6 GiB."
+          fi
+      - name: Save reusable PostgreSQL snapshot state
+        if: always() && steps.pg-checkpoint.outputs.cacheable == 'true' && steps.snapshot.outputs.id != ''
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/postgres-data
+          key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.cache_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+
       - name: Upload resumable source + index bundle after cancellation or failure
         if: ${{ always() && steps.index-pack.outcome == 'success' }}
         uses: actions/upload-artifact@v4
