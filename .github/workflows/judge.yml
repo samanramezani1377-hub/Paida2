@@ -60,6 +60,11 @@ jobs:
       - name: Checkout Paida2
         uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Prefer latest complete index, otherwise latest resumable checkpoint
         id: snapshot
         env:
@@ -119,11 +124,6 @@ jobs:
           fi
           (cd "$path" && sha256sum --check SHA256SUMS)
           python3 tools/verify_judge_input.py "${{ steps.snapshot.outputs.kind }}" "$path"
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
 
       - name: Restore snapshot schema into an isolated PostgreSQL database
         run: |
