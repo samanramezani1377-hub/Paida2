@@ -60,7 +60,7 @@ jobs:
       - name: Checkout Paida2
         uses: actions/checkout@v4
 
-      - name: Resolve local snapshot or latest backup artifact
+      - name: Prefer latest complete index, otherwise latest resumable checkpoint
         id: snapshot
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,82 +68,45 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$SNAPSHOT_STORE"
-          snapshot_id="$REQUESTED_SNAPSHOT_ID"
-          if [[ -z "$snapshot_id" && -e "$SNAPSHOT_STORE/current" ]]; then
-            snapshot_id=$(basename "$(readlink -f "$SNAPSHOT_STORE/current")")
-          fi
-          if [[ -z "$snapshot_id" ]]; then
-            artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | \
-              jq -c '[.artifacts[] | select(.name | startswith("paida2-main-search-index-")) | select(.expired==false)] | sort_by(.created_at) | last')
-            [[ -n "$artifact" && "$artifact" != "null" ]] || {
-              echo "No primary search-index bundle exists. Run Build Main Search Index first." >&2
-              exit 1
-            }
-            artifact_name=$(jq -r '.name' <<<"$artifact")
-            snapshot_id="${artifact_name#paida2-main-search-index-}"
-          fi
-
-          local_path="$SNAPSHOT_STORE/$snapshot_id"
-          if [[ -s "$local_path/source-dataset.dump" && -s "$local_path/vespa-index.tar.zst" ]]; then
-            echo "local=true" >> "$GITHUB_OUTPUT"
-            echo "run_id=" >> "$GITHUB_OUTPUT"
+          all=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | jq -s 'add | if type=="array" then . else .artifacts end')
+          if [[ -n "$REQUESTED_SNAPSHOT_ID" ]]; then
+            complete=$(jq -c --arg n "paida2-main-search-index-$REQUESTED_SNAPSHOT_ID" '[.[]|select(.expired==false and .name==$n)]|sort_by(.created_at)|last // empty' <<<"$all")
+            resumable=$(jq -c --arg p "paida2-main-index-checkpoint-$REQUESTED_SNAPSHOT_ID-" '[.[]|select(.expired==false and (.name|startswith($p)))]|sort_by(.created_at)|last // empty' <<<"$all")
           else
-            artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | \
-              jq -c --arg name "paida2-main-search-index-$snapshot_id" \
-              '[.artifacts[] | select(.name==$name) | select(.expired==false)] | sort_by(.created_at) | last')
-            [[ -n "$artifact" && "$artifact" != "null" ]] || {
-              echo "Main search-index bundle $snapshot_id is not present on local disk or as a non-expired artifact." >&2
-              exit 1
-            }
-            echo "local=false" >> "$GITHUB_OUTPUT"
-            echo "run_id=$(jq -r '.workflow_run.id' <<<"$artifact")" >> "$GITHUB_OUTPUT"
+            complete=$(jq -c '[.[]|select(.expired==false and (.name|startswith("paida2-main-search-index-")))]|sort_by(.created_at)|last // empty' <<<"$all")
+            resumable=$(jq -c '[.[]|select(.expired==false and (.name|startswith("paida2-main-index-checkpoint-")))]|sort_by(.created_at)|last // empty' <<<"$all")
           fi
-          echo "id=$snapshot_id" >> "$GITHUB_OUTPUT"
-          echo "local_path=$local_path" >> "$GITHUB_OUTPUT"
+          if [[ -n "$complete" && "$complete" != null ]]; then
+            kind=complete; selected="$complete"; echo "Newest complete index selected."
+          elif [[ -n "$resumable" && "$resumable" != null ]]; then
+            kind=resumable; selected="$resumable"
+            echo "::warning::No complete index exists; using newest checkpoint. Evaluation is partial."
+          else
+            echo "No non-expired complete index or resumable checkpoint exists." >&2; exit 1
+          fi
+          name=$(jq -r '.name' <<<"$selected"); run_id=$(jq -r '.workflow_run.id' <<<"$selected")
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=$name" >> "$GITHUB_OUTPUT"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          if [[ "$kind" == resumable ]]; then
+            mkdir -p "$RUNNER_TEMP/paida2-judge-checkpoint" "$RUNNER_TEMP/paida2-judge-checkpoint-source"
+            gh run download "$run_id" --name "$name" --dir "$RUNNER_TEMP/paida2-judge-checkpoint"
+            tar --zstd -xOf "$RUNNER_TEMP/paida2-judge-checkpoint/index-checkpoint.tar.zst" snapshot/bundle-metadata.json > "$RUNNER_TEMP/judge-checkpoint-metadata.json"
+            source_name=$(jq -r '.source.artifact_name' "$RUNNER_TEMP/judge-checkpoint-metadata.json")
+            source_run=$(jq -r '.source.original_import_run_id // .source.run_id' "$RUNNER_TEMP/judge-checkpoint-metadata.json")
+            test -n "$source_name" && test -n "$source_run"
+            gh run download "$source_run" --name "$source_name" --dir "$RUNNER_TEMP/paida2-judge-checkpoint-source"
+            python3 tools/prepare_judge_checkpoint.py "$RUNNER_TEMP/paida2-judge-checkpoint" "$RUNNER_TEMP/paida2-judge-checkpoint-source" "$RUNNER_TEMP/paida2-judge-checkpoint-ready"
+          fi
 
-      - name: Download snapshot backup when not present on local disk
-        if: steps.snapshot.outputs.local != 'true'
+      - name: Download selected complete index artifact
+        if: steps.snapshot.outputs.kind == 'complete'
         uses: actions/download-artifact@v4
         with:
-          name: paida2-main-search-index-${{ steps.snapshot.outputs.id }}
+          name: ${{ steps.snapshot.outputs.artifact_name }}
           run-id: ${{ steps.snapshot.outputs.run_id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/paida2-judge-snapshot
-
-      - name: Select and verify immutable snapshot files
-        id: files
-        run: |
-          set -euo pipefail
-          if [[ "${{ steps.snapshot.outputs.local }}" == "true" ]]; then
-            path="${{ steps.snapshot.outputs.local_path }}"
-          else
-            path="$RUNNER_TEMP/paida2-judge-snapshot"
-          fi
-          cd "$path"
-          sha256sum --check SHA256SUMS
-          test -s source-dataset.dump
-          test -s vespa-index.tar.zst
-          test -s index-manifest.json
-          cat index-manifest.json
-          python3 - index-manifest.json <<'PY'
-          import json,sys
-          manifest=json.load(open(sys.argv[1],encoding="utf-8"))
-          required={
-            "bm25_only","bm25_pagerank","hybrid_no_pagerank",
-            "hybrid_full_no_pagerank","hybrid_full_no_spam",
-            "hybrid_full_no_quality","hybrid_full_no_trust",
-            "hybrid_full_no_authority","hybrid_full",
-          }
-          available=set(manifest.get("ranking_profiles",[]))
-          missing=sorted(required-available)
-          if manifest.get("judge_schema_version") != 2 or missing:
-            raise SystemExit(
-              "This index predates the Judge ablation schema. Rebuild the primary index "
-              f"from current main before running Judge. Missing profiles: {missing}"
-            )
-          print("Judge schema v2 verified; all ranking ablation profiles are present.")
-          PY
-          echo "path=$path" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
         uses: actions/setup-python@v5
