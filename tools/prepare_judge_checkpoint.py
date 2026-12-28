@@ -54,6 +54,13 @@ def main() -> None:
     if pagerank.get("snapshot_id") != sid or pagerank.get("algorithm") != "host-pagerank-v1":
         raise SystemExit("checkpoint PageRank data is incompatible")
     source = metadata.get("source", {})
+    source_manifest = manifest.get("source_dataset", {})
+    if source_manifest.get("snapshot_id") != sid or source_manifest.get("sha256") != source.get("sha256"):
+        raise SystemExit("resumable manifest source identity differs from bundle metadata")
+    counts = {"pages": int(state.get("pages_processed", 0)), "images": int(state.get("images_processed", 0)), "videos": int(state.get("videos_processed", 0))}
+    manifest_counts = {"pages": int(manifest.get("page_documents_fed", -1)), "images": int(manifest.get("image_documents_fed", -1)), "videos": int(manifest.get("video_documents_fed", -1))}
+    if counts != manifest_counts:
+        raise SystemExit("checkpoint document counts differ from resumable manifest")
     source_name = source.get("artifact_name")
     source_run = str(source.get("original_import_run_id") or source.get("run_id") or "")
     source_sha = source.get("sha256")
