@@ -68,6 +68,10 @@ def main() -> None:
     metadata = read_json(snapshot / "bundle-metadata.json")
     state = read_json(root / "index-state.json")
     pagerank = read_json(root / "pagerank.json")
+    if read_json(snapshot / "index-state.json") != state:
+        raise SystemExit("checkpoint root and snapshot index-state copies differ")
+    if read_json(snapshot / "pagerank.json") != pagerank:
+        raise SystemExit("checkpoint root and snapshot PageRank copies differ")
     source = metadata.get("source") or {}
     source_manifest = manifest.get("source_dataset") or {}
 
