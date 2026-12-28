@@ -88,7 +88,7 @@ jobs:
           else
             candidate=""
             if [[ -e "$SNAPSHOT_STORE/current" ]]; then candidate=$(readlink -f "$SNAPSHOT_STORE/current"); fi
-            if [[ -n "$candidate" && -s "$candidate/source-dataset.dump" && -s "$candidate/vespa-index.tar.zst" && -s "$candidate/index-manifest.json" ]]; then
+            if [[ -n "$candidate" && -s "$candidate/source-dataset.dump" && -s "$candidate/vespa-index.tar.zst" && -s "$candidate/index-manifest.json" && ( -z "$REQUESTED_SNAPSHOT_ID" || "$(cat "$candidate/snapshot-id.txt")" == "$REQUESTED_SNAPSHOT_ID" ) ]]; then
               kind=complete; local_path="$candidate"; name=""; run_id=""
               echo "Using the available local complete index because no complete GitHub artifact exists."
             elif [[ -n "$resumable" && "$resumable" != null ]]; then
