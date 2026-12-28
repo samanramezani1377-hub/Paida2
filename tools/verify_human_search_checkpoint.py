@@ -47,6 +47,7 @@ def main() -> None:
         snapshot / "pagerank.json",
         snapshot / "vespa-application.zip",
         snapshot / "SHA256SUMS",
+        snapshot / "source-dataset.sha256",
         root / "index-state.json",
         root / "pagerank.json",
     ]
@@ -107,6 +108,9 @@ def main() -> None:
     source_sha = source.get("sha256")
     if not source_name or not source_id or not source_sha or source.get("snapshot_id") != snapshot_id:
         raise SystemExit("checkpoint immutable source reference is incomplete")
+    sidecar_sha = (snapshot / "source-dataset.sha256").read_text(encoding="utf-8").split()[0]
+    if len(source_sha) != 64 or sidecar_sha != source_sha:
+        raise SystemExit("checkpoint source SHA-256 reference differs from its sidecar")
     if (
         source_manifest.get("snapshot_id") != snapshot_id
         or source_manifest.get("sha256") != source_sha
@@ -151,7 +155,6 @@ def main() -> None:
         "videos": counts["videos"],
         "source_artifact_name": source_name,
         "source_artifact_id": source_id,
-        "vespa_data_bytes": sum(path.stat().st_size for path in vespa_dir.rglob("*") if path.is_file()),
         "checksum_files_verified": checked,
     }
     print(json.dumps(result, ensure_ascii=False, indent=2))
