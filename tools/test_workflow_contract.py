@@ -107,7 +107,7 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("index-checkpoint.tar.zst.sha256", workflow)
         self.assertNotIn("PAIDA_INDEX_EMBED_WORKERS=8", workflow)
         self.assertIn("Verify packaged resumable source + index handoff", workflow)
-        self.assertIn("grep -Eq '^paida2-main-index/vespa-var/?
+        self.assertIn("grep -Eq '^paida2-main-index/vespa-var/?$'", workflow)
         self.assertIn("tools/verify_resumable_checkpoint.py", workflow)
         self.assertIn("eligible_host_links AS MATERIALIZED", builder)
         self.assertIn("max_connections=FEED_CONNECTIONS", builder)
