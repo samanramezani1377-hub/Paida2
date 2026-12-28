@@ -73,7 +73,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$SNAPSHOT_STORE"
-          all=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | jq -s 'add | if type=="array" then . else .artifacts end')
+          all=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | jq -s '[.[].artifacts[]?]')
           if [[ -n "$REQUESTED_SNAPSHOT_ID" ]]; then
             complete=$(jq -c --arg n "paida2-main-search-index-$REQUESTED_SNAPSHOT_ID" '[.[]|select(.expired==false and .name==$n)]|sort_by(.created_at)|last // empty' <<<"$all")
             resumable=$(jq -c --arg p "paida2-main-index-checkpoint-$REQUESTED_SNAPSHOT_ID-" '[.[]|select(.expired==false and (.name|startswith($p)))]|sort_by(.created_at)|last // empty' <<<"$all")
