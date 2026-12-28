@@ -190,8 +190,8 @@ jobs:
               "",
               "Same synthetic document payload and 64-document batches; each worker setting processes 1,024 documents.",
               "",
-              "| Workers | Docs/s | Request p50 | Request p95 | Client queue p95 | CPU avg/peak | RAM peak |",
-              "|---:|---:|---:|---:|---:|---:|---:|",
+              "| Workers | Docs/s | Request p50 | Request p95 | TEI queue p95 | TEI inference p95 | Client queue p95 | CPU avg/peak | RAM peak |",
+              "|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
           ]
           for row in report["results"]:
               cpu_avg = row["embedding_container_cpu_avg_percent_of_one_core"]
@@ -203,10 +203,10 @@ jobs:
                   f"| {row['workers']} | {row['documents_per_second']:.2f} | "
                   f"{row['request_latency_p50_seconds']:.3f}s | "
                   f"{row['request_latency_p95_seconds']:.3f}s | "
+                  f"{fmt(row.get('tei_server_queue_wait_p95_seconds'))}s | "
+                  f"{fmt(row.get('tei_server_inference_p95_seconds'))}s | "
                   f"{row['client_queue_wait_p95_seconds']:.4f}s | "
                   f"{fmt(cpu_avg)}/{fmt(cpu_peak)}% | {ram_text} |"
-              )
-          lines += ["", "Request latency includes TEI-side queueing plus inference. Client queue wait is executor scheduling delay; raw TEI queue/request metrics are attached when exposed by the service.", ""]
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as handle:
               handle.write(chr(10).join(lines))
           PY
