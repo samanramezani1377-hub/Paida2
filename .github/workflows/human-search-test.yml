@@ -301,7 +301,12 @@ jobs:
             sleep 10
           done
           test "$serving_ok" = "1"
-          echo "Vespa restored and serving health is OK."
+          curl --fail --silent --show-error --max-time 15 \
+            -H "Content-Type: application/json" \
+            --data '{"yql":"select url from paida where doc_type contains \"page\"","hits":1}' \
+            http://127.0.0.1:8080/search/ > "$RUNNER_TEMP/paida2-human-vespa-count.json"
+          jq -e '.root.fields.totalCount > 0' "$RUNNER_TEMP/paida2-human-vespa-count.json" >/dev/null
+          echo "Vespa restored, serving health is OK, and indexed page documents are present."
 
       - name: Start Paida2 and publish the temporary human-test link
         shell: bash
