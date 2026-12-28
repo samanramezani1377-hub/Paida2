@@ -202,7 +202,7 @@ jobs:
           path: |
             ${{ runner.temp }}/paida2-snapshot-store/judge-cache/${{ steps.files.outputs.id }}
             ${{ runner.temp }}/paida2-snapshot-store/huggingface-cache
-          key: paida2-judge-${{ runner.os }}-${{ steps.files.outputs.id }}-${{ hashFiles('queries/judge.tsv', 'tools/judge.py', 'tools/judge_search.py', 'tools/judge_text.py') }}
+          key: paida2-judge-${{ runner.os }}-${{ steps.files.outputs.id }}-${{ hashFiles('queries/judge.tsv', 'tools/judge.py', 'tools/judge_search.py', 'tools/judge_text.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             paida2-judge-${{ runner.os }}-${{ steps.files.outputs.id }}-
 
@@ -265,13 +265,13 @@ jobs:
           retention-days: 90
 
       - name: Save snapshot-scoped Judge cache
-        if: always()
+        if: always() && steps.files.outputs.id != ''
         uses: actions/cache/save@v4
         with:
           path: |
             ${{ runner.temp }}/paida2-snapshot-store/judge-cache/${{ steps.files.outputs.id }}
             ${{ runner.temp }}/paida2-snapshot-store/huggingface-cache
-          key: paida2-judge-${{ runner.os }}-${{ steps.files.outputs.id }}-${{ hashFiles('queries/judge.tsv', 'tools/judge.py', 'tools/judge_search.py', 'tools/judge_text.py') }}
+          key: paida2-judge-${{ runner.os }}-${{ steps.files.outputs.id }}-${{ hashFiles('queries/judge.tsv', 'tools/judge.py', 'tools/judge_search.py', 'tools/judge_text.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Stop temporary inference services
         if: always()
