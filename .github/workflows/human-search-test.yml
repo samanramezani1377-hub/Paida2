@@ -1,5 +1,5 @@
 name: Human Search Test
-run-name: Paida2 Human Search Test (\${{ inputs.duration_minutes }} min)
+run-name: Paida2 Human Search Test (${{ inputs.duration_minutes }} min)
 
 # A temporary, manually started live search session on the normal GitHub-hosted runner.
 # Restore only the newest Paida2-built resumable Vespa checkpoint. Do not import
@@ -25,7 +25,7 @@ jobs:
   human-search:
     name: Start isolated Paida2 search session
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 360
 
     services:
       postgres:
@@ -54,14 +54,14 @@ jobs:
         id: duration
         shell: bash
         env:
-          REQUESTED_MINUTES: \${{ inputs.duration_minutes }}
+          REQUESTED_MINUTES: ${{ inputs.duration_minutes }}
         run: |
           set -euo pipefail
           if ! [[ "$REQUESTED_MINUTES" =~ ^[0-9]+([.]0+)?$ ]]; then
             echo "::error::Duration must be a whole number of minutes."
             exit 1
           fi
-          minutes=\${REQUESTED_MINUTES%%.*}
+          minutes=${REQUESTED_MINUTES%%.*}
           if (( minutes < 1 || minutes > 300 )); then
             echo "::error::Duration must be between 1 and 300 minutes."
             exit 1
@@ -108,7 +108,7 @@ jobs:
       - name: Select the newest resumable Paida2 index checkpoint
         id: checkpoint
         env:
-          GH_TOKEN: \${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
@@ -161,9 +161,9 @@ jobs:
 
       - name: Download selected checkpoint artifact
         env:
-          GH_TOKEN: \${{ github.token }}
-          CHECKPOINT_RUN_ID: \${{ steps.checkpoint.outputs.run_id }}
-          CHECKPOINT_NAME: \${{ steps.checkpoint.outputs.name }}
+          GH_TOKEN: ${{ github.token }}
+          CHECKPOINT_RUN_ID: ${{ steps.checkpoint.outputs.run_id }}
+          CHECKPOINT_NAME: ${{ steps.checkpoint.outputs.name }}
         shell: bash
         run: |
           set -euo pipefail
@@ -251,7 +251,7 @@ jobs:
 
           config_ok=0
           embed_ok=0
-          for attempt in $(seq 1 180); do
+          for attempt in $(seq 1 90); do
             curl -fsS --max-time 5 http://127.0.0.1:19071/state/v1/health >/dev/null && config_ok=1 || true
             curl -fsS --max-time 5 http://127.0.0.1:8081/health >/dev/null && embed_ok=1 || true
             if [[ "$config_ok" == "1" && "$embed_ok" == "1" ]]; then
@@ -268,7 +268,7 @@ jobs:
               exit 1
             fi
             if (( attempt % 6 == 0 )); then
-              echo "Waiting for Vespa configserver and E5: attempt=$attempt/180"
+              echo "Waiting for Vespa configserver and E5: attempt=$attempt/90"
               free -h
               df -h /
             fi
@@ -289,13 +289,13 @@ jobs:
           }
 
           serving_ok=0
-          for attempt in $(seq 1 180); do
+          for attempt in $(seq 1 90); do
             if curl -fsS --max-time 5 http://127.0.0.1:8080/state/v1/health >/dev/null; then
               serving_ok=1
               break
             fi
             if (( attempt % 6 == 0 )); then
-              echo "Waiting for Vespa serving health: attempt=$attempt/180"
+              echo "Waiting for Vespa serving health: attempt=$attempt/90"
               docker logs --tail 100 paida2-human-vespa || true
             fi
             sleep 10
@@ -306,14 +306,15 @@ jobs:
       - name: Start Paida2 and publish the temporary human-test link
         shell: bash
         env:
-          SNAPSHOT_ID: \${{ steps.verify.outputs.snapshot_id }}
-          INDEXED_PAGES: \${{ steps.verify.outputs.pages }}
-          INDEXED_IMAGES: \${{ steps.verify.outputs.images }}
-          INDEXED_VIDEOS: \${{ steps.verify.outputs.videos }}
-          CHECKPOINT_SEQUENCE: \${{ steps.verify.outputs.checkpoint_sequence }}
+          SNAPSHOT_ID: ${{ steps.verify.outputs.snapshot_id }}
+          INDEXED_PAGES: ${{ steps.verify.outputs.pages }}
+          INDEXED_IMAGES: ${{ steps.verify.outputs.images }}
+          INDEXED_VIDEOS: ${{ steps.verify.outputs.videos }}
+          CHECKPOINT_SEQUENCE: ${{ steps.verify.outputs.checkpoint_sequence }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/paida2-human-data"
+          export PAIDA_DATA_DIR="$RUNNER_TEMP/paida2-human-data"
 
           ./target/release/paida serve > "$RUNNER_TEMP/paida2-human-server.log" 2>&1 &
           PAIDA_PID=$!
@@ -330,7 +331,7 @@ jobs:
           trap cleanup EXIT INT TERM
 
           ready=0
-          for attempt in $(seq 1 180); do
+          for attempt in $(seq 1 90); do
             if curl -fsS --max-time 5 http://127.0.0.1:8082/ready > "$RUNNER_TEMP/paida2-human-ready.json"; then
               ready=1
               break
@@ -341,13 +342,13 @@ jobs:
               exit 1
             fi
             if (( attempt % 6 == 0 )); then
-              echo "Waiting for Paida2 readiness: attempt=$attempt/180"
+              echo "Waiting for Paida2 readiness: attempt=$attempt/90"
             fi
             sleep 10
           done
           if (( ready == 0 )); then
             cat "$RUNNER_TEMP/paida2-human-server.log"
-            echo "::error::Paida2 did not become ready within 30 minutes."
+            echo "::error::Paida2 did not become ready within 15 minutes."
             exit 1
           fi
 
@@ -451,14 +452,14 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: paida2-human-search-diagnostics-\${{ github.run_id }}-\${{ github.run_attempt }}
+          name: paida2-human-search-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            \${{ runner.temp }}/paida2-human-server.log
-            \${{ runner.temp }}/paida2-human-cloudflared.log
-            \${{ runner.temp }}/paida2-human-ready.json
-            \${{ runner.temp }}/paida2-human-smoke-search.json
-            \${{ runner.temp }}/paida2-human-checkpoint-summary.json
-            \${{ runner.temp }}/paida2-human-vespa-deploy.json
+            ${{ runner.temp }}/paida2-human-server.log
+            ${{ runner.temp }}/paida2-human-cloudflared.log
+            ${{ runner.temp }}/paida2-human-ready.json
+            ${{ runner.temp }}/paida2-human-smoke-search.json
+            ${{ runner.temp }}/paida2-human-checkpoint-summary.json
+            ${{ runner.temp }}/paida2-human-vespa-deploy.json
           if-no-files-found: ignore
           compression-level: 6
           retention-days: 7
