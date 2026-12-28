@@ -214,6 +214,7 @@ jobs:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
           SOURCE_ARTIFACT_NAME: ${{ steps.source-reference.outputs.name }}
           SOURCE_ARTIFACT_ID: ${{ steps.source-reference.outputs.artifact_id }}
+          SOURCE_ARTIFACT_RUN_ID: ${{ steps.database.outputs.run_id }}
           SOURCE_RUN_ID: ${{ steps.database.outputs.source_run_id }}
           SOURCE_SHA256: ${{ steps.source-verify.outputs.sha256 }}
         run: bash -e .github/scripts/search-index/step-16.sh
@@ -259,6 +260,7 @@ jobs:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
           SOURCE_ARTIFACT_NAME: ${{ steps.source-reference.outputs.name }}
           SOURCE_ARTIFACT_ID: ${{ steps.source-reference.outputs.artifact_id }}
+          SOURCE_ARTIFACT_RUN_ID: ${{ steps.database.outputs.run_id }}
           SOURCE_RUN_ID: ${{ steps.database.outputs.source_run_id }}
           SOURCE_SHA256: ${{ steps.source-verify.outputs.sha256 }}
         run: bash -e .github/scripts/search-index/step-20.sh
