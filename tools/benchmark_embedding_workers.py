@@ -68,6 +68,7 @@ def parse_server_timings(container: str, since: str) -> tuple[list[float], list[
             item = json.loads(line)
         except json.JSONDecodeError:
             item = None
+        found_structured_timing = False
         if isinstance(item, dict):
             fields = item.get("fields", item)
             if isinstance(fields, dict):
@@ -77,6 +78,9 @@ def parse_server_timings(container: str, since: str) -> tuple[list[float], list[
                         match = re.search(r"[0-9]+(?:[.][0-9]+)?", str(value))
                         if match:
                             target.append(float(match.group(0)))
+                            found_structured_timing = True
+        if found_structured_timing:
+            continue
         for key, target in (("queue_time", queue_values), ("inference_time", inference_values)):
             match = re.search(rf"{key}[\\\":= ]+([0-9]+(?:[.][0-9]+)?)", line, re.IGNORECASE)
             if match:
