@@ -16,7 +16,7 @@ import shutil
 import signal
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from threading import Lock, local
 from requests.adapters import HTTPAdapter
@@ -312,9 +312,13 @@ def decode_body(blob, decompressor):
     return raw.decode("utf-8", "replace")
 
 
-def embed_batch(endpoint, texts, metrics):
+def embed_batch(endpoint, texts, metrics, submitted_at=None):
     # Each worker owns its request connection; concurrent calls never share a mutable Session.
     started = time.monotonic()
+    queue_wait = max(0.0, started - submitted_at) if submitted_at is not None else 0.0
+    with _METRIC_LOCK:
+        metrics["embedding_client_queue_wait_seconds"] += queue_wait
+        metrics["embedding_client_queue_wait_samples"] += 1
     response = worker_session().post(
         f"{endpoint.rstrip('/')}/embed",
         json={"inputs": [f"passage: {text}" for text in texts], "truncate": True},
@@ -333,7 +337,7 @@ def embed_batch(endpoint, texts, metrics):
         metrics["embedding_documents"] += len(texts)
         metrics["embedding_request_wall_seconds"] += elapsed
         metrics["embedding_max_request_seconds"] = max(metrics["embedding_max_request_seconds"], elapsed)
-    return vectors, elapsed
+    return vectors, elapsed, queue_wait
 
 
 RETRY_STATUSES = {429, 500, 502, 503, 504, 507}
@@ -550,12 +554,14 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
         metrics["decompression_seconds"] += time.monotonic() - decompress_started
         texts = [f"{(row[2] or '')}\n{(row[3] or '')}\n{body[:1200]}"
                  for row, body in zip(rows, bodies)]
-        pending.append((rows, bodies, embed_pool.submit(embed_batch, embedding_url, texts, metrics)))
+        submitted_at = time.monotonic()
+        future = embed_pool.submit(embed_batch, embedding_url, texts, metrics, submitted_at)
+        pending.append((rows, bodies, future, submitted_at))
 
-    def feed_ready(rows, bodies, embedding_future):
+    def feed_ready(rows, bodies, embedding_future, submitted_at):
         nonlocal processed, last_url
         embedding_wait_started = time.monotonic()
-        vectors, embed_elapsed = embedding_future.result()
+        vectors, embed_elapsed, queue_wait = embedding_future.result()
         metrics["embedding_wait_seconds"] += time.monotonic() - embedding_wait_started
 
         feed_documents = []
@@ -587,15 +593,23 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
             )
 
     with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
-        # Once shutdown is requested, stop fetching new source rows but drain every
-        # already-submitted embedding/feed batch. Each completed feed is checkpointed
-        # atomically, so cancellation preserves the maximum confirmed progress.
+        # Keep at most one submitted batch per worker: no unbounded executor backlog.
+        # Observe completions as they happen, but commit/feed in source order so the
+        # monotonic URL checkpoint can never skip an unfinished earlier batch.
+        completed = set()
         while pending or (not exhausted and not shutdown_requested()):
-            while not shutdown_requested() and not exhausted and len(pending) < EMBED_WORKERS + 1:
+            while not shutdown_requested() and not exhausted and len(pending) < EMBED_WORKERS:
                 queue_next()
-            if pending:
-                rows, bodies, future = pending.pop(0)
-                feed_ready(rows, bodies, future)
+            if not pending:
+                continue
+            if pending[0][2] not in completed:
+                unfinished = [item[2] for item in pending if item[2] not in completed]
+                done, _ = wait(unfinished, return_when=FIRST_COMPLETED)
+                completed.update(done)
+            while pending and pending[0][2] in completed:
+                rows, bodies, future, submitted_at = pending.pop(0)
+                completed.discard(future)
+                feed_ready(rows, bodies, future, submitted_at)
     cur.close()
     metrics["pages_seconds"] += time.monotonic() - started
     return processed
@@ -663,12 +677,14 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
             exhausted = True
             return
         texts = [f"{row[3] or ''}\n{row[4] or ''}\n{row[1]}" for row in rows]
-        pending.append((rows, embed_pool.submit(embed_batch, embedding_url, texts, metrics)))
+        submitted_at = time.monotonic()
+        future = embed_pool.submit(embed_batch, embedding_url, texts, metrics, submitted_at)
+        pending.append((rows, future, submitted_at))
 
-    def feed_ready(rows, future):
+    def feed_ready(rows, future, submitted_at):
         nonlocal processed, last_key
         embedding_wait_started = time.monotonic()
-        vectors, embed_elapsed = future.result()
+        vectors, embed_elapsed, queue_wait = future.result()
         metrics["embedding_wait_seconds"] += time.monotonic() - embedding_wait_started
 
         feed_documents = []
@@ -703,15 +719,21 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
             )
 
     with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
-        # Once shutdown is requested, stop fetching new source rows but drain every
-        # already-submitted embedding/feed batch. Each completed feed is checkpointed
-        # atomically, so cancellation preserves the maximum confirmed progress.
+        # Bound submitted batches to active workers and retain source-order commits.
+        completed = set()
         while pending or (not exhausted and not shutdown_requested()):
-            while not shutdown_requested() and not exhausted and len(pending) < EMBED_WORKERS + 1:
+            while not shutdown_requested() and not exhausted and len(pending) < EMBED_WORKERS:
                 queue_next()
-            if pending:
-                rows, future = pending.pop(0)
-                feed_ready(rows, future)
+            if not pending:
+                continue
+            if pending[0][1] not in completed:
+                unfinished = [item[1] for item in pending if item[1] not in completed]
+                done, _ = wait(unfinished, return_when=FIRST_COMPLETED)
+                completed.update(done)
+            while pending and pending[0][1] in completed:
+                rows, future, submitted_at = pending.pop(0)
+                completed.discard(future)
+                feed_ready(rows, future, submitted_at)
     cur.close()
     metrics[f"{kind}_seconds"] += time.monotonic() - started
     return processed
