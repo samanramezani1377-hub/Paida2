@@ -192,7 +192,7 @@ jobs:
       - name: Restore snapshot-scoped Judge score cache
         run: |
           set -euo pipefail
-          cache_dir="$SNAPSHOT_STORE/judge-cache/${{ steps.snapshot.outputs.id }}"
+          cache_dir="$SNAPSHOT_STORE/judge-cache/${{ steps.files.outputs.id }}"
           mkdir -p "$cache_dir"
           if [[ -s "$cache_dir/scores.json" ]]; then
             mkdir -p previous
@@ -202,7 +202,7 @@ jobs:
 
       - name: Retrieve all Judge variants in parallel
         env:
-          EXPECTED_SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          EXPECTED_SNAPSHOT_ID: ${{ steps.files.outputs.id }}
         run: |
           set -euo pipefail
           python3 tools/judge_search.py \
@@ -220,7 +220,7 @@ jobs:
           OMP_NUM_THREADS: "1"
           MKL_NUM_THREADS: "1"
           OPENBLAS_NUM_THREADS: "1"
-          JUDGE_SCORE_CACHE: ${{ inputs.snapshot_store }}/judge-cache/${{ steps.snapshot.outputs.id }}/scores.json
+          JUDGE_SCORE_CACHE: ${{ inputs.snapshot_store }}/judge-cache/${{ steps.files.outputs.id }}/scores.json
         run: |
           set -euo pipefail
           python3 tools/judge.py
@@ -229,7 +229,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: paida2-judged-report-${{ steps.snapshot.outputs.id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: paida2-judged-report-${{ steps.files.outputs.id }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             judged/judged.md
             judged/summary.md
