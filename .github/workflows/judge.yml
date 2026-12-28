@@ -196,7 +196,17 @@ jobs:
           python3 -m pip install "psycopg[binary]==3.2.*" zstandard requests sentence-transformers
           python3 -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 
-      - name: Restore snapshot-scoped Judge score cache
+      - name: Restore snapshot-scoped Judge cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/paida2-snapshot-store/judge-cache/${{ steps.files.outputs.id }}
+            ${{ runner.temp }}/paida2-snapshot-store/huggingface-cache
+          key: paida2-judge-${{ runner.os }}-${{ steps.files.outputs.id }}-${{ hashFiles('queries/judge.tsv', 'tools/judge.py', 'tools/judge_search.py', 'tools/judge_text.py') }}
+          restore-keys: |
+            paida2-judge-${{ runner.os }}-${{ steps.files.outputs.id }}-
+
+      - name: Prepare restored CrossEncoder score cache
         run: |
           set -euo pipefail
           cache_dir="$SNAPSHOT_STORE/judge-cache/${{ steps.files.outputs.id }}"
@@ -204,7 +214,9 @@ jobs:
           if [[ -s "$cache_dir/scores.json" ]]; then
             mkdir -p previous
             cp "$cache_dir/scores.json" previous/scores.json
-            echo "Restored persistent CrossEncoder score cache."
+            echo "Restored snapshot-scoped CrossEncoder scores."
+          else
+            echo "No prior score cache for this snapshot; scoring will start empty."
           fi
 
       - name: Retrieve all Judge variants in parallel
@@ -251,6 +263,15 @@ jobs:
           if-no-files-found: ignore
           compression-level: 6
           retention-days: 90
+
+      - name: Save snapshot-scoped Judge cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/paida2-snapshot-store/judge-cache/${{ steps.files.outputs.id }}
+            ${{ runner.temp }}/paida2-snapshot-store/huggingface-cache
+          key: paida2-judge-${{ runner.os }}-${{ steps.files.outputs.id }}-${{ hashFiles('queries/judge.tsv', 'tools/judge.py', 'tools/judge_search.py', 'tools/judge_text.py') }}
 
       - name: Stop temporary inference services
         if: always()
