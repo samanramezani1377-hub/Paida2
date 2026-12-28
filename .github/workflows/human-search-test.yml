@@ -1,0 +1,471 @@
+name: Human Search Test
+run-name: Paida2 Human Search Test (\${{ inputs.duration_minutes }} min)
+
+# A temporary, manually started live search session on the normal GitHub-hosted runner.
+# Restore only the newest Paida2-built resumable Vespa checkpoint. Do not import
+# the separate Judge source dump into the runtime PostgreSQL database.
+on:
+  workflow_dispatch:
+    inputs:
+      duration_minutes:
+        description: "How long the temporary Paida2 search page should stay online (1–300 minutes)"
+        required: true
+        type: number
+        default: 30
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: paida2-human-search-test
+  cancel-in-progress: true
+
+jobs:
+  human-search:
+    name: Start isolated Paida2 search session
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_USER: paida
+          POSTGRES_PASSWORD: paida_human_test_ephemeral
+          POSTGRES_DB: paida2_human_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U paida -d paida2_human_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 60
+
+    env:
+      PAIDA_DATABASE_URL: postgresql://paida:paida_human_test_ephemeral@127.0.0.1:5432/paida2_human_test
+      PAIDA_VESPA_URL: http://127.0.0.1:8080
+      PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
+      PAIDA_LISTEN: 127.0.0.1:8082
+      RUST_LOG: info,paida=info
+
+    steps:
+      - name: Validate requested session duration
+        id: duration
+        shell: bash
+        env:
+          REQUESTED_MINUTES: \${{ inputs.duration_minutes }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$REQUESTED_MINUTES" =~ ^[0-9]+([.]0+)?$ ]]; then
+            echo "::error::Duration must be a whole number of minutes."
+            exit 1
+          fi
+          minutes=\${REQUESTED_MINUTES%%.*}
+          if (( minutes < 1 || minutes > 300 )); then
+            echo "::error::Duration must be between 1 and 300 minutes."
+            exit 1
+          fi
+          echo "SESSION_MINUTES=$minutes" >> "$GITHUB_ENV"
+          echo "minutes=$minutes" >> "$GITHUB_OUTPUT"
+          echo "::notice::Paida2 human search session requested for $minutes minutes."
+
+      - name: Free unused runner disk space
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/powershell
+          df -h /
+
+      - name: Check out Paida2
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build the real Paida2 search application
+        env:
+          CARGO_BUILD_JOBS: "2"
+        run: cargo build --release --locked
+
+      - name: Install checkpoint archive tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v zstd >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install --yes zstd
+          fi
+          zstd --version
+
+      - name: Select the newest resumable Paida2 index checkpoint
+        id: checkpoint
+        env:
+          GH_TOKEN: \${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifacts=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | jq -s '[.[].artifacts[]?]')
+          item=$(jq -c '
+            [
+              .[]
+              | select(
+                  .expired == false
+                  and (.name | startswith("paida2-main-index-checkpoint-"))
+                  and (.size_in_bytes // 0) > 0
+                  and (.workflow_run.id // 0) > 0
+                  and .workflow_run.head_branch == "main"
+              )
+            ]
+            | sort_by(.created_at, .id)
+            | last // empty
+          ' <<< "$artifacts")
+
+          if [[ -z "$item" || "$item" == "null" ]]; then
+            echo "::error::No non-expired Paida2 resumable index checkpoint was found."
+            exit 1
+          fi
+
+          name=$(jq -r '.name' <<< "$item")
+          run_id=$(jq -r '.workflow_run.id' <<< "$item")
+          artifact_id=$(jq -r '.id' <<< "$item")
+          created_at=$(jq -r '.created_at' <<< "$item")
+          size=$(jq -r '.size_in_bytes' <<< "$item")
+
+          {
+            echo "name=$name"
+            echo "run_id=$run_id"
+            echo "artifact_id=$artifact_id"
+            echo "created_at=$created_at"
+            echo "size=$size"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## Paida2 Human Search Test"
+            echo
+            echo "- Selected checkpoint: \`$name\`"
+            echo "- Artifact ID: \`$artifact_id\`"
+            echo "- Created: $created_at"
+            echo "- Download size: $((size / 1024 / 1024)) MiB"
+            echo "- Index status: **incomplete checkpoint**"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "::notice::Selected newest resumable checkpoint $name (artifact $artifact_id)."
+
+      - name: Download selected checkpoint artifact
+        env:
+          GH_TOKEN: \${{ github.token }}
+          CHECKPOINT_RUN_ID: \${{ steps.checkpoint.outputs.run_id }}
+          CHECKPOINT_NAME: \${{ steps.checkpoint.outputs.name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/paida2-human-checkpoint-download"
+          gh run download "$CHECKPOINT_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name "$CHECKPOINT_NAME" \
+            --dir "$RUNNER_TEMP/paida2-human-checkpoint-download"
+          test -s "$RUNNER_TEMP/paida2-human-checkpoint-download/index-checkpoint.tar.zst"
+          test -s "$RUNNER_TEMP/paida2-human-checkpoint-download/index-checkpoint.tar.zst.sha256"
+          df -h /
+
+      - name: Verify and extract the resumable checkpoint
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          download="$RUNNER_TEMP/paida2-human-checkpoint-download"
+          archive="$download/index-checkpoint.tar.zst"
+          extract="$RUNNER_TEMP/paida2-human-checkpoint"
+
+          (cd "$download" && sha256sum --check index-checkpoint.tar.zst.sha256)
+          tar --zstd -tf "$archive" > "$RUNNER_TEMP/paida2-human-checkpoint-files.txt"
+          python3 - "$RUNNER_TEMP/paida2-human-checkpoint-files.txt" <<'PY'
+          import pathlib, sys
+          entries = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+          if not entries:
+              raise SystemExit("checkpoint archive is empty")
+          for entry in entries:
+              path = pathlib.PurePosixPath(entry)
+              if path.is_absolute() or ".." in path.parts:
+                  raise SystemExit(f"unsafe checkpoint archive path: {entry}")
+          required = {
+              "paida2-main-index/vespa-var",
+              "index-state.json",
+              "pagerank.json",
+              "snapshot/resumable-manifest.json",
+              "snapshot/bundle-metadata.json",
+              "snapshot/vespa-application.zip",
+          }
+          missing = sorted(name for name in required if not any(
+              entry == name or entry.startswith(name + "/") for entry in entries
+          ))
+          if missing:
+              raise SystemExit("checkpoint archive is missing required paths: " + ", ".join(missing))
+          PY
+
+          mkdir -p "$extract"
+          tar --zstd -xf "$archive" -C "$extract"
+          rm -f "$archive" "$archive.sha256"
+          python3 tools/verify_human_search_checkpoint.py "$extract" | tee "$RUNNER_TEMP/paida2-human-checkpoint-summary.json"
+
+          python3 - "$RUNNER_TEMP/paida2-human-checkpoint-summary.json" "$GITHUB_OUTPUT" <<'PY'
+          import json, pathlib, sys
+          data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          with open(sys.argv[2], "a", encoding="utf-8") as output:
+              for key in ("snapshot_id", "pages", "images", "videos", "checkpoint_sequence"):
+                  output.write(f"{key}={data[key]}\n")
+          PY
+          df -h /
+
+      - name: Restore Vespa checkpoint data and start inference services
+        shell: bash
+        run: |
+          set -euo pipefail
+          checkpoint="$RUNNER_TEMP/paida2-human-checkpoint"
+          vespa_data="$checkpoint/paida2-main-index/vespa-var"
+          app_zip="$checkpoint/snapshot/vespa-application.zip"
+          mkdir -p "$RUNNER_TEMP/paida2-human-embedding-cache" "$RUNNER_TEMP/paida2-human-data"
+          sudo chown -R 1000:1000 "$vespa_data"
+          sudo chmod 0755 "$vespa_data"
+
+          docker run -d --name paida2-human-vespa --hostname vespa --privileged \
+            --ulimit nofile=65535:65535 \
+            -p 8080:8080 -p 19071:19071 \
+            -v "$vespa_data:/opt/vespa/var" \
+            vespaengine/vespa:8.763.13
+
+          docker run -d --name paida2-human-embeddings \
+            -p 8081:80 \
+            -v "$RUNNER_TEMP/paida2-human-embedding-cache:/data" \
+            ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
+            --model-id intfloat/multilingual-e5-small \
+            --max-client-batch-size 32
+
+          config_ok=0
+          embed_ok=0
+          for attempt in $(seq 1 180); do
+            curl -fsS --max-time 5 http://127.0.0.1:19071/state/v1/health >/dev/null && config_ok=1 || true
+            curl -fsS --max-time 5 http://127.0.0.1:8081/health >/dev/null && embed_ok=1 || true
+            if [[ "$config_ok" == "1" && "$embed_ok" == "1" ]]; then
+              break
+            fi
+            if [[ "$(docker inspect paida2-human-vespa --format '{{.State.Running}}' 2>/dev/null || echo false)" != "true" ]]; then
+              docker logs --tail 300 paida2-human-vespa || true
+              echo "::error::Vespa exited before configserver became healthy."
+              exit 1
+            fi
+            if [[ "$(docker inspect paida2-human-embeddings --format '{{.State.Running}}' 2>/dev/null || echo false)" != "true" ]]; then
+              docker logs --tail 300 paida2-human-embeddings || true
+              echo "::error::Embedding service exited before becoming healthy."
+              exit 1
+            fi
+            if (( attempt % 6 == 0 )); then
+              echo "Waiting for Vespa configserver and E5: attempt=$attempt/180"
+              free -h
+              df -h /
+            fi
+            sleep 10
+          done
+          test "$config_ok" = "1"
+          test "$embed_ok" = "1"
+
+          deploy_status=$(curl --silent --show-error --retry 5 --retry-delay 5 \
+            -o "$RUNNER_TEMP/paida2-human-vespa-deploy.json" \
+            -w '%{http_code}' -X POST -H "Content-Type: application/zip" \
+            --data-binary @"$app_zip" \
+            http://127.0.0.1:19071/application/v2/tenant/default/prepareandactivate)
+          cat "$RUNNER_TEMP/paida2-human-vespa-deploy.json"
+          [[ "$deploy_status" =~ ^2 ]] || {
+            echo "::error::Vespa application deployment failed with HTTP $deploy_status."
+            exit 1
+          }
+
+          serving_ok=0
+          for attempt in $(seq 1 180); do
+            if curl -fsS --max-time 5 http://127.0.0.1:8080/state/v1/health >/dev/null; then
+              serving_ok=1
+              break
+            fi
+            if (( attempt % 6 == 0 )); then
+              echo "Waiting for Vespa serving health: attempt=$attempt/180"
+              docker logs --tail 100 paida2-human-vespa || true
+            fi
+            sleep 10
+          done
+          test "$serving_ok" = "1"
+          echo "Vespa restored and serving health is OK."
+
+      - name: Start Paida2 and publish the temporary human-test link
+        shell: bash
+        env:
+          SNAPSHOT_ID: \${{ steps.verify.outputs.snapshot_id }}
+          INDEXED_PAGES: \${{ steps.verify.outputs.pages }}
+          INDEXED_IMAGES: \${{ steps.verify.outputs.images }}
+          INDEXED_VIDEOS: \${{ steps.verify.outputs.videos }}
+          CHECKPOINT_SEQUENCE: \${{ steps.verify.outputs.checkpoint_sequence }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/paida2-human-data"
+
+          ./target/release/paida serve > "$RUNNER_TEMP/paida2-human-server.log" 2>&1 &
+          PAIDA_PID=$!
+          CLOUDFLARED_PID=""
+
+          cleanup() {
+            if [[ -n "$CLOUDFLARED_PID" ]]; then
+              kill "$CLOUDFLARED_PID" 2>/dev/null || true
+              wait "$CLOUDFLARED_PID" 2>/dev/null || true
+            fi
+            kill "$PAIDA_PID" 2>/dev/null || true
+            wait "$PAIDA_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT INT TERM
+
+          ready=0
+          for attempt in $(seq 1 180); do
+            if curl -fsS --max-time 5 http://127.0.0.1:8082/ready > "$RUNNER_TEMP/paida2-human-ready.json"; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$PAIDA_PID" 2>/dev/null; then
+              cat "$RUNNER_TEMP/paida2-human-server.log"
+              echo "::error::Paida2 exited before becoming ready."
+              exit 1
+            fi
+            if (( attempt % 6 == 0 )); then
+              echo "Waiting for Paida2 readiness: attempt=$attempt/180"
+            fi
+            sleep 10
+          done
+          if (( ready == 0 )); then
+            cat "$RUNNER_TEMP/paida2-human-server.log"
+            echo "::error::Paida2 did not become ready within 30 minutes."
+            exit 1
+          fi
+
+          curl --fail --silent --show-error --get \
+            --data-urlencode "q=ایران" \
+            http://127.0.0.1:8082/search > "$RUNNER_TEMP/paida2-human-smoke-search.json"
+
+          curl --fail --silent --show-error --location \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            --output "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          "$RUNNER_TEMP/cloudflared" --version
+
+          "$RUNNER_TEMP/cloudflared" tunnel --no-autoupdate --url http://127.0.0.1:8082 \
+            > "$RUNNER_TEMP/paida2-human-cloudflared.log" 2>&1 &
+          CLOUDFLARED_PID=$!
+
+          public_url=""
+          for attempt in $(seq 1 90); do
+            public_url=$(grep -m1 -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' \
+              "$RUNNER_TEMP/paida2-human-cloudflared.log" || true)
+            if [[ -n "$public_url" ]]; then
+              break
+            fi
+            if ! kill -0 "$CLOUDFLARED_PID" 2>/dev/null; then
+              cat "$RUNNER_TEMP/paida2-human-cloudflared.log"
+              echo "::error::Cloudflare Tunnel exited before creating a public URL."
+              exit 1
+            fi
+            sleep 2
+          done
+          if [[ -z "$public_url" ]]; then
+            cat "$RUNNER_TEMP/paida2-human-cloudflared.log"
+            echo "::error::Could not obtain a temporary Cloudflare URL."
+            exit 1
+          fi
+
+          {
+            echo "## Paida2 — Human Search Test"
+            echo
+            echo "**Temporary search page:** [$public_url]($public_url)"
+            echo
+            echo "- Session duration: **$SESSION_MINUTES minutes**"
+            echo "- Snapshot: \`$SNAPSHOT_ID\`"
+            echo "- Index state: **incomplete resumable checkpoint**"
+            echo "- Confirmed indexed documents: $INDEXED_PAGES pages, $INDEXED_IMAGES images, $INDEXED_VIDEOS videos"
+            echo "- Checkpoint sequence: $CHECKPOINT_SEQUENCE"
+            echo "- Runtime: Paida2 Rust app + PostgreSQL 19 + Vespa + multilingual E5-small"
+            echo "- Data handling: source artifact is not imported; runtime PostgreSQL is fresh and isolated"
+            echo "- Access: anyone with this temporary link can use the search UI while the session is active"
+            echo "- Expiry: the app, Vespa, embedding service and tunnel stop when the session ends"
+            echo
+            echo "> Keep this workflow run open while testing. The link stops working when this run ends."
+            echo
+            echo "> Direct-answer lookup uses PostgreSQL page text; because this isolated test uses a fresh runtime database, direct answers may be absent. Search retrieval uses the restored Vespa checkpoint."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "::notice title=Temporary Paida2 search page::$public_url"
+          echo "Paida2 is ready: $public_url"
+          echo "The session will remain available for $SESSION_MINUTES minutes."
+
+          end_at=$((SECONDS + SESSION_MINUTES * 60))
+          while (( SECONDS < end_at )); do
+            if ! kill -0 "$PAIDA_PID" 2>/dev/null; then
+              cat "$RUNNER_TEMP/paida2-human-server.log"
+              echo "::error::Paida2 server stopped unexpectedly."
+              exit 1
+            fi
+            if ! kill -0 "$CLOUDFLARED_PID" 2>/dev/null; then
+              cat "$RUNNER_TEMP/paida2-human-cloudflared.log"
+              echo "::error::Cloudflare Tunnel stopped unexpectedly."
+              exit 1
+            fi
+            if ! curl -fsS --max-time 10 http://127.0.0.1:8082/ready >/dev/null; then
+              echo "::error::Paida2 readiness check failed during the session."
+              exit 1
+            fi
+            sleep 10
+          done
+
+          echo "::notice::The $SESSION_MINUTES-minute Paida2 human search session has ended."
+          {
+            echo
+            echo "**Session ended:** the temporary link is now offline."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show service logs if the session failed
+        if: failure()
+        shell: bash
+        run: |
+          echo "----- Paida2 server -----"
+          cat "$RUNNER_TEMP/paida2-human-server.log" 2>/dev/null || true
+          echo "----- Vespa -----"
+          docker logs --tail 500 paida2-human-vespa 2>&1 || true
+          echo "----- Embeddings -----"
+          docker logs --tail 500 paida2-human-embeddings 2>&1 || true
+          echo "----- Cloudflare Tunnel -----"
+          cat "$RUNNER_TEMP/paida2-human-cloudflared.log" 2>/dev/null || true
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-human-search-diagnostics-\${{ github.run_id }}-\${{ github.run_attempt }}
+          path: |
+            \${{ runner.temp }}/paida2-human-server.log
+            \${{ runner.temp }}/paida2-human-cloudflared.log
+            \${{ runner.temp }}/paida2-human-ready.json
+            \${{ runner.temp }}/paida2-human-smoke-search.json
+            \${{ runner.temp }}/paida2-human-checkpoint-summary.json
+            \${{ runner.temp }}/paida2-human-vespa-deploy.json
+          if-no-files-found: ignore
+          compression-level: 6
+          retention-days: 7
+
+      - name: Stop temporary Paida2 services
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          docker rm -f paida2-human-embeddings paida2-human-vespa >/dev/null 2>&1 || true
