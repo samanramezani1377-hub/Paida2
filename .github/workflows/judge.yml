@@ -1,4 +1,5 @@
 name: Judge
+# Judge prefers a complete index and may fall back to a verified resumable checkpoint.
 
 # Manual only. No push, pull_request, schedule or workflow_run trigger is defined.
 on:
