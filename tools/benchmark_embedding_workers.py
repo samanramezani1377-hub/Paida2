@@ -115,8 +115,7 @@ def run_configuration(endpoint: str, container: str, workers: int, batch_size: i
     sampler.start()
     local = threading.local()
 
-    def request_batch(batch_index: int) -> dict:
-        submitted = time.monotonic()
+    def request_batch(batch_index: int, submitted_at: float) -> dict:
         started = time.monotonic()
         session = getattr(local, "session", None)
         if session is None:
@@ -134,7 +133,7 @@ def run_configuration(endpoint: str, container: str, workers: int, batch_size: i
         elapsed = time.monotonic() - started
         return {
             "batch": batch_index,
-            "client_queue_wait_seconds": started - submitted,
+            "client_queue_wait_seconds": started - submitted_at,
             "request_latency_seconds": elapsed,
             "documents": len(vectors),
         }
@@ -153,7 +152,8 @@ def run_configuration(endpoint: str, container: str, workers: int, batch_size: i
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             while next_batch < batches or pending:
                 while next_batch < batches and len(pending) < workers:
-                    future = pool.submit(request_batch, next_batch)
+                    submitted_at = time.monotonic()
+                    future = pool.submit(request_batch, next_batch, submitted_at)
                     pending[future] = next_batch
                     next_batch += 1
                 done, _ = concurrent.futures.wait(
@@ -194,6 +194,8 @@ def run_configuration(endpoint: str, container: str, workers: int, batch_size: i
         "tei_server_inference_avg_seconds": statistics.mean(server_inference) if server_inference else None,
         "tei_server_inference_p95_seconds": percentile(server_inference, 0.95) if server_inference else None,
         "tei_server_log_excerpt": server_log_excerpt,
+        "tei_metrics_before": metrics_before,
+        "tei_metrics_after": metrics_after,
         "embedding_container_cpu_avg_percent_of_one_core": statistics.mean(cpus) if cpus else None,
         "embedding_container_cpu_peak_percent_of_one_core": max(cpus) if cpus else None,
         "embedding_container_memory_avg_bytes": int(statistics.mean(memory)) if memory else None,
