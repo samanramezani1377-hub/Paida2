@@ -70,12 +70,15 @@ jobs:
           set -euo pipefail
           mkdir -p "$SNAPSHOT_STORE"
           all=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | jq -s '[.[].artifacts[]?]')
+          # Complete bundles are published with the exact name
+          # paida2-main-search-index-<snapshot-id>. Diagnostics have an additional
+          # "-diagnostics-" segment and must never be treated as complete indexes.
           if [[ -n "$REQUESTED_SNAPSHOT_ID" ]]; then
-            complete=$(jq -c --arg n "paida2-main-search-index-$REQUESTED_SNAPSHOT_ID" '[.[]|select(.expired==false and .name==$n)]|sort_by(.created_at)|last // empty' <<<"$all")
-            resumable=$(jq -c --arg p "paida2-main-index-checkpoint-$REQUESTED_SNAPSHOT_ID-" '[.[]|select(.expired==false and (.name|startswith($p)))]|sort_by(.created_at)|last // empty' <<<"$all")
+            complete=$(jq -c --arg n "paida2-main-search-index-$REQUESTED_SNAPSHOT_ID" '[.[]|select(.expired==false and .name==$n and .size_in_bytes>0)]|sort_by(.created_at)|last // empty' <<<"$all")
+            resumable=$(jq -c --arg p "paida2-main-index-checkpoint-$REQUESTED_SNAPSHOT_ID-" '[.[]|select(.expired==false and (.name|startswith($p)) and .size_in_bytes>0)]|sort_by(.created_at)|last // empty' <<<"$all")
           else
-            complete=$(jq -c '[.[]|select(.expired==false and (.name|startswith("paida2-main-search-index-")))]|sort_by(.created_at)|last // empty' <<<"$all")
-            resumable=$(jq -c '[.[]|select(.expired==false and (.name|startswith("paida2-main-index-checkpoint-")))]|sort_by(.created_at)|last // empty' <<<"$all")
+            complete=$(jq -c '[.[]|select(.expired==false and (.name|startswith("paida2-main-search-index-")) and ((.name|startswith("paida2-main-search-index-diagnostics-"))|not) and (.name|test("^paida2-main-search-index-.+$")) and .size_in_bytes>0)]|sort_by(.created_at)|last // empty' <<<"$all")
+            resumable=$(jq -c '[.[]|select(.expired==false and (.name|startswith("paida2-main-index-checkpoint-")) and .size_in_bytes>0)]|sort_by(.created_at)|last // empty' <<<"$all")
           fi
           local_path=""
           if [[ -n "$complete" && "$complete" != null ]]; then
@@ -204,7 +207,7 @@ jobs:
             ${{ runner.temp }}/paida2-snapshot-store/huggingface-cache
           key: paida2-judge-${{ runner.os }}-${{ steps.files.outputs.id }}-${{ hashFiles('queries/judge.tsv', 'tools/judge.py', 'tools/judge_search.py', 'tools/judge_text.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            paida2-judge-${{ runner.os }}-${{ steps.files.outputs.id }}-
+            paida2-judge-${{ runner.os }}-${{ steps.files.outputs.id }}-${{ hashFiles('queries/judge.tsv', 'tools/judge.py', 'tools/judge_search.py', 'tools/judge_text.py') }}-
 
       - name: Prepare restored CrossEncoder score cache
         run: |
