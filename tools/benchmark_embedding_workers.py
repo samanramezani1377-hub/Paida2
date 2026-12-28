@@ -22,7 +22,10 @@ from pathlib import Path
 
 import requests
 
-from tei_log_parser import parse_server_timings
+try:
+    from .tei_log_parser import parse_server_timings
+except ImportError:  # direct script execution from tools/
+    from tei_log_parser import parse_server_timings
 
 
 def percentile(values: list[float], fraction: float) -> float:
