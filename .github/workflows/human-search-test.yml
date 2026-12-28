@@ -70,6 +70,14 @@ jobs:
           echo "minutes=$minutes" >> "$GITHUB_OUTPUT"
           echo "::notice::Paida2 human search session requested for $minutes minutes."
 
+      - name: Require main branch for checkpoint compatibility
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Run Human Search Test from the main branch so the Paida2 binary matches the main-branch checkpoint."
+            exit 1
+          fi
+
       - name: Free unused runner disk space
         shell: bash
         run: |
