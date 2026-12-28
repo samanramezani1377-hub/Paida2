@@ -670,6 +670,7 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
     started = time.monotonic()
     run_initial_processed = processed
     pending = []
+    inflight = set()
     exhausted = False
 
     def queue_next():
