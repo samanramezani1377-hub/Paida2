@@ -108,6 +108,18 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/paida2-judge-snapshot
 
+      - name: Verify selected Judge index
+        id: files
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.snapshot.outputs.kind }}" == complete ]]; then
+            path="$RUNNER_TEMP/paida2-judge-snapshot"
+          else
+            path="$RUNNER_TEMP/paida2-judge-checkpoint-ready"
+          fi
+          (cd "$path" && sha256sum --check SHA256SUMS)
+          python3 tools/verify_judge_input.py "${{ steps.snapshot.outputs.kind }}" "$path"
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
