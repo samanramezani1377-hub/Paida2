@@ -42,11 +42,11 @@ if [[ ! -s "$snapshot/vespa-application.zip" ]]; then
   (cd "$GITHUB_WORKSPACE/deploy/vespa-main-search" && zip -qr "$snapshot/vespa-application.zip" .)
 fi
 
-python3 - "$snapshot" "$SNAPSHOT_ID" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$SOURCE_ARTIFACT_NAME" "$SOURCE_ARTIFACT_ID" "$SOURCE_RUN_ID" "$SOURCE_SHA256" <<'PY'
+python3 - "$snapshot" "$SNAPSHOT_ID" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$SOURCE_ARTIFACT_NAME" "$SOURCE_ARTIFACT_ID" "$SOURCE_ARTIFACT_RUN_ID" "$SOURCE_RUN_ID" "$SOURCE_SHA256" <<'PY'
 import json, pathlib, sys, time
 root = pathlib.Path(sys.argv[1])
 (snapshot_id, run_id, attempt, commit_sha, source_name, source_id,
- source_run, source_sha) = sys.argv[2:]
+ source_artifact_run, source_run, source_sha) = sys.argv[2:]
 state = json.loads((root / "index-state.json").read_text(encoding="utf-8"))
 metrics_path = root / "index-progress-metrics.json"
 metrics = json.loads(metrics_path.read_text(encoding="utf-8")) if metrics_path.exists() else {}
@@ -71,6 +71,7 @@ manifest = {
     "captured_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     "source_dataset": {
         "artifact_name": source_name, "artifact_id": source_id,
+        "artifact_workflow_run_id": source_artifact_run,
         "original_import_run_id": source_run, "sha256": source_sha,
         "snapshot_id": snapshot_id, "retention_days": 90,
     },
@@ -82,6 +83,7 @@ metadata = {
     "snapshot_id": snapshot_id,
     "source": {
         "artifact_name": source_name, "artifact_id": source_id,
+        "artifact_workflow_run_id": source_artifact_run,
         "original_import_run_id": source_run, "sha256": source_sha,
         "snapshot_id": snapshot_id, "retention_days": 90,
     },
