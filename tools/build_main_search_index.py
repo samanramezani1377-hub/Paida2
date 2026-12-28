@@ -596,6 +596,7 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
         # Keep at most one submitted batch per worker: no unbounded executor backlog.
         # Observe completions as they happen, but commit/feed in source order so the
         # monotonic URL checkpoint can never skip an unfinished earlier batch.
+        # On graceful shutdown, drain every submitted batch before returning.
         completed = set()
         while pending or (not exhausted and not shutdown_requested()):
             while not shutdown_requested() and not exhausted and len(pending) < EMBED_WORKERS:
@@ -720,6 +721,7 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
 
     with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
         # Bound submitted batches to active workers and retain source-order commits.
+        # On graceful shutdown, drain every submitted batch before returning.
         completed = set()
         while pending or (not exhausted and not shutdown_requested()):
             while not shutdown_requested() and not exhausted and len(pending) < EMBED_WORKERS:
