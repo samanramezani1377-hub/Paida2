@@ -1,4 +1,5 @@
 name: Paida2 Search Index
+run-name: Paida2 Search Index
 on:
   # Building the primary search index is expensive and strictly manual.
   workflow_dispatch:
