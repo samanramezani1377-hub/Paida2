@@ -208,7 +208,7 @@ jobs:
               )
           lines += ["", "Request latency includes TEI-side queueing plus inference. Client queue wait is executor scheduling delay; raw TEI queue/request metrics are attached when exposed by the service.", ""]
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as handle:
-              handle.write("\\n".join(lines))
+              handle.write(chr(10).join(lines))
           PY
 
       - name: Summarize embedding CPU usage
