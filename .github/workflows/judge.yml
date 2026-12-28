@@ -106,9 +106,24 @@ jobs:
             mkdir -p "$RUNNER_TEMP/paida2-judge-checkpoint" "$RUNNER_TEMP/paida2-judge-checkpoint-source"
             gh run download "$run_id" --name "$name" --dir "$RUNNER_TEMP/paida2-judge-checkpoint"
             tar --zstd -xOf "$RUNNER_TEMP/paida2-judge-checkpoint/index-checkpoint.tar.zst" snapshot/bundle-metadata.json > "$RUNNER_TEMP/judge-checkpoint-metadata.json"
-            source_name=$(jq -r '.source.artifact_name' "$RUNNER_TEMP/judge-checkpoint-metadata.json")
-            source_run=$(jq -r '.source.original_import_run_id // .source.run_id' "$RUNNER_TEMP/judge-checkpoint-metadata.json")
-            test -n "$source_name" && test -n "$source_run"
+            source_name=$(jq -r '.source.artifact_name // empty' "$RUNNER_TEMP/judge-checkpoint-metadata.json")
+            source_artifact_id=$(jq -r '.source.artifact_id // empty' "$RUNNER_TEMP/judge-checkpoint-metadata.json")
+            [[ -n "$source_name" && "$source_artifact_id" =~ ^[0-9]+$ ]] || {
+              echo "Checkpoint source reference is missing its exact artifact name or artifact ID." >&2; exit 1;
+            }
+            # The original Import run ID is provenance, not necessarily the run
+            # that uploaded the durable artifact. Resolve the real owner run by
+            # immutable artifact ID before using gh run download.
+            source_artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$source_artifact_id")
+            resolved_id=$(jq -r '.id // empty' <<<"$source_artifact")
+            resolved_name=$(jq -r '.name // empty' <<<"$source_artifact")
+            source_run=$(jq -r '.workflow_run.id // empty' <<<"$source_artifact")
+            expired=$(jq -r '.expired // true' <<<"$source_artifact")
+            [[ "$resolved_id" == "$source_artifact_id" && "$resolved_name" == "$source_name" && "$expired" == "false" && "$source_run" =~ ^[0-9]+$ ]] || {
+              echo "Checkpoint source artifact is missing, expired, renamed, or has no owning workflow run; refusing to substitute another dataset." >&2
+              exit 1
+            }
+            echo "Resolved immutable source artifact $source_artifact_id to owner workflow run $source_run (original Import run is provenance only)."
             gh run download "$source_run" --name "$source_name" --dir "$RUNNER_TEMP/paida2-judge-checkpoint-source"
             python3 tools/prepare_judge_checkpoint.py "$RUNNER_TEMP/paida2-judge-checkpoint" "$RUNNER_TEMP/paida2-judge-checkpoint-source" "$RUNNER_TEMP/paida2-judge-checkpoint-ready"
           fi
