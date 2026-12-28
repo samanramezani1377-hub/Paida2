@@ -57,6 +57,19 @@ def docker_sample(container: str) -> tuple[float, int, float] | None:
         return None
 
 
+def collect_server_timings(container: str, since: str) -> tuple[list[float], list[float], str]:
+    try:
+        result = subprocess.run(
+            ["docker", "logs", "--since", since, "--tail", "20000", container],
+            check=True, capture_output=True, text=True, timeout=20,
+        )
+        raw = result.stdout + result.stderr
+    except (OSError, subprocess.SubprocessError) as exc:
+        return [], [], f"docker_logs_unavailable: {exc}"
+    queue_values, inference_values = parse_server_timings(raw)
+    return queue_values, inference_values, raw[-50000:]
+
+
 def metrics_snapshot(endpoint: str) -> str:
     try:
         response = requests.get(endpoint.rstrip("/") + "/metrics", timeout=5)
@@ -137,7 +150,7 @@ def run_configuration(endpoint: str, container: str, workers: int, batch_size: i
                     del pending[future]
         elapsed = time.monotonic() - started
         metrics_after = metrics_snapshot(endpoint)
-        server_queue, server_inference, server_log_excerpt = parse_server_timings(container, run_started_utc)
+        server_queue, server_inference, server_log_excerpt = collect_server_timings(container, run_started_utc)
     finally:
         stop_sampler.set()
         sampler.join(timeout=3)
