@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import datetime
 import json
 import math
 import re
@@ -49,6 +50,38 @@ def docker_sample(container: str) -> tuple[float, int, float] | None:
         return float(cpu.rstrip("%")), memory_bytes(used), float(mem_pct.rstrip("%"))
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):
         return None
+
+
+def parse_server_timings(container: str, since: str) -> tuple[list[float], list[float], str]:
+    try:
+        result = subprocess.run(
+            ["docker", "logs", "--since", since, "--tail", "20000", container],
+            check=True, capture_output=True, text=True, timeout=20,
+        )
+        raw = result.stdout + result.stderr
+    except (OSError, subprocess.SubprocessError) as exc:
+        return [], [], f"docker_logs_unavailable: {exc}"
+    queue_values: list[float] = []
+    inference_values: list[float] = []
+    for line in raw.splitlines():
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            item = None
+        if isinstance(item, dict):
+            fields = item.get("fields", item)
+            if isinstance(fields, dict):
+                for key, target in (("queue_time", queue_values), ("inference_time", inference_values)):
+                    value = fields.get(key)
+                    if value is not None:
+                        match = re.search(r"[0-9]+(?:[.][0-9]+)?", str(value))
+                        if match:
+                            target.append(float(match.group(0)))
+        for key, target in (("queue_time", queue_values), ("inference_time", inference_values)):
+            match = re.search(rf"{key}[\\\":= ]+([0-9]+(?:[.][0-9]+)?)", line, re.IGNORECASE)
+            if match:
+                target.append(float(match.group(1)))
+    return queue_values, inference_values, raw[-50000:]
 
 
 def metrics_snapshot(endpoint: str) -> str:
@@ -113,6 +146,7 @@ def run_configuration(endpoint: str, container: str, workers: int, batch_size: i
             response = requests.post(endpoint.rstrip("/") + "/embed", json=warm_payload, timeout=180)
             response.raise_for_status()
         metrics_before = metrics_snapshot(endpoint)
+        run_started_utc = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
         started = time.monotonic()
         next_batch = 0
         pending: dict[concurrent.futures.Future, int] = {}
@@ -130,6 +164,7 @@ def run_configuration(endpoint: str, container: str, workers: int, batch_size: i
                     del pending[future]
         elapsed = time.monotonic() - started
         metrics_after = metrics_snapshot(endpoint)
+        server_queue, server_inference, server_log_excerpt = parse_server_timings(container, run_started_utc)
     finally:
         stop_sampler.set()
         sampler.join(timeout=3)
@@ -152,6 +187,13 @@ def run_configuration(endpoint: str, container: str, workers: int, batch_size: i
         "request_latency_p95_seconds": percentile(latencies, 0.95),
         "client_queue_wait_avg_seconds": statistics.mean(queue_waits) if queue_waits else 0,
         "client_queue_wait_p95_seconds": percentile(queue_waits, 0.95),
+        "tei_server_queue_wait_samples": len(server_queue),
+        "tei_server_queue_wait_avg_seconds": statistics.mean(server_queue) if server_queue else None,
+        "tei_server_queue_wait_p95_seconds": percentile(server_queue, 0.95) if server_queue else None,
+        "tei_server_inference_samples": len(server_inference),
+        "tei_server_inference_avg_seconds": statistics.mean(server_inference) if server_inference else None,
+        "tei_server_inference_p95_seconds": percentile(server_inference, 0.95) if server_inference else None,
+        "tei_server_log_excerpt": server_log_excerpt,
         "embedding_container_cpu_avg_percent_of_one_core": statistics.mean(cpus) if cpus else None,
         "embedding_container_cpu_peak_percent_of_one_core": max(cpus) if cpus else None,
         "embedding_container_memory_avg_bytes": int(statistics.mean(memory)) if memory else None,
@@ -210,6 +252,7 @@ def main() -> int:
             "Each configuration processes the same number of documents and same batch size.",
             "Request latency includes TEI-side waiting and inference; TEI internal queue time is not exposed as a stable API.",
             "Client queue wait measures executor scheduling delay; requests are submitted with a bounded in-flight window equal to worker count.",
+            "TEI server queue/inference timings are parsed from container logs when the installed TEI version emits them; missing samples are reported as unavailable.",
             "Container CPU is Docker CPU percent relative to one core; values above 100 mean multiple cores.",
         ],
     }
