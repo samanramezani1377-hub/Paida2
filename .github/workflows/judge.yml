@@ -114,7 +114,13 @@ jobs:
             # The original Import run ID is provenance, not necessarily the run
             # that uploaded the durable artifact. Resolve the real owner run by
             # immutable artifact ID before using gh run download.
-            source_artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$source_artifact_id")
+            # The single-artifact REST endpoint does not reliably include workflow_run.
+            # Resolve from the artifact collection, whose entries include the owner run ID.
+            source_artifact=$(jq -c --argjson id "$source_artifact_id" '[.[] | select(.id == $id)] | if length == 1 then .[0] else empty end' <<<"$all")
+            [[ -n "$source_artifact" ]] || {
+              echo "Checkpoint source artifact ID was not found in the repository artifact listing; refusing to substitute another dataset." >&2
+              exit 1
+            }
             resolved_id=$(jq -r '.id // empty' <<<"$source_artifact")
             resolved_name=$(jq -r '.name // empty' <<<"$source_artifact")
             source_run=$(jq -r '.workflow_run.id // empty' <<<"$source_artifact")
