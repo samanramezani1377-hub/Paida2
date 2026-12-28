@@ -922,6 +922,8 @@ def main():
         metrics = {"embedding_requests": 0,
                    "embedding_documents": 0, "embedding_request_wall_seconds": 0.0,
                    "embedding_wait_seconds": 0.0,
+                   "embedding_client_queue_wait_seconds": 0.0,
+                   "embedding_client_queue_wait_samples": 0,
                    "embedding_max_request_seconds": 0.0, "feed_seconds": 0.0,
                    "pages_run_processed": 0, "pages_total_processed": int(state.get("pages_processed", 0)),
                    "images_run_processed": 0, "videos_run_processed": 0,
