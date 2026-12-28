@@ -332,6 +332,7 @@ def main():
         atomic_json(args.excerpt_cache, excerpts)
         snapshot_data = {
             "snapshot_id": snapshot_id,
+            "evaluation_scope": os.environ.get("JUDGE_EVALUATION_SCOPE", "complete_index"),
             "source_artifacts": snapshot[1],
             "row_counts": snapshot[2],
             "source_summary": snapshot[3],
