@@ -16,12 +16,12 @@ class Tests(unittest.TestCase):
    self.assertIsNone(dp.read_jsonl(out)[0]["candidates"][0]["label"])
  def test_miracl_import_uses_only_explicit_positive_and_negative_qrels(self):
   with tempfile.TemporaryDirectory() as d:
-   root=Path(d);(root/"q").write_text("q1\tپرسش\n",encoding="utf-8");(root/"c").write_text("d1\tعنوان\tمتن سند\n",encoding="utf-8");(root/"r").write_text("q1\t0\td1\t2\n",encoding="utf-8")
+   root=Path(d);(root/"q").write_text("q1\tپرسش\n",encoding="utf-8");(root/"c").write_text(json.dumps({"docid":"d1","title":"عنوان","text":"متن مثبت"})+"\n"+json.dumps({"docid":"d2","title":"عنوان","text":"متن منفی"})+"\n",encoding="utf-8");(root/"r").write_text("q1 Q0 d1 1\nq1 Q0 d2 0\n",encoding="utf-8")
    class A:pass
    a=A();a.queries=root/"q";a.corpus=root/"c";a.qrels=root/"r";a.license="CC-BY";a.source_url="https://example.test";a.version="test";a.split="train";a.output=root/"out.jsonl"
    dp.import_miracl(a);row=dp.read_jsonl(a.output)[0]
-   self.assertEqual(row["split"],"train");self.assertEqual(row["candidates"][0]["label"],1)
-   self.assertIn("متن سند",row["candidates"][0]["text"])
+   self.assertEqual(row["split"],"train");self.assertEqual({x["doc_id"]:x["label"] for x in row["candidates"]},{"d1":1,"d2":0})
+   self.assertIn("متن مثبت",row["candidates"][0]["text"])
  def test_pquad_missing_answer_is_unjudged_not_negative(self):
   with tempfile.TemporaryDirectory() as d:
    root=Path(d);src=root/"p.json";out=root/"out.jsonl"
