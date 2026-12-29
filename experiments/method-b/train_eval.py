@@ -99,7 +99,7 @@ def main():
  cut=choose(ev["validation"][0],ev["validation"][2],a.target_precision);base_cut=choose(ev["validation"][0],ev["validation"][3],a.target_precision)
  report={"metadata":{"model":MODEL,"embedding_dimension":DIM,"classifier_parameters":int(clf.coef_.size+clf.intercept_.size),"feature_dimension":1537,"queries":{s:len(groups[s]) for s in groups},"judged_pairs":{s:len(pairs[s]) for s in groups},"new_training_queries":len(new),"new_training_pairs":len(fresh),"replay_pairs":len(replay),"epochs":a.epochs,"threshold":cut,"e5_cosine_threshold":base_cut,"target_precision":a.target_precision,"resumed":resumed,"small_validation_warning":len(groups["validation"])<100,"dataset_sha256":hashlib.sha256(Path(a.dataset).read_bytes()).hexdigest(),"warning":"Only gold/human labels train; generalization requires large independent data."}}
  for s in ev:
-  ey,meta,sc=ev[s];report[s]={"pair":pair_metrics(ey,sc,cut),"ranking":ranking(groups[s],meta,sc,cut)}
+  ey,meta,sc,cos=ev[s];report[s]={"method_b":{"pair":pair_metrics(ey,sc,cut),"ranking":ranking(groups[s],meta,sc,cut)},"e5_cosine_baseline":{"pair":pair_metrics(ey,cos,base_cut),"ranking":ranking(groups[s],meta,cos,base_cut)}}
  out=Path(a.report_dir);out.mkdir(parents=True,exist_ok=True);cp=Path(a.checkpoint_out);cp.parent.mkdir(parents=True,exist_ok=True)
  joblib.dump({"version":VERSION,"model":MODEL,"seed":a.seed,"classifier":clf,"cache":cache,"trained":sorted(old|new),"fingerprints":fps},cp,compress=3)
  (out/"method-b-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
