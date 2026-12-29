@@ -16,7 +16,6 @@ pub struct AnswerPage {
 
 const MAX_QUERY_TERMS: usize = 10;
 const MAX_PAGES: usize = 20;
-const MAX_CANDIDATES: usize = 256;
 const MAX_SENTENCE_CHARS: usize = 360;
 const MIN_SENTENCE_CHARS: usize = 18;
 const MIN_SENTENCE_WORDS: usize = 4;
@@ -165,9 +164,6 @@ pub fn answer_candidate_texts(pages: &[AnswerPage]) -> Vec<String> {
             let key = terms.join(" ");
             if seen.insert(key) {
                 out.push(sentence);
-                if out.len() >= MAX_CANDIDATES {
-                    return out;
-                }
             }
         }
     }
@@ -359,6 +355,18 @@ mod tests {
         ];
         assert_eq!(answer_candidate_texts(&p).len(), 1);
     }
+    #[test]
+    fn candidate_texts_include_more_than_256_unique_sentences() {
+        let body = (0..300)
+            .map(|i| format!(
+                "این متن آزمایشی درباره موضوع شماره {i} شامل اطلاعات کامل و معتبر است"
+            ))
+            .collect::<Vec<_>>()
+            .join(". ");
+        let candidates = answer_candidate_texts(&[page("https://example.test/many", &body)]);
+        assert!(candidates.len() > 256, "only {} candidates returned", candidates.len());
+    }
+
     #[test]
     fn strong_semantic_match_can_recover_a_paraphrase() {
         let p = [page(
