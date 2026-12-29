@@ -208,8 +208,29 @@ def main():
   "dataset_sha256":data_sha,"warning":"MIRACL judgments and PQuAD annotations are dataset-provided labels; unjudged passages are excluded."}}
  for s in ev:
   ey,meta,sc,cos=ev[s]
-  report[s]={"method_b":{"pair":pair_metrics(ey,sc,cut),"ranking":ranking(groups[s],meta,sc,cut)},
-   "e5_cosine_baseline":{"pair":pair_metrics(ey,cos,base_cut),"ranking":ranking(groups[s],meta,cos,base_cut)}}
+  report[s]={"aggregate_diagnostic":{"method_b":{"pair":pair_metrics(ey,sc,cut),"ranking":ranking(groups[s],meta,sc,cut)},
+   "e5_cosine_baseline":{"pair":pair_metrics(ey,cos,base_cut),"ranking":ranking(groups[s],meta,cos,base_cut)}},"by_dataset":{}}
+  for dataset_name in sorted({str(q.get("source",{}).get("dataset","unknown")) for q in groups[s]}):
+   subset=[(q,c) for q,c in pairs[s] if str(q.get("source",{}).get("dataset","unknown"))==dataset_name]
+   if not subset:continue
+   dx,dy,dmeta=features(subset,cache);ds=clf.predict_proba(dx)[:,1];dc=dx[:,-1]
+   subset_rows=[q for q in groups[s] if str(q.get("source",{}).get("dataset","unknown"))==dataset_name]
+   item={"method_b":{"pair":pair_metrics(dy,ds,cut)},"e5_cosine_baseline":{"pair":pair_metrics(dy,dc,base_cut)}}
+   if dataset_name=="MIRACL":
+    item["method_b"]["ranking"]=ranking(subset_rows,dmeta,ds,cut)
+    item["e5_cosine_baseline"]["ranking"]=ranking(subset_rows,dmeta,dc,base_cut)
+   else:
+    item["ranking_note"]="PQuAD is passage-level answerability with one annotated context per query; ranking metrics are intentionally omitted."
+    pquad_unanswerable={str(q["query_id"]) for q in subset_rows if q.get("candidates") and all(x.get("label")==0 for x in q["candidates"])}
+    byq=defaultdict(list)
+    for (qid,_),score in zip(dmeta,ds):byq[qid].append(float(score))
+    accepted=[any(v>=cut for v in byq.get(qid,[])) for qid in pquad_unanswerable]
+    item["method_b"]["unanswerable_false_accept_rate"]=float(np.mean(accepted)) if accepted else None
+    byq_base=defaultdict(list)
+    for (qid,_),score in zip(dmeta,dc):byq_base[qid].append(float(score))
+    accepted_base=[any(v>=base_cut for v in byq_base.get(qid,[])) for qid in pquad_unanswerable]
+    item["e5_cosine_baseline"]["unanswerable_false_accept_rate"]=float(np.mean(accepted_base)) if accepted_base else None
+   report[s]["by_dataset"][dataset_name]=item
  checkpoint("complete","complete")
  write_report(a.report_dir,report)
  print(json.dumps(report,ensure_ascii=False,indent=2))
