@@ -104,11 +104,30 @@ def atomic_checkpoint(path,state):
  with tmp.open("rb+") as handle:os.fsync(handle.fileno())
  os.replace(tmp,path)
 
+def query_fingerprints(rows,ignore_split=False):
+ result={}
+ for q in rows:
+  canonical=dict(q)
+  if ignore_split:
+   canonical.pop("split",None)
+  result[str(q["query_id"])]=hashlib.sha256(json.dumps(canonical,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+ return result
+
 def validate_evaluation_checkpoint(st,data_sha,fingerprints):
  if st.get("phase")!="complete" or not st.get("fitted"):
   raise ValueError("evaluation-only requires a completed, fitted checkpoint")
  if st.get("data_sha256")!=data_sha or st.get("fingerprints")!=fingerprints:
   raise ValueError("evaluation-only checkpoint does not match the selected dataset")
+
+def validate_legacy_evaluation_checkpoint(st,legacy_data_sha,legacy_fingerprints,current_fingerprints):
+ if st.get("phase")!="complete" or not st.get("fitted"):
+  raise ValueError("legacy evaluation requires a completed, fitted checkpoint")
+ if st.get("data_sha256")!=legacy_data_sha or st.get("fingerprints")!=legacy_fingerprints:
+  raise ValueError("legacy dataset artifact does not match the checkpoint provenance")
+ if {k:v for k,v in legacy_fingerprints.items()} != legacy_fingerprints:
+  raise ValueError("invalid legacy fingerprint manifest")
+ if current_fingerprints != legacy_fingerprints:
+  raise ValueError("new dataset content differs from the legacy dataset; only split-field changes are allowed")
 
 def write_report(report_dir,report):
  out=Path(report_dir);out.mkdir(parents=True,exist_ok=True)
@@ -123,6 +142,7 @@ def main():
  ap.add_argument("--dataset",required=True);ap.add_argument("--embedding-url",default="http://127.0.0.1:8081")
  ap.add_argument("--checkpoint-in",default="");ap.add_argument("--checkpoint-out",default="artifacts/method-b-checkpoint.joblib")
  ap.add_argument("--evaluate-only",action="store_true",help="evaluate an existing completed checkpoint without fitting")
+ ap.add_argument("--legacy-dataset",default="",help="original dataset artifact used to verify a legacy checkpoint before split-only migration")
  ap.add_argument("--report-dir",default="report");ap.add_argument("--epochs",type=int,default=8)
  ap.add_argument("--seed",type=int,default=20261229);ap.add_argument("--target-precision",type=float,default=.9)
  ap.add_argument("--replay-fraction",type=float,default=.25);ap.add_argument("--time-budget-seconds",type=int,default=0)
@@ -142,8 +162,18 @@ def main():
  pairs={s:[(q,c) for q in groups[s] for c in q["candidates"] if c.get("label") in (0,1)] for s in groups}
  if any(not pairs[s] for s in pairs):raise ValueError("each split needs explicitly judged pairs")
  if len({c["label"] for _,c in pairs["train"]})<2:raise ValueError("train requires positive and negative")
- fps={str(q["query_id"]):hashlib.sha256(json.dumps(q,ensure_ascii=False,sort_keys=True).encode()).hexdigest() for q in qs}
+ fps=query_fingerprints(qs)
  data_sha=hashlib.sha256(Path(a.dataset).read_bytes()).hexdigest()
+ legacy_fps=None;legacy_data_sha=None
+ if a.legacy_dataset:
+  if not a.evaluate_only:raise ValueError("--legacy-dataset is valid only with --evaluate-only")
+  legacy_rows=load(a.legacy_dataset)
+  legacy_fps=query_fingerprints(legacy_rows)
+  legacy_data_sha=hashlib.sha256(Path(a.legacy_dataset).read_bytes()).hexdigest()
+  if query_fingerprints(legacy_rows,ignore_split=True)!=query_fingerprints(qs,ignore_split=True):
+   raise ValueError("legacy and current datasets differ beyond query split assignments")
+ elif a.evaluate_only and not a.checkpoint_in:
+  raise ValueError("--evaluate-only requires --checkpoint-in")
  plan=hashlib.sha256(json.dumps({"data_sha":data_sha,"seed":a.seed,"replay_fraction":a.replay_fraction},sort_keys=True).encode()).hexdigest()
  cache={};base_trained=set();new=set();resumed=False;same_run=False;completed_epochs=0;fitted=False
  clf=SGDClassifier(loss="log_loss",alpha=.0001,random_state=a.seed,average=True);rng=np.random.default_rng(a.seed)
@@ -151,13 +181,16 @@ def main():
  if a.checkpoint_in:
   st=joblib.load(a.checkpoint_in)
   if st.get("version")!=VERSION or st.get("model")!=MODEL or st.get("seed")!=a.seed:raise ValueError("checkpoint config mismatch")
-  if not set(st["fingerprints"]).issubset(fps):raise ValueError("old query removed")
-  for k,v in st["fingerprints"].items():
-   if fps[k]!=v:raise ValueError("old query changed: "+k)
+  if a.evaluate_only and a.legacy_dataset:
+   validate_legacy_evaluation_checkpoint(st,legacy_data_sha,legacy_fps,fps)
+  else:
+   if not set(st["fingerprints"]).issubset(fps):raise ValueError("old query removed")
+   for k,v in st["fingerprints"].items():
+    if fps[k]!=v:raise ValueError("old query changed: "+k)
   clf=st["classifier"];cache=st["cache"];base_trained=set(st.get("base_trained",st.get("trained",[])))
   fitted=bool(st.get("fitted",hasattr(clf,"classes_")));resumed=True
   if a.evaluate_only:
-   validate_evaluation_checkpoint(st,data_sha,fps)
+   if not a.legacy_dataset:validate_evaluation_checkpoint(st,data_sha,fps)
    same_run=True
   if st.get("data_sha256")==data_sha and st.get("training_plan_sha256")==plan and st.get("phase") in ("embedding","training","paused","complete"):
    same_run=True;new=set(st.get("pending_new",[]));completed_epochs=int(st.get("completed_epochs",0))
@@ -165,7 +198,8 @@ def main():
   else:
    base_trained=set(st.get("trained",[]))
  new=new if same_run else ({str(q["query_id"]) for q in groups["train"]}-base_trained)
- fresh=[x for x in pairs["train"] if str(x[0]["query_id"]) in new]
+ if a.evaluate_only:new=set()
+ fresh=[] if a.evaluate_only else [x for x in pairs["train"] if str(x[0]["query_id"]) in new]
  replay=[]
  if base_trained and a.replay_fraction:
   prev=[x for x in pairs["train"] if str(x[0]["query_id"]) in base_trained]
@@ -224,7 +258,9 @@ def main():
   "new_training_queries":len(new),"new_training_pairs":len(fresh),"replay_pairs":len(replay),
   "completed_epochs":completed_epochs,"target_epochs":a.epochs,"threshold":cut,"e5_cosine_threshold":base_cut,
   "target_precision":a.target_precision,"resumed":resumed,"continued_interrupted_run":same_run,
-  "dataset_sha256":data_sha,"warning":"MIRACL judgments and PQuAD annotations are dataset-provided labels; unjudged passages are excluded."}}
+  "dataset_sha256":data_sha,"evaluation_mode":"legacy_checkpoint_split_only" if a.legacy_dataset else ("checkpoint_only" if a.evaluate_only else "train_or_resume"),
+  "legacy_source_dataset_sha256":legacy_data_sha,"training_performed":not a.evaluate_only,
+  "warning":"MIRACL judgments and PQuAD annotations are dataset-provided labels; unjudged passages are excluded. Legacy evaluation permits split-field changes only after exact provenance and content checks."}}
  for s in ev:
   ey,meta,sc,cos=ev[s]
   report[s]={"aggregate_diagnostic":{"method_b":{"pair":pair_metrics(ey,sc,cut),"ranking":ranking(*ranking_subset(groups[s],meta,sc),cut)},
