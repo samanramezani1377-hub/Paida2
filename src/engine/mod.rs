@@ -124,15 +124,19 @@ impl Engine {
         let selected=select_answer_pages(hits);
         // First pass: top 10 diverse documents. Expand to 20 only when evidence
         // from the first pass does not produce a sufficiently confident answer.
+        // Reuse first-pass vectors: only newly introduced passages are embedded.
+        let mut semantic=HashMap::<String,f32>::new();
         for count in [10usize,20usize] {
             let pages=selected.iter().take(count).map(|h|AnswerPage{
                 url:h.url.clone(),title:h.title.clone(),description:h.description.clone(),body:h.answer_body.clone()
             }).collect::<Vec<_>>();
             if pages.is_empty(){return None;}
             let candidates=answer_candidate_texts(&pages);
-            if candidates.is_empty(){continue;}
-            let scores=self.index.answer_semantic_scores(query,&candidates).await.ok()?;
-            let semantic=candidates.into_iter().zip(scores).collect::<HashMap<_,_>>();
+            let fresh=candidates.iter().filter(|text|!semantic.contains_key(*text)).cloned().collect::<Vec<_>>();
+            if !fresh.is_empty() {
+                let scores=self.index.answer_semantic_scores(query,&fresh).await.ok()?;
+                semantic.extend(fresh.into_iter().zip(scores));
+            }
             if let Some(answer)=extract_direct_answer_scored(query,&pages,&semantic){return Some(answer);}
         }
         None
