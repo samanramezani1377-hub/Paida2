@@ -7,6 +7,7 @@ pub mod bench;
 pub mod config;
 pub mod crawl;
 pub mod engine;
+pub mod direct_answer_eval;
 pub mod eval;
 pub mod index;
 pub mod process;
