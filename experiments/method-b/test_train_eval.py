@@ -30,6 +30,10 @@ class Tests(unittest.TestCase):
    a=A();a.input=src;a.output=out;a.license="CC-BY";a.source_url="https://example.test";a.split="test";a.corpus_output=root/"corpus.jsonl"
    dp.import_pquad(a);c=dp.read_jsonl(out)[0]["candidates"][0]
    self.assertIsNone(c["label"]);self.assertEqual(c["label_source"],"unjudged");self.assertEqual(dp.read_jsonl(out)[0]["split"],"test");self.assertEqual(len(dp.read_jsonl(a.corpus_output)),1)
+ def test_corpus_tsv_parser_handles_tab_separated_fields(self):
+  with tempfile.TemporaryDirectory() as d:
+   p=Path(d)/"corpus.tsv";p.write_text("d1\tTitle\tBody text\n",encoding="utf-8")
+   self.assertEqual(list(dp.iter_corpus(p)),[("d1","Title Body text")])
  def test_positive_human_needs_evidence(self):
   with tempfile.TemporaryDirectory() as d:
    p=Path(d)/"x";p.write_text(json.dumps({"query_id":"q","query":"q","candidates":[{"doc_id":"d","text":"t","label":1,"label_source":"human","evidence_spans":[]}]}),encoding="utf-8")
