@@ -37,7 +37,7 @@ def import_pquad(a):
     qid=str(qa.get("id") or f"pquad-{len(rows)+1}");query=qa.get("question") or qa.get("query")
     if not query:continue
     answers=qa.get("answers") or []
-    impossible=bool(qa.get("is_impossible",False)) or not answers
+    impossible=bool(qa.get("is_impossible",False))
     # Only use a positive when an answer span is present in the context.
     valid=[str(x.get("text","")).strip() for x in answers if isinstance(x,dict) and str(x.get("text","")).strip() and str(x.get("text","")).strip() in context]
     candidates=[]
