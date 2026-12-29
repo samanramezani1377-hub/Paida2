@@ -94,13 +94,19 @@ def mine(a):
   q["candidates"]=list(known.values())
  write_jsonl(a.output,rows);print(json.dumps({"queries":len(rows),"unjudged_hard_candidates_added":added,"labels_auto_created":0}))
 def export_queue(a):
- rows=read_jsonl(a.dataset);p=Path(a.output);p.parent.mkdir(parents=True,exist_ok=True)
+ rows=read_jsonl(a.dataset);items=[]
+ for q in rows:
+  for c in q.get("candidates",[]):
+   if c.get("label") is not None:continue
+   weak=c.get("weak_suggestion",{});signals=weak.get("signals",{})
+   items.append({"query_id":q["query_id"],"query":q["query"],"doc_id":c["doc_id"],"text":c["text"],
+    "label":"","evidence":"","annotator":"","notes":"","weak_suggestion":weak.get("label","ABSTAIN"),
+    "priority":float(weak.get("priority",1.0))})
+ items.sort(key=lambda x:(-x["priority"],x["query_id"],x["doc_id"]))
+ p=Path(a.output);p.parent.mkdir(parents=True,exist_ok=True)
  with p.open("w",encoding="utf-8-sig",newline="") as f:
-  w=csv.DictWriter(f,fieldnames=["query_id","query","doc_id","text","label","evidence","annotator","notes"]);w.writeheader()
-  for q in rows:
-   for c in q.get("candidates",[]):
-    if c.get("label") is None:w.writerow({"query_id":q["query_id"],"query":q["query"],"doc_id":c["doc_id"],"text":c["text"],"label":"","evidence":"","annotator":"","notes":""})
- print(f"Annotation queue: {p}")
+  w=csv.DictWriter(f,fieldnames=["query_id","query","doc_id","text","label","evidence","annotator","notes","weak_suggestion","priority"]);w.writeheader();w.writerows(items)
+ print(json.dumps({"annotation_queue":str(p),"items":len(items),"selection":"uncertainty/disagreement-first; no auto labels"}))
 def apply_labels(a):
  rows=read_jsonl(a.dataset);lookup={(str(q["query_id"]),str(c["doc_id"])):c for q in rows for c in q.get("candidates",[])};n=0
  with Path(a.labels).open(encoding="utf-8-sig",newline="") as f:
@@ -122,11 +128,17 @@ def weak(a):
   qt=set(q["query"].casefold().split())
   for c in q.get("candidates",[]):
    if c.get("label") is not None:continue
-   dt=set(c["text"].casefold().split());overlap=len(qt&dt)/max(1,len(qt));cos=float(c.get("mining",{}).get("cosine",0));suggestion="ABSTAIN"
-   if overlap>=a.lexical and cos>=a.semantic:suggestion="REVIEW_POSITIVE"
-   elif cos<a.low:suggestion="REVIEW_NEGATIVE"
-   c["weak_suggestion"]={"label":suggestion,"signals":{"lexical_coverage":overlap,"e5_cosine":cos},"warning":"Not a gold label; human review required."};n+=1
- write_jsonl(a.output,rows);print(json.dumps({"suggestions":n,"gold_labels_created":0}))
+   dt=set(c["text"].casefold().split());overlap=len(qt&dt)/max(1,len(qt));cos=float(c.get("mining",{}).get("cosine",0))
+   lexical_vote=1 if overlap>=a.lexical else (-1 if overlap<=a.lexical/4 else 0)
+   semantic_vote=1 if cos>=a.semantic else (-1 if cos<=a.low else 0)
+   votes=[v for v in (lexical_vote,semantic_vote) if v]
+   if len(votes)==2 and votes[0]==votes[1]:suggestion="REVIEW_POSITIVE" if votes[0]>0 else "REVIEW_NEGATIVE"
+   else:suggestion="ABSTAIN"
+   uncertainty=max(0.,1.-abs(cos-.5)*2)
+   disagreement=1.0 if len(votes)==2 and votes[0]!=votes[1] else 0.0
+   priority=uncertainty+disagreement
+   c["weak_suggestion"]={"label":suggestion,"signals":{"lexical_coverage":overlap,"e5_cosine":cos,"lexical_vote":lexical_vote,"semantic_vote":semantic_vote},"priority":priority,"warning":"Review hint only. Not a gold label; human adjudication required."};n+=1
+ write_jsonl(a.output,rows);print(json.dumps({"suggestions":n,"gold_labels_created":0,"policy":"independent abstaining signals; disagreements prioritized"}))
 def main():
  p=argparse.ArgumentParser();s=p.add_subparsers(dest="cmd",required=True)
  x=s.add_parser("import-miracl");x.add_argument("--queries",required=True);x.add_argument("--corpus",required=True);x.add_argument("--qrels",required=True);x.add_argument("--license",required=True);x.add_argument("--source-url",default="https://github.com/project-miracl/miracl");x.add_argument("--output",required=True);x.set_defaults(fn=import_miracl)
