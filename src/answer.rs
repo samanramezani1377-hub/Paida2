@@ -78,10 +78,13 @@ pub fn extract_direct_answer_scored(query:&str,pages:&[AnswerPage],semantic:&Has
             let set=terms.iter().cloned().collect::<HashSet<_>>();
             let matched=q.iter().filter(|t|set.contains(*t)).count();
             let coverage=matched as f32/q.len() as f32;
-            if matched<2||coverage<MIN_COVERAGE {continue;}
             let sem=semantic.get(&sentence).copied();
-            // E5 cosine is normalized to [0,1] for a bounded, secondary signal.
-            let score=if let Some(cos)=sem {0.62*coverage+0.38*((cos-0.45)/0.45).clamp(0.0,1.0)} else {coverage}
+            // A strong E5 match may recover a paraphrase with only one shared
+            // query term, but semantic similarity alone never qualifies evidence.
+            if matched==0 || (matched<2 && sem.unwrap_or(0.0)<0.78) {continue;}
+            if coverage<MIN_COVERAGE && sem.unwrap_or(0.0)<0.78 {continue;}
+            // E5 cosine is normalized to [0,1]; lexical coverage remains a signal.
+            let score=if let Some(cos)=sem {0.45*coverage+0.55*((cos-0.45)/0.45).clamp(0.0,1.0)} else {coverage}
                 +0.015/(rank as f32+1.0);
             candidates.push(Candidate{key:terms.join(" "),text:sentence,score,source:DirectAnswerSource{
                 title:if page.title.trim().is_empty(){page.url.clone()}else{page.title.trim().to_owned()},url:page.url.clone()}});
