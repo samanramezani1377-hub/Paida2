@@ -1,9 +1,5 @@
 name: Method B Validation and Training
 on:
-  push:
-    paths:
-      - "experiments/method-b/**"
-      - ".github/workflows/method-b-training.yml"
   workflow_dispatch:
     inputs:
       dataset_path:
