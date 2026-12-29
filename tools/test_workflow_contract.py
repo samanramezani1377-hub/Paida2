@@ -235,6 +235,18 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertTrue(all(case["pages"] for case in cases))
         self.assertTrue(all(case["accepted_answers"] or case["expected_facts"] for case in cases if case["answerable"]))
 
+    def test_method_b_training_is_manual_and_independent(self):
+        path = ROOT / ".github/workflows/method-b-training.yml"
+        workflow = path.read_text(encoding="utf-8")
+        self.assertEqual(workflow_triggers(path), {"workflow_dispatch"})
+        self.assertIn("cancel-in-progress: false", workflow)
+        self.assertIn("if: github.event_name == 'workflow_dispatch'", workflow)
+        self.assertIn("needs: validate", workflow)
+        self.assertIn("paida2-method-b-checkpoint", workflow)
+        self.assertIn("method-b-report.json", workflow)
+        self.assertNotIn("src/answer.rs", workflow)
+        self.assertNotIn("PAIDA_DATABASE_URL", workflow)
+
     def test_ci_is_separate_and_runs_on_code_changes(self):
         triggers = workflow_triggers(ROOT / ".github/workflows/ci.yml")
         self.assertIn("push", triggers)
