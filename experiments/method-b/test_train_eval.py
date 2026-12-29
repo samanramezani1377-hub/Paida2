@@ -14,6 +14,22 @@ class Tests(unittest.TestCase):
    class A:pass
    a=A();a.dataset=src;a.output=out;a.lexical=.1;a.semantic=.5;a.low=.2;dp.weak(a)
    self.assertIsNone(dp.read_jsonl(out)[0]["candidates"][0]["label"])
+ def test_miracl_import_does_not_assign_fake_split_or_negatives(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d);(root/"q").write_text("q1\\tپرسش\\n",encoding="utf-8");(root/"c").write_text("d1\\tعنوان\\tمتن سند\\n",encoding="utf-8");(root/"r").write_text("q1\\t0\\td1\\t2\\n",encoding="utf-8")
+   class A:pass
+   a=A();a.queries=root/"q";a.corpus=root/"c";a.qrels=root/"r";a.license="CC-BY";a.source_url="https://example.test";a.output=root/"out.jsonl"
+   dp.import_miracl(a);row=dp.read_jsonl(a.output)[0]
+   self.assertNotIn("split",row);self.assertEqual(row["candidates"][0]["label"],1)
+   self.assertIn("متن سند",row["candidates"][0]["text"])
+ def test_pquad_missing_answer_is_unjudged_not_negative(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d);src=root/"p.json";out=root/"out.jsonl"
+   src.write_text(json.dumps({"data":[{"paragraphs":[{"context":"متن شاهد","qas":[{"id":"q1","question":"پرسش","answers":[]}]}]}]}),encoding="utf-8")
+   class A:pass
+   a=A();a.input=src;a.output=out;a.license="CC-BY";a.source_url="https://example.test"
+   dp.import_pquad(a);c=dp.read_jsonl(out)[0]["candidates"][0]
+   self.assertIsNone(c["label"]);self.assertEqual(c["label_source"],"unjudged")
  def test_positive_human_needs_evidence(self):
   with tempfile.TemporaryDirectory() as d:
    p=Path(d)/"x";p.write_text(json.dumps({"query_id":"q","query":"q","candidates":[{"doc_id":"d","text":"t","label":1,"label_source":"human","evidence_spans":[]}]}),encoding="utf-8")
