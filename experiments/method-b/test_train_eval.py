@@ -61,6 +61,17 @@ class Tests(unittest.TestCase):
    with patch.object(prep,"load_dataset",side_effect=AssertionError("complete stages must be reused")):
     again,_=prep.miracl_rows(root)
    self.assertEqual(len(again),2)
+ def test_miracl_dev_is_halved_into_validation_and_test(self):
+  rows=[{"query_id":f"miracl-fa-dev-{i}"} for i in range(10)]
+  again=[dict(x) for x in reversed(rows)]
+  prep.split_miracl_dev(rows);prep.split_miracl_dev(again)
+  first={x["query_id"]:x["split"] for x in rows}
+  self.assertEqual(first,{x["query_id"]:x["split"] for x in again})
+  self.assertEqual(sorted(first.values()),["test"]*5+["validation"]*5)
+ def test_ranking_excludes_single_passage_pquad(self):
+  rows=[{"query_id":"m","source":{"dataset":"MIRACL"}},{"query_id":"p","source":{"dataset":"PQuAD"}}]
+  kept,meta,scores=t.ranking_subset(rows,[("m","a"),("p","b")],[.2,.9])
+  self.assertEqual([x["query_id"] for x in kept],["m"]);self.assertEqual(meta,[("m","a")]);self.assertEqual(scores,[.2])
  def test_pquad_completed_stage_files_are_reused(self):
   with tempfile.TemporaryDirectory() as d:
    root=Path(d);(root/"raw/pquad").mkdir(parents=True);(root/"parts").mkdir()

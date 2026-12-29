@@ -66,13 +66,19 @@ def pquad_rows(root):
         rows.extend(dp.read_jsonl(part_path))
     return rows, hashes
 
+def split_miracl_dev(rows):
+    """MIRACL-fa has no judged public test split: halve dev, deterministically, into validation and test."""
+    ordered = sorted(rows, key=lambda row: hashlib.sha256(row["query_id"].encode("utf-8")).hexdigest())
+    for index, row in enumerate(ordered):
+        row["split"] = "validation" if index % 2 == 0 else "test"
+
 def miracl_rows(root):
     parts_dir = root / "parts"
     parts_dir.mkdir(parents=True, exist_ok=True)
     dataset = None
     rows = []
     counts = {}
-    for source_split, target_split in (("train", "train"), ("dev", "validation")):
+    for source_split in ("train", "dev"):
         part_path = parts_dir / f"miracl-fa-{source_split}.jsonl"
         marker = part_path.with_suffix(".complete")
         valid_checkpoint = False
@@ -112,7 +118,7 @@ def miracl_rows(root):
                     row = {
                         "query_id": f"miracl-fa-{source_split}-{qid}",
                         "query": str(item["query"]),
-                        "split": target_split,
+                        "split": "train" if source_split == "train" else "validation",
                         "source": {"dataset": "MIRACL", "dataset_version": "v1.0-fa", "split": source_split, "license": "Apache-2.0", "source_url": "https://huggingface.co/datasets/miracl/miracl"},
                         "candidates": candidates,
                     }
@@ -127,6 +133,9 @@ def miracl_rows(root):
             os.replace(tmp_path, part_path)
             marker.write_text(sha256(part_path) + "\n", encoding="ascii")
         split_rows = dp.read_jsonl(part_path)
+        # Applied after reading, so stage files restored from older runs are reassigned too.
+        if source_split == "dev":
+            split_miracl_dev(split_rows)
         positive = sum(c.get("label") == 1 for q in split_rows for c in q["candidates"])
         negative = sum(c.get("label") == 0 for q in split_rows for c in q["candidates"])
         counts[source_split] = {"queries": len(split_rows), "positive_pairs": positive, "explicit_negative_pairs": negative}
@@ -144,7 +153,7 @@ def main():
     if combined.is_file() and manifest_path.is_file():
         try:
             old = json.loads(manifest_path.read_text(encoding="utf-8"))
-            if old.get("combined_sha256") == sha256(combined):
+            if old.get("schema_version") == 3 and old.get("combined_sha256") == sha256(combined):
                 print(json.dumps({"status": "reused-complete-dataset", "manifest": old}, ensure_ascii=False))
                 return
         except (OSError, ValueError):
@@ -169,11 +178,14 @@ def main():
         }
         if not pairs or {candidate["label"] for candidate in pairs} != {0, 1}:
             raise RuntimeError(f"{split} must contain both explicit positive and negative labels")
+    for split in ("validation", "test"):
+        if not any(row["split"] == split and row["source"]["dataset"] == "MIRACL" for row in rows):
+            raise RuntimeError(f"{split} has no MIRACL queries; ranking cannot be measured")
     dp.write_jsonl(combined, rows)
     manifest = {
-        "schema_version": 2,
+        "schema_version": 3,
         "datasets": {
-            "MIRACL": {"repository": "miracl/miracl", "language": "fa", "revision": "main", "license": "Apache-2.0", "split_mapping": {"train": "train", "dev": "validation"}, "counts": miracl_counts},
+            "MIRACL": {"repository": "miracl/miracl", "language": "fa", "revision": "main", "license": "Apache-2.0", "split_mapping": {"train": "train", "dev": "validation+test (deterministic halves by query_id hash)"}, "counts": miracl_counts},
             "PQuAD": {"repository": "AUT-NLP/PQuAD", "license": "CC-BY-SA-4.0", "source_url": "https://github.com/AUT-NLP/PQuAD", "file_sha256": pquad_hashes},
         },
         "counts": counts,

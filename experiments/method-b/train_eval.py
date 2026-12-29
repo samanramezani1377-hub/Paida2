@@ -83,6 +83,13 @@ def ranking(rows,meta,scores,cut):
   rr.append(1/first if first else 0);nd.append(dcg/ideal if ideal else 0);rec.append(hits/len(rel))
  return {"queries_with_relevant":len(rr),"mrr":float(np.mean(rr)) if rr else 0.,"ndcg":float(np.mean(nd)) if nd else 0.,"recall":float(np.mean(rec)) if rec else 0.,"unanswerable_queries":len(un),"false_accept_rate":float(np.mean(un)) if un else None}
 
+def ranking_subset(rows,meta,scores):
+ # PQuAD has one candidate per query, so its MRR/nDCG are trivially perfect; keep it out of ranking.
+ kept=[q for q in rows if q.get("source",{}).get("dataset")!="PQuAD"]
+ ids={str(q["query_id"]) for q in kept}
+ keep=[i for i,(qid,_) in enumerate(meta) if qid in ids]
+ return kept,[meta[i] for i in keep],[scores[i] for i in keep]
+
 def choose(y,s,target):
  if len(set(y.tolist()))<2:return 1.000001
  opts=[]
@@ -220,8 +227,8 @@ def main():
   "dataset_sha256":data_sha,"warning":"MIRACL judgments and PQuAD annotations are dataset-provided labels; unjudged passages are excluded."}}
  for s in ev:
   ey,meta,sc,cos=ev[s]
-  report[s]={"aggregate_diagnostic":{"method_b":{"pair":pair_metrics(ey,sc,cut),"ranking":ranking(groups[s],meta,sc,cut)},
-   "e5_cosine_baseline":{"pair":pair_metrics(ey,cos,base_cut),"ranking":ranking(groups[s],meta,cos,base_cut)}},"by_dataset":{}}
+  report[s]={"aggregate_diagnostic":{"method_b":{"pair":pair_metrics(ey,sc,cut),"ranking":ranking(*ranking_subset(groups[s],meta,sc),cut)},
+   "e5_cosine_baseline":{"pair":pair_metrics(ey,cos,base_cut),"ranking":ranking(*ranking_subset(groups[s],meta,cos),base_cut)}},"by_dataset":{}}
   for dataset_name in sorted({str(q.get("source",{}).get("dataset","unknown")) for q in groups[s]}):
    subset=[(q,c) for q,c in pairs[s] if str(q.get("source",{}).get("dataset","unknown"))==dataset_name]
    if not subset:continue

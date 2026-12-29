@@ -5,7 +5,7 @@
 ## اجرای استاندارد با داده‌های واقعی فارسی
 
 Workflow به‌صورت پیش‌فرض دو دیتاست رسمی را از منابع اصلی دریافت و ترکیب می‌کند:
-- **MIRACL-fa**: پرسش‌ها، positive passages و negative passages که هر دو توسط داوران بومی برچسب‌گذاری شده‌اند. train به train و dev به validation نگاشت می‌شود.
+- **MIRACL-fa**: پرسش‌ها، positive passages و negative passages که هر دو توسط داوران بومی برچسب‌گذاری شده‌اند. train به train نگاشت می‌شود و dev به‌صورت قطعی (بر اساس hash شناسهٔ پرسش) نصف‌نصف بین validation و test تقسیم می‌شود.
 - **PQuAD**: فایل‌های رسمی Train، Validation و Test با splitهای اصلی. پاسخ‌های قابل‌تطبیق با متن passage مثبت‌اند و فقط پرسش‌هایی که \`is_impossible=true\` دارند منفی محسوب می‌شوند.
 
 هیچ داوری انسانی یا برچسب‌سازی heuristic در مسیر آموزش لازم نیست. اسناد بدون قضاوت MIRACL و رکوردهای ناقص PQuAD به‌عنوان منفی فرض نمی‌شوند. هر رکورد منشأ و مجوز خودش را در metadata نگه می‌دارد؛ MIRACL با Apache-2.0 و PQuAD با CC-BY-SA-4.0 استفاده می‌شود.
@@ -24,7 +24,8 @@ python experiments/method-b/train_eval.py --dataset /tmp/paida2-method-b-data/pu
 - \`label=1\`: passage مثبت رسمی در MIRACL یا پاسخ قابل‌تطبیق PQuAD.
 - \`label=0\`: passage منفی صریح MIRACL یا پرسش unanswerable با \`is_impossible=true\` در PQuAD.
 - \`label=null\`: بدون judgment؛ وارد آموزش و معیارهای pairwise نمی‌شود.
-- MIRACL train/dev و PQuAD train/validation/test به‌ترتیب به splitهای train/validation/test نگاشت می‌شوند.
+- PQuAD train/validation/test به splitهای هم‌نام نگاشت می‌شوند. MIRACL train به train می‌رود و dev آن بین validation و test نصف می‌شود.
+- معیارهای رتبه‌بندی تجمیعی PQuAD را شامل نمی‌شوند، چون برای هر پرسش فقط یک passage دارد.
 - برای custom dataset، هر query باید split صریح داشته باشد و هر سه split باید نمونه مثبت و منفی داشته باشند.
 
 ## ارزیابی بدون آموزش مجدد
