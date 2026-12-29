@@ -14,7 +14,10 @@ use tracing::{error, info};
 
 use crate::{
     admin::{EngineControl, token_digest, verify_token},
-    answer::{AnswerPage, DirectAnswer, answer_candidate_texts, extract_direct_answer_scored, should_try_answer},
+    answer::{
+        AnswerPage, DirectAnswer, answer_candidate_texts, extract_direct_answer_scored,
+        should_try_answer,
+    },
     crawl::{self, FetchLimits, Fetcher},
     index::{SearchHit, SearchIndex},
     scheduler::{AdaptiveBudget, ResourceGovernor, SearchLoadGuard},
@@ -87,57 +90,127 @@ impl Engine {
 
     /// Search ranking remains Vespa-owned. Fetch up to 20 candidates only on page one
     /// so Direct Answer can expand evidence without changing the visible result page.
-    pub async fn search_with_answer(&self, query:&str, offset:usize, limit:usize)->Result<(Vec<SearchHit>,Option<DirectAnswer>)> {
-        let fetch_limit=if offset==0 {limit.max(20)} else {limit};
-        let mut hits=self.index.search(query,offset,fetch_limit).await?;
-        let answer=if offset==0 {self.answer_from_hits(query,&hits).await} else {None};
+    pub async fn search_with_answer(
+        &self,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(Vec<SearchHit>, Option<DirectAnswer>)> {
+        let fetch_limit = if offset == 0 { limit.max(20) } else { limit };
+        let mut hits = self.index.search(query, offset, fetch_limit).await?;
+        let answer = if offset == 0 {
+            self.answer_from_hits(query, &hits).await
+        } else {
+            None
+        };
         hits.truncate(limit);
-        Ok((hits,answer))
+        Ok((hits, answer))
     }
 
-    pub async fn search_with_answer_on_site(&self,query:&str,site:&str,offset:usize,limit:usize)->Result<(Vec<SearchHit>,Option<DirectAnswer>)> {
-        let fetch_limit=if offset==0 {limit.max(20)} else {limit};
-        let mut hits=self.index.search_on_site(query,site,offset,fetch_limit).await?;
-        let answer=if offset==0 {self.answer_from_hits(query,&hits).await} else {None};
+    pub async fn search_with_answer_on_site(
+        &self,
+        query: &str,
+        site: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(Vec<SearchHit>, Option<DirectAnswer>)> {
+        let fetch_limit = if offset == 0 { limit.max(20) } else { limit };
+        let mut hits = self
+            .index
+            .search_on_site(query, site, offset, fetch_limit)
+            .await?;
+        let answer = if offset == 0 {
+            self.answer_from_hits(query, &hits).await
+        } else {
+            None
+        };
         hits.truncate(limit);
-        Ok((hits,answer))
+        Ok((hits, answer))
     }
 
-    pub async fn search_news_with_answer_on_site(&self,query:&str,site:&str,offset:usize,limit:usize,now:i64)->Result<(Vec<SearchHit>,Option<DirectAnswer>)> {
-        let fetch_limit=if offset==0 {limit.max(20)} else {limit};
-        let mut hits=self.index.search_news_on_site(query,site,offset,fetch_limit,now).await?;
-        let answer=if offset==0 {self.answer_from_hits(query,&hits).await} else {None};
+    pub async fn search_news_with_answer_on_site(
+        &self,
+        query: &str,
+        site: &str,
+        offset: usize,
+        limit: usize,
+        now: i64,
+    ) -> Result<(Vec<SearchHit>, Option<DirectAnswer>)> {
+        let fetch_limit = if offset == 0 { limit.max(20) } else { limit };
+        let mut hits = self
+            .index
+            .search_news_on_site(query, site, offset, fetch_limit, now)
+            .await?;
+        let answer = if offset == 0 {
+            self.answer_from_hits(query, &hits).await
+        } else {
+            None
+        };
         hits.truncate(limit);
-        Ok((hits,answer))
+        Ok((hits, answer))
     }
 
-    pub async fn search_news_with_answer(&self,query:&str,offset:usize,limit:usize,now:i64)->Result<(Vec<SearchHit>,Option<DirectAnswer>)> {
-        let fetch_limit=if offset==0 {limit.max(20)} else {limit};
-        let mut hits=self.index.search_news(query,offset,fetch_limit,now).await?;
-        let answer=if offset==0 {self.answer_from_hits(query,&hits).await} else {None};
+    pub async fn search_news_with_answer(
+        &self,
+        query: &str,
+        offset: usize,
+        limit: usize,
+        now: i64,
+    ) -> Result<(Vec<SearchHit>, Option<DirectAnswer>)> {
+        let fetch_limit = if offset == 0 { limit.max(20) } else { limit };
+        let mut hits = self
+            .index
+            .search_news(query, offset, fetch_limit, now)
+            .await?;
+        let answer = if offset == 0 {
+            self.answer_from_hits(query, &hits).await
+        } else {
+            None
+        };
         hits.truncate(limit);
-        Ok((hits,answer))
+        Ok((hits, answer))
     }
 
-    async fn answer_from_hits(&self,query:&str,hits:&[SearchHit])->Option<DirectAnswer> {
-        if hits.is_empty()||!should_try_answer(query){return None;}
-        let selected=select_answer_pages(hits);
+    async fn answer_from_hits(&self, query: &str, hits: &[SearchHit]) -> Option<DirectAnswer> {
+        if hits.is_empty() || !should_try_answer(query) {
+            return None;
+        }
+        let selected = select_answer_pages(hits);
         // First pass: top 10 diverse documents. Expand to 20 only when evidence
         // from the first pass does not produce a sufficiently confident answer.
         // Reuse first-pass vectors: only newly introduced passages are embedded.
-        let mut semantic=HashMap::<String,f32>::new();
-        for count in [10usize,20usize] {
-            let pages=selected.iter().take(count).map(|h|AnswerPage{
-                url:h.url.clone(),title:h.title.clone(),description:h.description.clone(),body:h.answer_body.clone()
-            }).collect::<Vec<_>>();
-            if pages.is_empty(){return None;}
-            let candidates=answer_candidate_texts(&pages);
-            let fresh=candidates.iter().filter(|text|!semantic.contains_key(*text)).cloned().collect::<Vec<_>>();
+        let mut semantic = HashMap::<String, f32>::new();
+        for count in [10usize, 20usize] {
+            let pages = selected
+                .iter()
+                .take(count)
+                .map(|h| AnswerPage {
+                    url: h.url.clone(),
+                    title: h.title.clone(),
+                    description: h.description.clone(),
+                    body: h.answer_body.clone(),
+                })
+                .collect::<Vec<_>>();
+            if pages.is_empty() {
+                return None;
+            }
+            let candidates = answer_candidate_texts(&pages);
+            let fresh = candidates
+                .iter()
+                .filter(|text| !semantic.contains_key(*text))
+                .cloned()
+                .collect::<Vec<_>>();
             if !fresh.is_empty() {
-                let scores=self.index.answer_semantic_scores(query,&fresh).await.ok()?;
+                let scores = self
+                    .index
+                    .answer_semantic_scores(query, &fresh)
+                    .await
+                    .ok()?;
                 semantic.extend(fresh.into_iter().zip(scores));
             }
-            if let Some(answer)=extract_direct_answer_scored(query,&pages,&semantic){return Some(answer);}
+            if let Some(answer) = extract_direct_answer_scored(query, &pages, &semantic) {
+                return Some(answer);
+            }
         }
         None
     }
@@ -559,23 +632,39 @@ impl Engine {
     }
 }
 
-
 /// Preserve Vespa order while preferring distinct domains. Exact URL and
 /// normalized-body duplicates are removed before any passage embedding work.
-fn select_answer_pages(hits:&[SearchHit])->Vec<SearchHit>{
-    let mut seen_urls=HashSet::new();
-    let mut seen_bodies=HashSet::new();
-    let mut preferred=Vec::new();
-    let mut deferred=Vec::new();
-    let mut domain_counts=HashMap::<String,usize>::new();
-    for hit in hits.iter().take(20){
-        let url=hit.url.trim().to_ascii_lowercase();
-        if !seen_urls.insert(url){continue;}
-        let body_key=hit.answer_body.split_whitespace().collect::<String>().to_lowercase();
-        if !body_key.is_empty()&&!seen_bodies.insert(body_key){continue;}
-        let domain=hit.host.trim().trim_start_matches("www.").to_ascii_lowercase();
-        let count=domain_counts.entry(domain).or_default();
-        if *count<2 { *count+=1; preferred.push(hit.clone()); } else { deferred.push(hit.clone()); }
+fn select_answer_pages(hits: &[SearchHit]) -> Vec<SearchHit> {
+    let mut seen_urls = HashSet::new();
+    let mut seen_bodies = HashSet::new();
+    let mut preferred = Vec::new();
+    let mut deferred = Vec::new();
+    let mut domain_counts = HashMap::<String, usize>::new();
+    for hit in hits.iter().take(20) {
+        let url = hit.url.trim().to_ascii_lowercase();
+        if !seen_urls.insert(url) {
+            continue;
+        }
+        let body_key = hit
+            .answer_body
+            .split_whitespace()
+            .collect::<String>()
+            .to_lowercase();
+        if !body_key.is_empty() && !seen_bodies.insert(body_key) {
+            continue;
+        }
+        let domain = hit
+            .host
+            .trim()
+            .trim_start_matches("www.")
+            .to_ascii_lowercase();
+        let count = domain_counts.entry(domain).or_default();
+        if *count < 2 {
+            *count += 1;
+            preferred.push(hit.clone());
+        } else {
+            deferred.push(hit.clone());
+        }
     }
     preferred.extend(deferred);
     preferred.truncate(20);
