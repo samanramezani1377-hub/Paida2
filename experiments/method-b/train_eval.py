@@ -199,7 +199,7 @@ def main():
  if a.evaluate_only:new=set()
  fresh=[] if a.evaluate_only else [x for x in pairs["train"] if str(x[0]["query_id"]) in new]
  replay=[]
- if base_trained and a.replay_fraction:
+ if not a.evaluate_only and base_trained and a.replay_fraction:
   prev=[x for x in pairs["train"] if str(x[0]["query_id"]) in base_trained]
   prev.sort(key=lambda x:hashlib.sha256((str(x[0]["query_id"])+str(x[1]["doc_id"])).encode()).hexdigest())
   replay=prev[:max(1,int(len(prev)*a.replay_fraction))] if prev else []
@@ -216,7 +216,7 @@ def main():
  def checkpoint(phase,status):
   atomic_checkpoint(a.checkpoint_out,state(phase,status))
  checkpoint("embedding","running")
- allp=train+pairs["validation"]+pairs["test"]
+ allp=(pairs["train"] if a.evaluate_only else train)+pairs["validation"]+pairs["test"]
  def on_batch(index,total):
   if index%a.checkpoint_every_batches==0 or index==total:checkpoint("embedding","running")
   if budget_expired():
