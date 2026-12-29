@@ -1,0 +1,133 @@
+name: Method B — E5 Pair Classifier Training
+run-name: Method B Training (${{ github.event.inputs.resume_run_id || 'fresh' }})
+on:
+  workflow_dispatch:
+    inputs:
+      dataset_path:
+        description: "Repository-relative JSONL dataset (synthetic/independently licensed only)"
+        required: true
+        default: "queries/direct-answer.jsonl"
+        type: string
+      resume_run_id:
+        description: "Previous successful Method B workflow run ID; blank means fresh training"
+        required: false
+        default: ""
+        type: string
+      epochs:
+        description: "Epochs for newly introduced training pairs"
+        required: true
+        default: "8"
+        type: choice
+        options: ["2", "4", "8", "12", "20"]
+      seed:
+        description: "Keep unchanged when resuming"
+        required: true
+        default: "20261229"
+        type: string
+      target_precision:
+        description: "Calibration target precision"
+        required: true
+        default: "0.90"
+        type: choice
+        options: ["0.80", "0.85", "0.90", "0.95"]
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: paida2-method-b-training
+  cancel-in-progress: false
+jobs:
+  train-evaluate:
+    name: Train, evaluate and checkpoint Method B
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
+      HF_HOME: ${{ runner.temp }}/paida2-method-b/huggingface-cache
+      METHOD_B_CHECKPOINT_IN: ""
+    steps:
+      - name: Checkout Paida2
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: experiments/method-b/requirements.txt
+      - name: Install dependencies and run unit tests
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install -r experiments/method-b/requirements.txt
+          python -m py_compile experiments/method-b/train_eval.py experiments/method-b/test_train_eval.py
+          cd experiments/method-b
+          python -m unittest -v
+      - name: Validate dataset path
+        env:
+          DATASET_PATH: ${{ inputs.dataset_path }}
+        run: |
+          set -euo pipefail
+          case "$DATASET_PATH" in /*|*..*|*://*) echo "Invalid repository-relative dataset path" >&2; exit 1 ;; esac
+          case "$DATASET_PATH" in queries/*|experiments/method-b/data/*) ;; *) echo "Dataset must be under queries/ or experiments/method-b/data/" >&2; exit 1 ;; esac
+          test -f "$DATASET_PATH"
+      - name: Restore previous checkpoint
+        if: inputs.resume_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$RESUME_RUN_ID" =~ ^[0-9]+$ ]]
+          gh run download "$RESUME_RUN_ID" --repo "$GITHUB_REPOSITORY" --name paida2-method-b-checkpoint --dir "$RUNNER_TEMP/method-b-restore"
+          test -s "$RUNNER_TEMP/method-b-restore/method-b-checkpoint.joblib"
+          echo "METHOD_B_CHECKPOINT_IN=$RUNNER_TEMP/method-b-restore/method-b-checkpoint.joblib" >> "$GITHUB_ENV"
+      - name: Start CPU E5 service
+        run: |
+          set -euo pipefail
+          mkdir -p "$HF_HOME"
+          docker run -d --name paida2-method-b-e5 -p 8081:80 -v "$HF_HOME:/data" \
+            ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
+            --model-id intfloat/multilingual-e5-small --max-client-batch-size 32
+          for i in $(seq 1 90); do
+            if curl -fsS "$PAIDA_EMBEDDING_URL/health" >/dev/null; then exit 0; fi
+            sleep 5
+          done
+          docker logs paida2-method-b-e5 || true
+          echo "E5 did not become healthy" >&2; exit 1
+      - name: Train and evaluate
+        env:
+          DATASET_PATH: ${{ inputs.dataset_path }}
+          EPOCHS: ${{ inputs.epochs }}
+          SEED: ${{ inputs.seed }}
+          TARGET_PRECISION: ${{ inputs.target_precision }}
+        run: |
+          set -euo pipefail
+          CHECKPOINT_ARGS=()
+          if [[ -n "$METHOD_B_CHECKPOINT_IN" ]]; then CHECKPOINT_ARGS+=(--checkpoint-in "$METHOD_B_CHECKPOINT_IN"); fi
+          python experiments/method-b/train_eval.py \
+            --dataset "$DATASET_PATH" --embedding-url "$PAIDA_EMBEDDING_URL" \
+            --checkpoint-out artifacts/method-b-checkpoint.joblib --report-dir report \
+            --epochs "$EPOCHS" --seed "$SEED" --target-precision "$TARGET_PRECISION" \
+            "${CHECKPOINT_ARGS[@]}" | tee report/console.json
+      - name: Upload resumable checkpoint
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-method-b-checkpoint
+          path: artifacts/method-b-checkpoint.joblib
+          if-no-files-found: error
+          retention-days: 90
+      - name: Upload report
+        if: always() && hashFiles('report/method-b-report.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-method-b-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            report/method-b-report.json
+            report/method-b-summary.md
+            report/console.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Stop temporary E5 service
+        if: always()
+        run: docker rm -f paida2-method-b-e5 >/dev/null 2>&1 || true
