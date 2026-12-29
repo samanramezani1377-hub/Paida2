@@ -17,23 +17,41 @@ def tsv(path,n):
    if len(parts)<n:raise ValueError(f"{path}:{no}: expected {n} columns")
    yield parts
 def import_miracl(a):
+ import gzip
  qs={r[0]:r[1] for r in tsv(a.queries,2)}
- rel=defaultdict(set)
- for r in tsv(a.qrels,4):
-  if int(r[3])>0:rel[r[0]].add(r[2])
- needed=set().union(*rel.values()) if rel else set()
+ rel=defaultdict(dict)
+ with Path(a.qrels).open(encoding="utf-8") as handle:
+  for no,line in enumerate(handle,1):
+   parts=line.split()
+   if len(parts)<4:raise ValueError(f"{a.qrels}:{no}: invalid TREC qrels row")
+   qid,docid,score=parts[0],parts[2],int(parts[3])
+   if score not in (0,1):raise ValueError(f"unexpected MIRACL relevance {score}; expected 0 or 1")
+   rel[qid][docid]=score
+ needed={d for judged in rel.values() for d in judged}
  docs={}
- for r in tsv(a.corpus,2):
-  if r[0] in needed:docs[r[0]]=" ".join(z for z in r[1:] if z.strip())
+ opener=gzip.open if str(a.corpus).endswith(".gz") else open
+ with opener(a.corpus,"rt",encoding="utf-8") as handle:
+  for no,line in enumerate(handle,1):
+   if not line.strip():continue
+   if line.lstrip().startswith("{"):
+    item=json.loads(line);did=str(item.get("docid") or item.get("doc_id") or "")
+    body=" ".join(x for x in (str(item.get("title","")).strip(),str(item.get("text","")).strip()) if x)
+   else:
+    parts=line.rstrip("\r\n").split("\t")
+    if len(parts)<2:raise ValueError(f"{a.corpus}:{no}: invalid corpus row")
+    did=parts[0];body=" ".join(x for x in parts[1:] if x.strip())
+   if did in needed:docs[did]=body
+   if len(docs)==len(needed):break
+ missing=needed-set(docs)
+ if missing:raise ValueError(f"MIRACL corpus missing {len(missing)} qrels passages")
  rows=[]
  for qid,q in qs.items():
-  candidates=[{"doc_id":d,"text":docs[d],"label":1,"label_source":"gold","evidence_spans":[]} for d in sorted(rel[qid]) if d in docs]
-  # split omitted intentionally; trainer assigns stable query-level split.
-  row={"query_id":qid,"query":q,"source":{"dataset":"MIRACL","dataset_version":a.version,"license":a.license,"source_url":a.source_url},"candidates":candidates}
+  candidates=[{"doc_id":d,"text":docs[d],"label":score,"label_source":"gold","evidence_spans":[]} for d,score in sorted(rel.get(qid,{}).items())]
+  row={"query_id":"miracl-fa-"+str(a.split or "unspecified")+"-"+qid,"query":q,"source":{"dataset":"MIRACL","dataset_version":a.version,"license":a.license,"source_url":a.source_url},"candidates":candidates}
   if a.split:row["split"]=a.split
   rows.append(row)
  write_jsonl(a.output,rows)
- print(json.dumps({"queries":len(rows),"positive_pairs":sum(len(x["candidates"]) for x in rows),"policy":"Unjudged documents are not negatives."},ensure_ascii=False))
+ print(json.dumps({"queries":len(rows),"positive_pairs":sum(c["label"]==1 for q in rows for c in q["candidates"]),"explicit_negative_pairs":sum(c["label"]==0 for q in rows for c in q["candidates"]),"unjudged_documents_used_as_negative":0},ensure_ascii=False))
 def import_pquad(a):
  import hashlib
  raw=json.loads(Path(a.input).read_text(encoding="utf-8"));rows=[];corpus={}
@@ -48,10 +66,10 @@ def import_pquad(a):
    qas=node.get("qas",node.get("questions",[]))
    if isinstance(qas,list):
     for qa in qas:
-     qid=str(qa.get("id") or f"pquad-{len(rows)+1}");query=qa.get("question") or qa.get("query")
+     qid="pquad-"+str(qa.get("id") or f"generated-{len(rows)+1}");query=qa.get("question") or qa.get("query")
      if not query:continue
      answers=qa.get("answers") or [];impossible=bool(qa.get("is_impossible",False))
-     valid=[str(x.get("text","")).strip() for x in answers if isinstance(x,dict) and str(x.get("text","")).strip() and str(x.get("text","")).strip() in context]
+     valid=[str(x.get("text","")).strip() for x in answers if isinstance(x,dict) and str(x.get("text","")).strip() and ((isinstance(x.get("answer_start"),int) and context[x["answer_start"]:x["answer_start"]+len(str(x["text"]).strip())]==str(x["text"]).strip()) or str(x["text"]).strip() in context)]
      candidates=[]
      if doc_id:
       label=1 if valid and not impossible else 0 if impossible else None
