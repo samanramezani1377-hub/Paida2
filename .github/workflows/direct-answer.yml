@@ -1,0 +1,185 @@
+name: Direct Answer Evaluation
+run-name: Direct Answer Evaluation
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Evaluate both tracks, fixed evidence only, or full end-to-end search"
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - fixed
+          - e2e
+      snapshot_id:
+        description: "Optional exact snapshot ID; blank selects newest complete index"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: paida2-direct-answer-evaluation
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    name: Direct Answer fixed-input and end-to-end evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      PAIDA_VESPA_URL: http://127.0.0.1:8080
+      PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
+      HF_HOME: ${{ runner.temp }}/paida2-direct-answer/huggingface-cache
+    steps:
+      - name: Checkout Paida2
+        uses: actions/checkout@v4
+
+      - name: Initialize runner paths
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/paida2-direct-answer" "$HF_HOME"
+          echo "SNAPSHOT_STORE=$RUNNER_TEMP/paida2-direct-answer" >> "$GITHUB_ENV"
+          df -h /
+
+      - name: Select newest complete index, falling back to newest resumable checkpoint
+        id: snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_SNAPSHOT_ID: ${{ inputs.snapshot_id }}
+        run: |
+          set -euo pipefail
+          all=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | jq -s '[.[].artifacts[]?]')
+          if [[ -n "$REQUESTED_SNAPSHOT_ID" ]]; then
+            complete=$(jq -c --arg n "paida2-main-search-index-$REQUESTED_SNAPSHOT_ID" '[.[]|select(.expired==false and .name==$n and .size_in_bytes>0)]|sort_by(.created_at)|last // empty' <<<"$all")
+            resumable=$(jq -c --arg p "paida2-main-index-checkpoint-$REQUESTED_SNAPSHOT_ID-" '[.[]|select(.expired==false and (.name|startswith($p)) and .size_in_bytes>0)]|sort_by(.created_at)|last // empty' <<<"$all")
+          else
+            complete=$(jq -c '[.[]|select(.expired==false and (.name|startswith("paida2-main-search-index-")) and ((.name|startswith("paida2-main-search-index-diagnostics-"))|not) and (.name|test("^paida2-main-search-index-.+$")) and .size_in_bytes>0)]|sort_by(.created_at)|last // empty' <<<"$all")
+            resumable=$(jq -c '[.[]|select(.expired==false and (.name|startswith("paida2-main-index-checkpoint-")) and .size_in_bytes>0)]|sort_by(.created_at)|last // empty' <<<"$all")
+          fi
+          if [[ -n "$complete" && "$complete" != null ]]; then
+            kind=complete; selected="$complete"
+            echo "Newest complete index selected."
+          elif [[ -n "$resumable" && "$resumable" != null ]]; then
+            kind=resumable; selected="$resumable"
+            echo "::warning::No complete index exists; evaluating the newest verified checkpoint (partial coverage)."
+          else
+            echo "No complete index or resumable checkpoint artifact exists." >&2; exit 1
+          fi
+          name=$(jq -r '.name' <<<"$selected")
+          run_id=$(jq -r '.workflow_run.id' <<<"$selected")
+          [[ "$run_id" =~ ^[0-9]+$ && -n "$name" ]]
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/paida2-direct-answer-download"
+          gh run download "$run_id" --name "$name" --dir "$RUNNER_TEMP/paida2-direct-answer-download"
+          if [[ "$kind" == complete ]]; then
+            cp -a "$RUNNER_TEMP/paida2-direct-answer-download/." "$RUNNER_TEMP/paida2-direct-answer/index/"
+          else
+            archive="$RUNNER_TEMP/paida2-direct-answer-download/index-checkpoint.tar.zst"
+            metadata="$RUNNER_TEMP/paida2-direct-answer-checkpoint-metadata.json"
+            tar --zstd -xOf "$archive" snapshot/bundle-metadata.json > "$metadata"
+            source_name=$(jq -r '.source.artifact_name // empty' "$metadata")
+            source_id=$(jq -r '.source.artifact_id // empty' "$metadata")
+            [[ -n "$source_name" && "$source_id" =~ ^[0-9]+$ ]] || { echo "Checkpoint source reference missing." >&2; exit 1; }
+            source_artifact=$(jq -c --argjson id "$source_id" '[.[]|select(.id==$id)]|if length==1 then .[0] else empty end' <<<"$all")
+            [[ -n "$source_artifact" ]] || { echo "Exact immutable source artifact not found." >&2; exit 1; }
+            [[ "$(jq -r '.name' <<<"$source_artifact")" == "$source_name" && "$(jq -r '.expired' <<<"$source_artifact")" == false ]] || { echo "Checkpoint source artifact mismatch or expired." >&2; exit 1; }
+            source_run=$(jq -r '.workflow_run.id' <<<"$source_artifact")
+            [[ "$source_run" =~ ^[0-9]+$ ]] || { echo "Source artifact owner run is missing." >&2; exit 1; }
+            mkdir -p "$RUNNER_TEMP/paida2-direct-answer-source"
+            gh run download "$source_run" --name "$source_name" --dir "$RUNNER_TEMP/paida2-direct-answer-source"
+            python3 tools/prepare_judge_checkpoint.py "$RUNNER_TEMP/paida2-direct-answer-download" "$RUNNER_TEMP/paida2-direct-answer-source" "$RUNNER_TEMP/paida2-direct-answer/index"
+          fi
+
+      - name: Verify selected index bundle and record scope
+        id: verify
+        run: |
+          set -euo pipefail
+          path="$RUNNER_TEMP/paida2-direct-answer/index"
+          (cd "$path" && sha256sum --check SHA256SUMS)
+          if [[ "${{ steps.snapshot.outputs.kind }}" == complete ]]; then
+            python3 tools/verify_main_search_bundle.py "$path"
+            scope=complete_index
+          else
+            test -s "$path/index-manifest.json"
+            test -s "$path/vespa-index.tar.zst"
+            scope=partial_index_checkpoint
+          fi
+          snapshot_id=$(cat "$path/snapshot-id.txt")
+          echo "id=$snapshot_id" >> "$GITHUB_OUTPUT"
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "Selected snapshot: $snapshot_id ($scope)"
+
+      - name: Restore persistent Vespa data and start Vespa plus E5
+        run: |
+          set -euo pipefail
+          path="$RUNNER_TEMP/paida2-direct-answer/index"
+          mkdir -p "$RUNNER_TEMP/paida2-direct-answer/vespa-var" "$RUNNER_TEMP/paida2-direct-answer/embedding-cache"
+          tar --zstd -xf "$path/vespa-index.tar.zst" -C "$RUNNER_TEMP/paida2-direct-answer/vespa-var"
+          sudo chown -R 1000:1000 "$RUNNER_TEMP/paida2-direct-answer/vespa-var"
+          docker run -d --name paida2-direct-answer-vespa --hostname vespa --privileged             --ulimit nofile=65535:65535 -p 8080:8080 -p 19071:19071             -v "$RUNNER_TEMP/paida2-direct-answer/vespa-var:/opt/vespa/var"             vespaengine/vespa:8.763.13
+          docker run -d --name paida2-direct-answer-e5 -p 8081:80             -v "$RUNNER_TEMP/paida2-direct-answer/embedding-cache:/data"             ghcr.io/huggingface/text-embeddings-inference:cpu-1.10             --model-id intfloat/multilingual-e5-small --max-client-batch-size 32
+          vespa_ok=0; e5_ok=0
+          for attempt in $(seq 1 180); do
+            curl -fsS "$PAIDA_VESPA_URL/state/v1/health" >/dev/null && vespa_ok=1 || true
+            curl -fsS "$PAIDA_EMBEDDING_URL/health" >/dev/null && e5_ok=1 || true
+            [[ "$vespa_ok" == 1 && "$e5_ok" == 1 ]] && break
+            sleep 10
+          done
+          test "$vespa_ok" = 1 && test "$e5_ok" = 1
+
+      - name: Build Direct Answer evaluator
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.94.0 --profile minimal
+          rustup default 1.94.0
+          cargo build --release --locked --bin paida
+
+      - name: Run requested Direct Answer evaluation tracks
+        env:
+          EVALUATION_MODE: ${{ inputs.mode }}
+          SNAPSHOT_ID: ${{ steps.verify.outputs.id }}
+          EVALUATION_SCOPE: ${{ steps.verify.outputs.scope }}
+        run: |
+          set -euo pipefail
+          mkdir -p report
+          target/release/paida direct-answer-eval             --dataset queries/direct-answer.jsonl             --mode "$EVALUATION_MODE"             --vespa-url "$PAIDA_VESPA_URL"             --embedding-url "$PAIDA_EMBEDDING_URL"             --data-dir "$RUNNER_TEMP/paida2-direct-answer"             --output report/direct-answer-metrics.json             | tee report/direct-answer-console.json
+          python3 - "$SNAPSHOT_ID" "$EVALUATION_SCOPE" "$EVALUATION_MODE" <<'PY'
+          import json,sys
+          p="report/direct-answer-metrics.json"
+          data=json.load(open(p,encoding="utf-8"))
+          meta={"snapshot_id":sys.argv[1],"evaluation_scope":sys.argv[2],"mode":sys.argv[3],
+                "embedding_model":"intfloat/multilingual-e5-small",
+                "answer_generation":"extractive; production Rust implementation; no LLM"}
+          json.dump({"metadata":meta,"tracks":data},open(p,"w",encoding="utf-8"),ensure_ascii=False,indent=2)
+          with open("report/direct-answer-summary.md","w",encoding="utf-8") as f:
+            f.write("# Direct Answer Evaluation\n\n")
+            f.write(f"- Snapshot: `{sys.argv[1]}`\n- Scope: `{sys.argv[2]}`\n- Mode: `{sys.argv[3]}`\n")
+            for name,track in data.items():
+              f.write(f"\n## {name}\n\n")
+              for key in ("cases","answer_coverage","answer_accuracy","abstention_precision","false_answer_rate","mean_latency_ms"):
+                f.write(f"- {key}: {track.get(key)}\n")
+          PY
+
+      - name: Upload Direct Answer reports
+        if: always() && steps.verify.outputs.id != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-direct-answer-report-${{ steps.verify.outputs.id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            report/direct-answer-metrics.json
+            report/direct-answer-summary.md
+            report/direct-answer-console.json
+          if-no-files-found: warn
+          compression-level: 6
+          retention-days: 90
+
+      - name: Stop temporary inference services
+        if: always()
+        run: docker rm -f paida2-direct-answer-e5 paida2-direct-answer-vespa >/dev/null 2>&1 || true
