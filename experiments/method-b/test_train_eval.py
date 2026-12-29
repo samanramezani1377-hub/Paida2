@@ -46,6 +46,14 @@ class Tests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    p=Path(d)/"x";p.write_text(json.dumps({"query_id":"q","query":"q","candidates":[{"doc_id":"d","text":"t","label":1,"label_source":"human","evidence_spans":[]}]}),encoding="utf-8")
    with self.assertRaises(ValueError):t.load(p)
+ def test_atomic_checkpoint_round_trip(self):
+  with tempfile.TemporaryDirectory() as d:
+   path=Path(d)/"checkpoint.joblib"
+   t.atomic_checkpoint(path,{"phase":"training","completed_epochs":3,"cache":{"x":np.asarray([1.,2.],dtype=np.float32)}})
+   state=t.joblib.load(path)
+   self.assertEqual(state["phase"],"training")
+   self.assertEqual(state["completed_epochs"],3)
+   self.assertEqual(state["cache"]["x"].tolist(),[1.,2.])
  def test_ranking(self):
   rows=[{"query_id":"q","candidates":[{"doc_id":"d","label":1}]}]
   m=t.ranking(rows,[("q","d"),("q","x")],np.array([.9,.1]),.5)
