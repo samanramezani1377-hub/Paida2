@@ -27,6 +27,9 @@ pub struct SearchHit {
     pub title: String,
     pub description: String,
     pub snippet: String,
+    /// Full evidence excerpt returned by Vespa; kept out of the public search JSON.
+    #[serde(skip)]
+    pub(crate) answer_body: String,
     pub published_at: Option<i64>,
     pub score: f32,
 }
@@ -465,6 +468,7 @@ impl SearchIndex {
                     title,
                     description: field_string(fields, "description_display"),
                     snippet: make_snippet(&body, raw_query),
+                    answer_body: body,
                     published_at,
                     score,
                 },

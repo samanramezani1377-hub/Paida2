@@ -14,7 +14,7 @@ use tracing::{error, info};
 
 use crate::{
     admin::{EngineControl, token_digest, verify_token},
-    answer::{DirectAnswer, extract_direct_answer, should_try_answer},
+    answer::{AnswerPage, DirectAnswer, extract_direct_answer, should_try_answer},
     crawl::{self, FetchLimits, Fetcher},
     index::{SearchHit, SearchIndex},
     scheduler::{AdaptiveBudget, ResourceGovernor, SearchLoadGuard},
@@ -160,27 +160,21 @@ impl Engine {
         if hits.is_empty() || !should_try_answer(query) {
             return None;
         }
-        let urls = hits
+
+        // Vespa already returned the indexed body_preview with each hit. Use that
+        // evidence directly so direct answers work with a restored index and a
+        // fresh/empty PostgreSQL database, without adding latency to the search path.
+        let pages = hits
             .iter()
             .take(5)
-            .map(|hit| hit.url.clone())
+            .map(|hit| AnswerPage {
+                url: hit.url.clone(),
+                title: hit.title.clone(),
+                description: hit.description.clone(),
+                body: hit.answer_body.clone(),
+            })
             .collect::<Vec<_>>();
-        match tokio::time::timeout(Duration::from_millis(500), self.storage.answer_pages(&urls))
-            .await
-        {
-            Ok(Ok(pages)) => extract_direct_answer(query, &pages),
-            Ok(Err(error)) => {
-                tracing::warn!(
-                    error = %error,
-                    "direct-answer lookup failed; preserving normal search results"
-                );
-                None
-            }
-            Err(_) => {
-                tracing::warn!("direct-answer lookup timed out; preserving normal search results");
-                None
-            }
-        }
+        extract_direct_answer(query, &pages)
     }
 
     pub async fn stats(&self) -> Result<StorageStats> {

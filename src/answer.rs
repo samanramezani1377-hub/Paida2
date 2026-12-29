@@ -8,7 +8,17 @@ use std::collections::HashSet;
 use serde::Serialize;
 use url::Url;
 
-use crate::{process::persian::query_terms, storage::PageText};
+use crate::process::persian::query_terms;
+
+/// Search evidence already returned by Vespa. The body is bounded by the
+/// index's body_preview field and does not require a PostgreSQL round trip.
+#[derive(Clone, Debug)]
+pub struct AnswerPage {
+    pub url: String,
+    pub title: String,
+    pub description: String,
+    pub body: String,
+}
 
 const MAX_QUERY_TERMS: usize = 10;
 const MAX_PAGES: usize = 5;
@@ -146,7 +156,7 @@ pub fn should_try_answer(query: &str) -> bool {
 }
 
 /// Select a short sentence with strong query coverage and no equally strong conflict.
-pub fn extract_direct_answer(query: &str, pages: &[PageText]) -> Option<DirectAnswer> {
+pub fn extract_direct_answer(query: &str, pages: &[AnswerPage]) -> Option<DirectAnswer> {
     let query_terms = meaningful_query_terms(query);
     if !(2..=MAX_QUERY_TERMS).contains(&query_terms.len()) {
         return None;
@@ -277,8 +287,8 @@ fn is_http_url(value: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn page(url: &str, body: &str) -> PageText {
-        PageText {
+    fn page(url: &str, body: &str) -> AnswerPage {
+        AnswerPage {
             url: url.to_owned(),
             title: "اطلاعات ژاپن".to_owned(),
             description: String::new(),
