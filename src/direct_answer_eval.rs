@@ -370,7 +370,10 @@ mod tests {
 
     #[test]
     fn answer_matching_normalizes_persian_digits_and_requires_token_boundaries() {
-        assert!(contains_normalized("مجموع زاویه‌ها 180 درجه است", "۱۸۰ درجه"));
+        assert!(contains_normalized(
+            "مجموع زاویه‌ها 180 درجه است",
+            "۱۸۰ درجه"
+        ));
         assert!(contains_normalized("جذر اصلی عدد ۸۱ برابر با ۹ است", "۹"));
         assert!(!contains_normalized("مقاومت 46.15 درصد و سقف 5 ساله", "۹"));
         assert!(!contains_normalized("عدد ۱۹۹۰ ثبت شد", "۹"));
@@ -378,7 +381,10 @@ mod tests {
 
     #[test]
     fn answer_matching_normalizes_arabic_persian_letter_variants() {
-        assert!(contains_normalized("کنترل نسخه توزیع‌شده", "کنترل نسخه توزیع شده"));
+        assert!(contains_normalized(
+            "کنترل نسخه توزیع‌شده",
+            "کنترل نسخه توزیع شده"
+        ));
         assert!(contains_normalized("مسئوليت و كاربرد", "مسئولیت و کاربرد"));
     }
 }
