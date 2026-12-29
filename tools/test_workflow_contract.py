@@ -211,6 +211,30 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("inputs:", workflow)
         self.assertIn("paida direct-answer-eval", workflow)
 
+
+    def test_direct_answer_fixed_track_does_not_require_vespa_snapshot(self):
+        workflow = (ROOT / ".github/workflows/direct-answer.yml").read_text(encoding="utf-8")
+        evaluator = (ROOT / "src/direct_answer_eval.rs").read_text(encoding="utf-8")
+        self.assertIn("if: inputs.mode != 'fixed'", workflow)
+        self.assertIn("Start E5 embedding service", workflow)
+        self.assertIn("Restore persistent Vespa data and start Vespa", workflow)
+        self.assertIn("serde_json::to_value(evaluate_fixed(embedding_url, &cases).await?)?", evaluator)
+        self.assertNotIn("evaluate_fixed(&index", evaluator)
+        self.assertIn("answer_semantic_scores(&client, embedding_url", evaluator)
+
+    def test_direct_answer_dataset_has_fifty_diverse_cases(self):
+        import json
+
+        path = ROOT / "queries/direct-answer.jsonl"
+        cases = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(len(cases), 50)
+        self.assertEqual(len({case["id"] for case in cases}), 50)
+        self.assertEqual(sum(case["answerable"] for case in cases), 40)
+        self.assertEqual(sum(not case["answerable"] for case in cases), 10)
+        self.assertGreaterEqual(len({case["category"] for case in cases}), 8)
+        self.assertTrue(all(case["pages"] for case in cases))
+        self.assertTrue(all(case["accepted_answers"] or case["expected_facts"] for case in cases if case["answerable"]))
+
     def test_ci_is_separate_and_runs_on_code_changes(self):
         triggers = workflow_triggers(ROOT / ".github/workflows/ci.yml")
         self.assertIn("push", triggers)
