@@ -14,7 +14,7 @@ class Tests(unittest.TestCase):
    class A:pass
    a=A();a.dataset=src;a.output=out;a.lexical=.1;a.semantic=.5;a.low=.2;dp.weak(a)
    self.assertIsNone(dp.read_jsonl(out)[0]["candidates"][0]["label"])
- def test_miracl_import_does_not_assign_fake_split_or_negatives(self):
+ def test_miracl_import_uses_only_explicit_positive_and_negative_qrels(self):
   with tempfile.TemporaryDirectory() as d:
    root=Path(d);(root/"q").write_text("q1\tپرسش\n",encoding="utf-8");(root/"c").write_text("d1\tعنوان\tمتن سند\n",encoding="utf-8");(root/"r").write_text("q1\t0\td1\t2\n",encoding="utf-8")
    class A:pass
@@ -30,6 +30,14 @@ class Tests(unittest.TestCase):
    a=A();a.input=src;a.output=out;a.license="CC-BY";a.source_url="https://example.test";a.split="test";a.corpus_output=root/"corpus.jsonl"
    dp.import_pquad(a);c=dp.read_jsonl(out)[0]["candidates"][0]
    self.assertIsNone(c["label"]);self.assertEqual(c["label_source"],"unjudged");self.assertEqual(dp.read_jsonl(out)[0]["split"],"test");self.assertEqual(len(dp.read_jsonl(a.corpus_output)),1)
+ def test_pquad_explicit_unanswerable_is_gold_negative(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d);src=root/"p.json";out=root/"out.jsonl"
+   src.write_text(json.dumps({"version":"c1","data":[{"paragraphs":[{"context":"متن شاهد","qas":[{"id":"q2","question":"پرسش بی‌پاسخ","answers":[],"is_impossible":True}]}]}]}),encoding="utf-8")
+   class A:pass
+   a=A();a.input=src;a.output=out;a.license="CC-BY-SA-4.0";a.source_url="https://example.test";a.split="train";a.corpus_output=""
+   dp.import_pquad(a);c=dp.read_jsonl(out)[0]["candidates"][0]
+   self.assertEqual(c["label"],0);self.assertEqual(c["label_source"],"gold")
  def test_corpus_tsv_parser_handles_tab_separated_fields(self):
   with tempfile.TemporaryDirectory() as d:
    p=Path(d)/"corpus.tsv";p.write_text("d1\tTitle\tBody text\n",encoding="utf-8")
