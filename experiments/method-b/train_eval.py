@@ -50,17 +50,18 @@ def embed(texts,url,cache,on_batch=None):
   for t,v in zip(batch,vectors):
    a=np.asarray(v,dtype=np.float32)
    if a.shape!=(DIM,) or not np.isfinite(a).all():raise ValueError("invalid embedding")
-   cache[t]=a.tolist()
+   cache[t]=a
   if on_batch:on_batch(min(i//32+1,batches),batches)
   if STOP_REQUESTED:raise PauseTraining()
 
 def features(pairs,cache):
- X=[];y=[];meta=[]
- for q,c in pairs:
+ X=np.empty((len(pairs),4*DIM+1),dtype=np.float32);y=np.empty(len(pairs),dtype=np.int64);meta=[]
+ for i,(q,c) in enumerate(pairs):
   a=np.asarray(cache["query: "+q["query"]],dtype=np.float32);b=np.asarray(cache["passage: "+c["text"]],dtype=np.float32)
   na=np.linalg.norm(a);nb=np.linalg.norm(b);cos=float(a@b/(na*nb)) if na and nb else 0.
-  X.append(np.r_[a,b,np.abs(a-b),a*b,cos]);y.append(int(c["label"]));meta.append((str(q["query_id"]),str(c["doc_id"])))
- return np.asarray(X,dtype=np.float32).reshape(-1,4*DIM+1),np.asarray(y,dtype=np.int64),meta
+  X[i,:DIM]=a;X[i,DIM:2*DIM]=b;X[i,2*DIM:3*DIM]=np.abs(a-b);X[i,3*DIM:4*DIM]=a*b;X[i,-1]=cos
+  y[i]=int(c["label"]);meta.append((str(q["query_id"]),str(c["doc_id"])))
+ return X,y,meta
 
 def pair_metrics(y,s,t):
  p=(s>=t).astype(int);tn,fp,fn,tp=confusion_matrix(y,p,labels=[0,1]).ravel()
@@ -93,7 +94,7 @@ def choose(y,s,target):
 def atomic_checkpoint(path,state):
  path=Path(path);path.parent.mkdir(parents=True,exist_ok=True);tmp=path.with_suffix(path.suffix+".tmp")
  joblib.dump(state,tmp,compress=3)
- with tmp.open("rb") as handle:os.fsync(handle.fileno())
+ with tmp.open("rb+") as handle:os.fsync(handle.fileno())
  os.replace(tmp,path)
 
 def write_report(report_dir,report):
@@ -182,8 +183,7 @@ def main():
    for ep in range(completed_epochs,a.epochs):
     if budget_expired():
      checkpoint("paused","paused");raise PauseTraining()
-    ix=rng.permutation(len(y))
-    clf.partial_fit(X[ix],y[ix],classes=np.array([0,1]) if not fitted else None,sample_weight=w[ix])
+    clf.partial_fit(X,y,classes=np.array([0,1]) if not fitted else None,sample_weight=w)
     fitted=True;completed_epochs=ep+1
     checkpoint("training","running")
     if budget_expired():
