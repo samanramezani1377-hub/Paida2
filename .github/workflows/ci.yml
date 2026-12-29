@@ -94,6 +94,13 @@ jobs:
       - name: Test Persian Judge and snapshot migration/import
         run: python3 -m unittest discover -s tools -p 'test_*.py'
 
+      - name: Test independent Method B data and training pipeline
+        run: |
+          set -euo pipefail
+          python3 -m pip install -r experiments/method-b/requirements.txt
+          python3 -m py_compile experiments/method-b/*.py
+          (cd experiments/method-b && python3 -m unittest -v)
+
   vespa:
     name: Vespa application (deploy, feed, query)
     runs-on: ubuntu-latest
