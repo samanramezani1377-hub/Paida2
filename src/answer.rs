@@ -358,13 +358,15 @@ mod tests {
     #[test]
     fn candidate_texts_include_more_than_256_unique_sentences() {
         let body = (0..300)
-            .map(|i| format!(
-                "این متن آزمایشی درباره موضوع شماره {i} شامل اطلاعات کامل و معتبر است"
-            ))
+            .map(|i| format!("این متن آزمایشی درباره موضوع شماره {i} شامل اطلاعات کامل و معتبر است"))
             .collect::<Vec<_>>()
             .join(". ");
         let candidates = answer_candidate_texts(&[page("https://example.test/many", &body)]);
-        assert!(candidates.len() > 256, "only {} candidates returned", candidates.len());
+        assert!(
+            candidates.len() > 256,
+            "only {} candidates returned",
+            candidates.len()
+        );
     }
 
     #[test]
