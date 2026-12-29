@@ -103,6 +103,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RESUME_RUN_ID" =~ ^[0-9]+$ ]]
+          mkdir -p "$METHOD_B_DATA_DIR"
           META=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RESUME_RUN_ID")
           echo "$META" | jq -e '
             .path == ".github/workflows/method-b-training.yml" and
@@ -113,6 +114,12 @@ jobs:
           gh run download "$RESUME_RUN_ID" --repo "$GITHUB_REPOSITORY" --name paida2-method-b-checkpoint --dir "$RUNNER_TEMP/method-b-restore"
           test -s "$RUNNER_TEMP/method-b-restore/method-b-checkpoint.joblib"
           echo "METHOD_B_CHECKPOINT_IN=$RUNNER_TEMP/method-b-restore/method-b-checkpoint.joblib" >> "$GITHUB_ENV"
+          RUN_ATTEMPT=$(echo "$META" | jq -r '.run_attempt')
+          DATA_ARTIFACT_NAME="paida2-method-b-data-$RESUME_RUN_ID-$RUN_ATTEMPT"
+          ARTIFACTS=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RESUME_RUN_ID/artifacts")
+          if echo "$ARTIFACTS" | jq -e --arg n "$DATA_ARTIFACT_NAME" '.artifacts[] | select(.name == $n and .expired == false)' >/dev/null; then
+            gh run download "$RESUME_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$DATA_ARTIFACT_NAME" --dir "$METHOD_B_DATA_DIR"
+          fi
       - name: Prepare official Persian MIRACL and PQuAD datasets
         id: prepare_public
         if: ${{ inputs.dataset_source == 'public' }}
@@ -149,15 +156,13 @@ jobs:
               assert labels[0] and labels[1], f"{split} must contain explicit positive and negative labels: {labels}"
           print(json.dumps({"queries":len(rows),"label_counts":{k:dict(v) for k,v in counts.items()}},ensure_ascii=False))
           PY
-      - name: Upload public dataset snapshot
-        if: ${{ always() && inputs.dataset_source == 'public' && steps.prepare_public.outputs.ready == 'true' }}
+      - name: Upload public dataset stage checkpoint
+        if: ${{ always() && inputs.dataset_source == 'public' }}
         uses: actions/upload-artifact@v4
         with:
           name: paida2-method-b-data-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/paida2-method-b-data/public-combined.jsonl
-            ${{ runner.temp }}/paida2-method-b-data/dataset-manifest.json
-          if-no-files-found: error
+          path: ${{ runner.temp }}/paida2-method-b-data/
+          if-no-files-found: warn
           retention-days: 90
       - name: Start CPU E5 service
         run: |
