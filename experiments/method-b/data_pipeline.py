@@ -11,10 +11,11 @@ def write_jsonl(path,rows):
  p=Path(path);p.parent.mkdir(parents=True,exist_ok=True)
  p.write_text("".join(json.dumps(x,ensure_ascii=False)+"\n" for x in rows),encoding="utf-8")
 def tsv(path,n):
- for no,line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(),1):
-  parts=line.split("\t")
-  if len(parts)<n:raise ValueError(f"{path}:{no}: expected {n} columns")
-  yield parts
+ with Path(path).open(encoding="utf-8") as handle:
+  for no,line in enumerate(handle,1):
+   parts=line.rstrip("\r\n").split("\t")
+   if len(parts)<n:raise ValueError(f"{path}:{no}: expected {n} columns")
+   yield parts
 def import_miracl(a):
  qs={r[0]:r[1] for r in tsv(a.queries,2)}
  rel=defaultdict(set)
@@ -88,7 +89,7 @@ def iter_corpus(path):
    if line.lstrip().startswith("{"):
     x=json.loads(line);did=str(x["doc_id"]);text=str(x["text"])
    else:
-    cols=line.rstrip("\\n").split("\\t")
+    cols=line.rstrip("\r\n").split("\t")
     if len(cols)<2:raise ValueError(f"invalid corpus row {line_no}")
     did=cols[0];text=" ".join(z for z in cols[1:] if z.strip())
    if text.strip():yield did,text
