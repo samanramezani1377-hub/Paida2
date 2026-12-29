@@ -77,20 +77,6 @@ def embed(texts,url):
   if len(r.json())!=len(batch):raise ValueError("embedding count mismatch")
   out.extend(r.json())
  return out
-def load_corpus(path):
- p=Path(path); docs={}
- for line in p.read_text(encoding="utf-8").splitlines():
-  if not line.strip():continue
-  if line.lstrip().startswith("{"):
-   x=json.loads(line);did=str(x["doc_id"]);text=str(x["text"])
-  else:
-   cols=line.split("\t")
-   if len(cols)<2:raise ValueError("corpus must be JSONL or TSV")
-   did=cols[0];text=" ".join(z for z in cols[1:] if z.strip())
-  if text.strip():
-   if did in docs and docs[did]!=text:raise ValueError(f"duplicate document id with conflicting content: {did}")
-   docs[did]=text
- return docs
 def iter_corpus(path):
  with Path(path).open(encoding="utf-8") as handle:
   for line_no,line in enumerate(handle,1):
