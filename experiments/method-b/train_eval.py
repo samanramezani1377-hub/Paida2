@@ -95,9 +95,9 @@ def main():
   ix=rng.permutation(len(y));clf.partial_fit(X[ix],y[ix],classes=np.array([0,1]) if not resumed and ep==0 else None,sample_weight=w[ix])
  ev={}
  for s in groups:
-  ex,ey,meta=features(pairs[s],cache);ev[s]=(ey,meta,clf.predict_proba(ex)[:,1])
- cut=choose(ev["validation"][0],ev["validation"][2],a.target_precision)
- report={"metadata":{"model":MODEL,"embedding_dimension":DIM,"classifier_parameters":int(clf.coef_.size+clf.intercept_.size),"feature_dimension":1537,"queries":{s:len(groups[s]) for s in groups},"judged_pairs":{s:len(pairs[s]) for s in groups},"new_training_queries":len(new),"new_training_pairs":len(fresh),"replay_pairs":len(replay),"epochs":a.epochs,"threshold":cut,"target_precision":a.target_precision,"resumed":resumed,"dataset_sha256":hashlib.sha256(Path(a.dataset).read_bytes()).hexdigest(),"warning":"Only gold/human labels train; generalization requires large independent data."}}
+  ex,ey,meta=features(pairs[s],cache);ev[s]=(ey,meta,clf.predict_proba(ex)[:,1],ex[:,-1])
+ cut=choose(ev["validation"][0],ev["validation"][2],a.target_precision);base_cut=choose(ev["validation"][0],ev["validation"][3],a.target_precision)
+ report={"metadata":{"model":MODEL,"embedding_dimension":DIM,"classifier_parameters":int(clf.coef_.size+clf.intercept_.size),"feature_dimension":1537,"queries":{s:len(groups[s]) for s in groups},"judged_pairs":{s:len(pairs[s]) for s in groups},"new_training_queries":len(new),"new_training_pairs":len(fresh),"replay_pairs":len(replay),"epochs":a.epochs,"threshold":cut,"e5_cosine_threshold":base_cut,"target_precision":a.target_precision,"resumed":resumed,"small_validation_warning":len(groups["validation"])<100,"dataset_sha256":hashlib.sha256(Path(a.dataset).read_bytes()).hexdigest(),"warning":"Only gold/human labels train; generalization requires large independent data."}}
  for s in ev:
   ey,meta,sc=ev[s];report[s]={"pair":pair_metrics(ey,sc,cut),"ranking":ranking(groups[s],meta,sc,cut)}
  out=Path(a.report_dir);out.mkdir(parents=True,exist_ok=True);cp=Path(a.checkpoint_out);cp.parent.mkdir(parents=True,exist_ok=True)
