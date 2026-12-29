@@ -116,4 +116,5 @@ mod tests {
  #[test] fn suppresses_conflicting_claims(){let p=[page("https://example.test/a","پایتخت ژاپن توکیو است."),page("https://example.test/b","پایتخت ژاپن اوساکا است.")];assert!(extract_direct_answer("پایتخت ژاپن چیست؟",&p).is_none());}
  #[test] fn skips_broad_queries(){assert!(!should_try_answer("ژاپن"));assert!(should_try_answer("پایتخت ژاپن چیست؟"));}
  #[test] fn candidate_texts_are_deduplicated(){let p=[page("https://example.test/a","پایتخت ژاپن توکیو است."),page("https://example.test/a","پایتخت ژاپن توکیو است.")];assert_eq!(answer_candidate_texts(&p).len(),1);}
+ #[test] fn strong_semantic_match_can_recover_a_paraphrase(){let p=[page("https://example.test/a","توکیو بزرگ‌ترین شهر و مرکز سیاسی کشور ژاپن به شمار می‌رود.")];let sentence="توکیو بزرگ‌ترین شهر و مرکز سیاسی کشور ژاپن به شمار می‌رود".to_owned();let scores=HashMap::from([(sentence,0.86)]);let a=extract_direct_answer_scored("پایتخت ژاپن چیست؟",&p,&scores).unwrap();assert!(a.text.contains("توکیو"));}
 }
