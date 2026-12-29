@@ -164,10 +164,22 @@ async fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&storage.stats().await?)?);
         }
         Command::Eval => println!("{}", serde_json::to_string_pretty(&run_synthetic_eval())?),
-        Command::DirectAnswerEval { dataset, mode, vespa_url, embedding_url, data_dir, output } => {
+        Command::DirectAnswerEval {
+            dataset,
+            mode,
+            vespa_url,
+            embedding_url,
+            data_dir,
+            output,
+        } => {
             let report = paida::direct_answer_eval::run(
-                &dataset, &mode, &vespa_url, &embedding_url, &data_dir
-            ).await?;
+                &dataset,
+                &mode,
+                &vespa_url,
+                &embedding_url,
+                &data_dir,
+            )
+            .await?;
             if let Some(parent) = output.parent() {
                 std::fs::create_dir_all(parent)?;
             }
