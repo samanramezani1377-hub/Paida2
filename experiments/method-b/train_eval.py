@@ -97,6 +97,12 @@ def atomic_checkpoint(path,state):
  with tmp.open("rb+") as handle:os.fsync(handle.fileno())
  os.replace(tmp,path)
 
+def validate_evaluation_checkpoint(st,data_sha,fingerprints):
+ if st.get("phase")!="complete" or not st.get("fitted"):
+  raise ValueError("evaluation-only requires a completed, fitted checkpoint")
+ if st.get("data_sha256")!=data_sha or st.get("fingerprints")!=fingerprints:
+  raise ValueError("evaluation-only checkpoint does not match the selected dataset")
+
 def write_report(report_dir,report):
  out=Path(report_dir);out.mkdir(parents=True,exist_ok=True)
  (out/"method-b-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
@@ -109,6 +115,7 @@ def main():
  ap=argparse.ArgumentParser()
  ap.add_argument("--dataset",required=True);ap.add_argument("--embedding-url",default="http://127.0.0.1:8081")
  ap.add_argument("--checkpoint-in",default="");ap.add_argument("--checkpoint-out",default="artifacts/method-b-checkpoint.joblib")
+ ap.add_argument("--evaluate-only",action="store_true",help="evaluate an existing completed checkpoint without fitting")
  ap.add_argument("--report-dir",default="report");ap.add_argument("--epochs",type=int,default=8)
  ap.add_argument("--seed",type=int,default=20261229);ap.add_argument("--target-precision",type=float,default=.9)
  ap.add_argument("--replay-fraction",type=float,default=.25);ap.add_argument("--time-budget-seconds",type=int,default=0)
@@ -133,6 +140,7 @@ def main():
  plan=hashlib.sha256(json.dumps({"data_sha":data_sha,"seed":a.seed,"replay_fraction":a.replay_fraction},sort_keys=True).encode()).hexdigest()
  cache={};base_trained=set();new=set();resumed=False;same_run=False;completed_epochs=0;fitted=False
  clf=SGDClassifier(loss="log_loss",alpha=.0001,random_state=a.seed,average=True);rng=np.random.default_rng(a.seed)
+ if a.evaluate_only and not a.checkpoint_in:raise ValueError("--evaluate-only requires --checkpoint-in")
  if a.checkpoint_in:
   st=joblib.load(a.checkpoint_in)
   if st.get("version")!=VERSION or st.get("model")!=MODEL or st.get("seed")!=a.seed:raise ValueError("checkpoint config mismatch")
@@ -141,6 +149,9 @@ def main():
    if fps[k]!=v:raise ValueError("old query changed: "+k)
   clf=st["classifier"];cache=st["cache"];base_trained=set(st.get("base_trained",st.get("trained",[])))
   fitted=bool(st.get("fitted",hasattr(clf,"classes_")));resumed=True
+  if a.evaluate_only:
+   validate_evaluation_checkpoint(st,data_sha,fps)
+   same_run=True
   if st.get("data_sha256")==data_sha and st.get("training_plan_sha256")==plan and st.get("phase") in ("embedding","training","paused","complete"):
    same_run=True;new=set(st.get("pending_new",[]));completed_epochs=int(st.get("completed_epochs",0))
    if st.get("rng_state"):rng.bit_generator.state=st["rng_state"]
@@ -154,6 +165,7 @@ def main():
   prev.sort(key=lambda x:hashlib.sha256((str(x[0]["query_id"])+str(x[1]["doc_id"])).encode()).hexdigest())
   replay=prev[:max(1,int(len(prev)*a.replay_fraction))] if prev else []
  train=fresh+replay
+ if a.evaluate_only:train=[]
  if not train and not (same_run and fitted):raise ValueError("no new training queries; refusing no-op resume")
  if same_run and completed_epochs>=a.epochs:train=[]
  def state(phase,status):
