@@ -606,19 +606,25 @@ pub async fn answer_from_hits_with_index(
     let selected = select_answer_pages(hits);
     let mut semantic = HashMap::<String, f32>::new();
     for count in [10usize, 20usize] {
-        let pages = selected.iter().take(count).map(|h| AnswerPage {
-            url: h.url.clone(),
-            title: h.title.clone(),
-            description: h.description.clone(),
-            body: h.answer_body.clone(),
-        }).collect::<Vec<_>>();
+        let pages = selected
+            .iter()
+            .take(count)
+            .map(|h| AnswerPage {
+                url: h.url.clone(),
+                title: h.title.clone(),
+                description: h.description.clone(),
+                body: h.answer_body.clone(),
+            })
+            .collect::<Vec<_>>();
         if pages.is_empty() {
             return None;
         }
         let candidates = answer_candidate_texts(&pages);
-        let fresh = candidates.iter()
+        let fresh = candidates
+            .iter()
             .filter(|text| !semantic.contains_key(*text))
-            .cloned().collect::<Vec<_>>();
+            .cloned()
+            .collect::<Vec<_>>();
         if !fresh.is_empty() {
             let scores = index.answer_semantic_scores(query, &fresh).await.ok()?;
             semantic.extend(fresh.into_iter().zip(scores));
