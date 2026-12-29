@@ -1,49 +1,51 @@
 # Method B — آموزش مستقل
 
-این آزمایش Direct Answer، src/answer.rs، Vespa و PostgreSQL عملیاتی را تغییر نمی‌دهد.
+این آزمایش Direct Answer، \`src/answer.rs\`، Vespa و PostgreSQL عملیاتی را تغییر نمی‌دهد.
 
-## قالب canonical
-هر خط JSONL یک query و candidateهای همان query است. هر candidate دارای doc_id، text، label و label_source است:
-- label=1: مرتبط، بر اساس qrels معتبر یا داوری انسانی.
-- label=0: پس از بررسی انسانی نامرتبط.
-- label=null: بدون داوری؛ هرگز خودکار منفی فرض نمی‌شود.
-- مثبت انسانی باید evidence span داشته باشد.
-- تقسیم train/validation/test در سطح query است.
-- فقط gold و human وارد آموزش می‌شوند؛ weak suggestion فقط برای اولویت‌بندی داوری است.
+## اجرای استاندارد با داده‌های واقعی فارسی
 
-## ورود MIRACL
-فایل‌های رسمی queries/corpus/qrels را جداگانه دریافت کنید و بیرون از Git نگه دارید:
-```bash
-python experiments/method-b/data_pipeline.py import-miracl --queries queries.train.tsv --corpus corpus.tsv --qrels qrels.train.tsv --license "CC-BY-SA-4.0" --output data/miracl.jsonl
-```
-فقط qrels مثبت وارد می‌شوند؛ سندهای بدون judgment ناشناخته می‌مانند.
+Workflow به‌صورت پیش‌فرض دو دیتاست رسمی را از منابع اصلی دریافت و ترکیب می‌کند:
+- **MIRACL-fa**: پرسش‌ها، positive passages و negative passages که هر دو توسط داوران بومی برچسب‌گذاری شده‌اند. train به train و dev به validation نگاشت می‌شود.
+- **PQuAD**: فایل‌های رسمی Train، Validation و Test با splitهای اصلی. پاسخ‌های قابل‌تطبیق با متن passage مثبت‌اند و فقط پرسش‌هایی که \`is_impossible=true\` دارند منفی محسوب می‌شوند.
 
-برای PQuAD از snapshot رسمی JSON استفاده کنید:
-```bash
-python experiments/method-b/data_pipeline.py import-pquad --input Dataset/Train.json --split train --license "CC-BY-SA-4.0" --corpus-output data/pquad-corpus-train.jsonl --output data/pquad-train.jsonl
-python experiments/method-b/data_pipeline.py import-pquad --input Dataset/Validation.json --split validation --license "CC-BY-SA-4.0" --corpus-output data/pquad-corpus-validation.jsonl --output data/pquad-validation.jsonl
-python experiments/method-b/data_pipeline.py import-pquad --input Dataset/Test.json --split test --license "CC-BY-SA-4.0" --corpus-output data/pquad-corpus-test.jsonl --output data/pquad-test.jsonl
-```
-split رسمی هر بخش حفظ می‌شود و corpus هر split جداگانه صادر می‌شود؛ hard-negative mining باید روی corpus همان split انجام شود تا سندهای test به train نشت نکنند. پاسخ مثبت فقط وقتی پذیرفته می‌شود که متن پاسخ در passage موجود باشد؛ سؤال بدون پاسخ فقط وقتی منفی می‌شود که خود dataset آن را صریحاً unanswerable علامت زده باشد. نبودن answer field به‌تنهایی برچسب منفی نمی‌سازد.
+هیچ داوری انسانی یا برچسب‌سازی heuristic در مسیر آموزش لازم نیست. اسناد بدون قضاوت MIRACL و رکوردهای ناقص PQuAD به‌عنوان منفی فرض نمی‌شوند. هر رکورد منشأ و مجوز خودش را در metadata نگه می‌دارد؛ MIRACL با Apache-2.0 و PQuAD با CC-BY-SA-4.0 استفاده می‌شود.
 
+برای اجرای محلی:
+\`\`\`bash
+python -m pip install -r experiments/method-b/requirements.txt
+python experiments/method-b/prepare_public_data.py --output-dir /tmp/paida2-method-b-data
+python experiments/method-b/train_eval.py --dataset /tmp/paida2-method-b-data/public-combined.jsonl --embedding-url http://127.0.0.1:8081
+\`\`\`
 
-## Hard negatives و داوری
-```bash
-python experiments/method-b/data_pipeline.py mine --dataset data/miracl.jsonl --corpus corpus.jsonl --top-k 8 --output data/mined.jsonl
-python experiments/method-b/data_pipeline.py export-queue --dataset data/mined.jsonl --output annotation.csv
-python experiments/method-b/data_pipeline.py apply-labels --dataset data/mined.jsonl --labels annotation.csv --output data/adjudicated.jsonl
-python experiments/method-b/data_pipeline.py weak-suggestions --dataset data/mined.jsonl --output data/review.jsonl
-```
-Hard negatives با E5 و پردازش corpus به‌صورت batchهای محدود استخراج می‌شوند؛ حتی corpus چندمیلیونی یک‌جا در RAM embedding نمی‌شود. نتیجه‌ها label=null باقی می‌مانند. Weak suggestions از دو سیگنال مستقل lexical و E5 استفاده می‌کنند؛ تعارض یا اطمینان پایین به ABSTAIN می‌رسد. صف داوری با uncertainty و disagreement اولویت‌بندی می‌شود. هیچ‌کدام به label آموزشی تبدیل نمی‌شوند.
+خروجی شامل \`public-combined.jsonl\` و \`dataset-manifest.json\` است. داده‌ها در Git commit نمی‌شوند. manifest تعداد پرسش‌ها/زوج‌ها، منبع، نسخه و hash دیتاست ترکیبی را ثبت می‌کند. PQuAD test فقط برای ارزیابی نهایی است و در آموزش یا تنظیم threshold استفاده نمی‌شود.
 
-## آموزش و معیارها
-```bash
-python experiments/method-b/train_eval.py --dataset data/adjudicated.jsonl --embedding-url http://127.0.0.1:8081
-```
-گزارش pair precision/recall/F1/AUC/confusion و query-level MRR، nDCG، Recall و false-accept روی queryهای بدون positive را می‌سازد. آستانه فقط روی validation انتخاب می‌شود. Resume از replay قطعی نمونه‌های قبلی استفاده می‌کند و تغییر/حذف queryهای قبلی را رد می‌کند.
+## برچسب و split
 
-## مجموعه‌های داده و اندازه هدف
-MIRACL برای relevance و hard negatives؛ PQuAD برای answerability/evidence فارسی؛ PerCQA برای answer selection؛ MSMARCO-fa صرفاً منبع کمکی ترجمه‌شده؛ SWIM-IR الگوی تولید synthetic query است. نسخه و مجوز هر snapshot باید بررسی شود. PerCQA نیازمند بررسی provenance و شرایط استفاده تجاری است.
-هدف مهندسی پس از گردآوری/داوری: ۲۰k–۵۰k پرسش مستقل و ۱۰۰k–۳۰۰k pair؛ این اعداد تضمین کیفیت نیستند. حداقل ۱k query test انسانیِ قفل‌شده پیشنهاد می‌شود. ابزارها خودشان gold labels تولید نمی‌کنند.
+- \`label=1\`: passage مثبت رسمی در MIRACL یا پاسخ قابل‌تطبیق PQuAD.
+- \`label=0\`: passage منفی صریح MIRACL یا پرسش unanswerable با \`is_impossible=true\` در PQuAD.
+- \`label=null\`: بدون judgment؛ وارد آموزش و معیارهای pairwise نمی‌شود.
+- MIRACL train/dev و PQuAD train/validation/test به‌ترتیب به splitهای train/validation/test نگاشت می‌شوند.
+- برای custom dataset، هر query باید split صریح داشته باشد و هر سه split باید نمونه مثبت و منفی داشته باشند.
 
-هیچ داده، URL، محتوا، index، snapshot یا artifact از Paida قدیمی یا محیط عملیاتی Paida2 وارد این آزمایش نمی‌شود. فایل‌های حجیم در Git commit نشوند.
+## Checkpoint و ادامهٔ آموزش
+
+Workflow مستقل \`workflow_dispatch\` است و با CI اصلی تداخل ندارد. checkpoint:
+- پیش از شروع embedding ساخته می‌شود.
+- به‌صورت دوره‌ای حین embedding و پس از هر epoch به‌شکل atomic ذخیره می‌شود.
+- هنگام دریافت SIGINT/SIGTERM یا رسیدن به بودجه زمانی، وضعیت و embedding cache را ذخیره می‌کند.
+- پس از ارزیابی موفق نیز ذخیره می‌شود.
+- در هر حالت، مرحله upload با \`always()\` اجرا می‌شود و checkpoint/report تا ۹۰ روز نگه داشته می‌شوند.
+
+بودجه داخلی آموزش ۱۵۰ دقیقه و timeout کل job برابر ۱۸۰ دقیقه است تا زمان کافی برای upload باقی بماند. اگر زمان داخلی تمام شود، گزارش \`paused\` تولید می‌شود و اجرای بعدی با \`resume_run_id\` ادامه می‌دهد. اجرای لغوشده یا timeout شده نیز در صورت وجود artifact قابل resume است. برای resume، seed و دیتاست باید یکسان باشند؛ hash داده و fingerprint پرسش‌ها کنترل می‌شود. اگر checkpoint مربوط به اجرای کامل باشد، اجرای بعدی می‌تواند فقط ارزیابی را تکرار کند یا با افزایش total epochs آموزش را ادامه دهد.
+
+## مدل و معیارها
+
+Embedding با \`intfloat/multilingual-e5-small\` (384 بعد) ثابت است. طبقه‌بند زوج query/passage روی embedding query، passage، اختلاف مطلق، حاصل‌ضرب و cosine آموزش می‌بیند. آستانه فقط با validation تنظیم می‌شود. گزارش، Method B را با E5 cosine baseline مقایسه می‌کند و pair precision/recall/F1/AUC/confusion و query-level MRR، nDCG، Recall و false-accept rate را می‌سنجد.
+
+ارزیابی ranking فقط روی candidateهای judgmentشدهٔ خود benchmark است؛ این عدد را نباید معادل کیفیت retrieval روی کل corpus دانست. PQuAD و MIRACL معیارهای مکمل‌اند، نه جایگزین تست انسانی نهایی در محصول واقعی.
+
+## مسیرهای توسعه بعدی
+
+Hard-negative mining از retrieval، active learning، weak supervision و صف داوری انسانی همچنان ابزارهای اختیاری آینده‌اند؛ هیچ‌کدام در مسیر فعلی برچسب خودکار تولید نمی‌کنند. PerCQA و MSMARCO-fa نیز تا بررسی مجوز/provenance و نیاز واقعی اضافه نمی‌شوند.
+
+هیچ داده، URL، محتوا، index، snapshot یا artifact از Paida قدیمی یا محیط عملیاتی Paida2 وارد این آزمایش نمی‌شود.
