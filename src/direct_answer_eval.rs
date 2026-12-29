@@ -1,4 +1,4 @@
-//! Manual Direct Answer evaluation. Both tracks call the production extractor and E5 scorer.
+//! Manual Direct Answer evaluation. Fixed evidence uses E5 directly; end-to-end uses Vespa and E5.
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::Path, sync::Arc, time::Instant};
@@ -109,11 +109,9 @@ pub async fn run(
 
     let mut reports = serde_json::Map::new();
     if mode == "both" || mode == "fixed" {
-        let governor = Arc::new(ResourceGovernor::new(data_dir));
-        let index = SearchIndex::open(vespa_url, embedding_url, governor).await?;
         reports.insert(
             "fixed_input".into(),
-            serde_json::to_value(evaluate_fixed(&index, &cases).await?)?,
+            serde_json::to_value(evaluate_fixed(embedding_url, &cases).await?)?,
         );
     }
     if mode == "both" || mode == "e2e" {
@@ -127,7 +125,11 @@ pub async fn run(
     Ok(serde_json::Value::Object(reports))
 }
 
-async fn evaluate_fixed(index: &SearchIndex, cases: &[DirectAnswerCase]) -> Result<TrackReport> {
+async fn evaluate_fixed(embedding_url: &str, cases: &[DirectAnswerCase]) -> Result<TrackReport> {
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(30))
+        .build()?;
     let mut results = Vec::new();
     for case in cases {
         anyhow::ensure!(
@@ -143,9 +145,7 @@ async fn evaluate_fixed(index: &SearchIndex, cases: &[DirectAnswerCase]) -> Resu
             .map(AnswerPage::from)
             .collect::<Vec<_>>();
         let candidates = answer_candidate_texts(&pages);
-        let scores = index
-            .answer_semantic_scores(&case.query, &candidates)
-            .await?;
+        let scores = answer_semantic_scores(&client, embedding_url, &case.query, &candidates).await?;
         let semantic = candidates
             .into_iter()
             .zip(scores)
@@ -156,6 +156,36 @@ async fn evaluate_fixed(index: &SearchIndex, cases: &[DirectAnswerCase]) -> Resu
     Ok(summarize("fixed_input", results))
 }
 
+async fn answer_semantic_scores(client: &reqwest::Client, embedding_url: &str, query: &str, candidates: &[String]) -> Result<Vec<f32>> {
+    if candidates.is_empty() { return Ok(Vec::new()); }
+    let mut inputs = Vec::with_capacity(candidates.len() + 1);
+    inputs.push(format!("query: {}", query.trim()));
+    inputs.extend(candidates.iter().map(|text| format!("passage: {text}")));
+    let mut vectors = Vec::<Vec<f32>>::with_capacity(inputs.len());
+    for batch in inputs.chunks(32) {
+        let value: serde_json::Value = client.post(format!("{}/embed", embedding_url.trim_end_matches('/')))
+            .json(&serde_json::json!({"inputs": batch, "truncate": true})).send().await
+            .context("fixed-input embedding request failed")?.error_for_status()
+            .context("embedding service rejected fixed-input request")?.json().await
+            .context("embedding service returned invalid JSON")?;
+        let rows = value.as_array().context("embedding response must be an array")?;
+        anyhow::ensure!(rows.len() == batch.len(), "embedding response batch size mismatch");
+        for row in rows {
+            let values = row.as_array().context("embedding vector must be an array")?;
+            anyhow::ensure!(values.len() == 384, "expected 384-dimension embeddings");
+            vectors.push(values.iter().map(|v| v.as_f64().map(|n| n as f32).filter(|n| n.is_finite()).context("embedding vector contains a non-finite value")).collect::<Result<Vec<_>>>()?);
+        }
+    }
+    let query_vector = vectors.first().context("embedding service returned no query vector")?;
+    let qnorm = query_vector.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let mut scores = Vec::with_capacity(candidates.len());
+    for passage in vectors.iter().skip(1) {
+        let pnorm = passage.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let dot = query_vector.iter().zip(passage).map(|(a, b)| a * b).sum::<f32>();
+        scores.push(if qnorm > 0.0 && pnorm > 0.0 { (dot / (qnorm * pnorm)).clamp(-1.0, 1.0) } else { 0.0 });
+    }
+    Ok(scores)
+}
 async fn evaluate_e2e(index: &SearchIndex, cases: &[DirectAnswerCase]) -> Result<TrackReport> {
     let mut results = Vec::new();
     for case in cases {
