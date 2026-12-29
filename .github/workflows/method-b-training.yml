@@ -114,7 +114,7 @@ jobs:
           test -s "$RUNNER_TEMP/method-b-restore/method-b-checkpoint.joblib"
           echo "METHOD_B_CHECKPOINT_IN=$RUNNER_TEMP/method-b-restore/method-b-checkpoint.joblib" >> "$GITHUB_ENV"
       - name: Prepare official Persian MIRACL and PQuAD datasets
-        id: prepare-public
+        id: prepare_public
         if: ${{ inputs.dataset_source == 'public' }}
         run: |
           set -euo pipefail
@@ -150,7 +150,7 @@ jobs:
           print(json.dumps({"queries":len(rows),"label_counts":{k:dict(v) for k,v in counts.items()}},ensure_ascii=False))
           PY
       - name: Upload public dataset snapshot
-        if: ${{ always() && inputs.dataset_source == 'public' && steps.prepare-public.outputs.ready == 'true' }}
+        if: ${{ always() && inputs.dataset_source == 'public' && steps.prepare_public.outputs.ready == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: paida2-method-b-data-${{ github.run_id }}-${{ github.run_attempt }}
