@@ -79,7 +79,7 @@ jobs:
           set -euo pipefail
           [[ "$RESUME_RUN_ID" =~ ^[0-9]+$ ]]
           RUN_META=$(gh run view "$RESUME_RUN_ID" --repo "$GITHUB_REPOSITORY" --json path,conclusion,event,headBranch)
-          echo "$RUN_META" | jq -e '.path == ".github/workflows/method-b-training.yml" and .conclusion == "success" and .event == "workflow_dispatch" and .headBranch == "main" >/dev/null
+          echo "$RUN_META" | jq -e '.path == ".github/workflows/method-b-training.yml" and .conclusion == "success" and .event == "workflow_dispatch" and .headBranch == "main"' >/dev/null
           gh run download "$RESUME_RUN_ID" --repo "$GITHUB_REPOSITORY" --name paida2-method-b-checkpoint --dir "$RUNNER_TEMP/method-b-restore"
           test -s "$RUNNER_TEMP/method-b-restore/method-b-checkpoint.joblib"
           echo "METHOD_B_CHECKPOINT_IN=$RUNNER_TEMP/method-b-restore/method-b-checkpoint.joblib" >> "$GITHUB_ENV"
