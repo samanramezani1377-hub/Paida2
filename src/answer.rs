@@ -64,7 +64,7 @@ pub fn extract_direct_answer(query:&str,pages:&[AnswerPage])->Option<DirectAnswe
 
 /// Extract only source text. Semantic scores are cosine similarities returned by
 /// the existing multilingual-e5-small service, keyed by the exact candidate text.
-pub fn extract_direct_answer_scored(query:&str,pages:&[AnswerPage>,semantic:&HashMap<String,f32>)->Option<DirectAnswer> {
+pub fn extract_direct_answer_scored(query:&str,pages:&[AnswerPage],semantic:&HashMap<String,f32>)->Option<DirectAnswer> {
     let q=meaningful_query_terms(query);
     if !(2..=MAX_QUERY_TERMS).contains(&q.len()) {return None;}
     let mut candidates=Vec::new();
