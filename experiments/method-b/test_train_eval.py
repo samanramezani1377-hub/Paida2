@@ -16,7 +16,7 @@ class Tests(unittest.TestCase):
    self.assertIsNone(dp.read_jsonl(out)[0]["candidates"][0]["label"])
  def test_miracl_import_does_not_assign_fake_split_or_negatives(self):
   with tempfile.TemporaryDirectory() as d:
-   root=Path(d);(root/"q").write_text("q1\\tپرسش\\n",encoding="utf-8");(root/"c").write_text("d1\\tعنوان\\tمتن سند\\n",encoding="utf-8");(root/"r").write_text("q1\\t0\\td1\\t2\\n",encoding="utf-8")
+   root=Path(d);(root/"q").write_text("q1\tپرسش\n",encoding="utf-8");(root/"c").write_text("d1\tعنوان\tمتن سند\n",encoding="utf-8");(root/"r").write_text("q1\t0\td1\t2\n",encoding="utf-8")
    class A:pass
    a=A();a.queries=root/"q";a.corpus=root/"c";a.qrels=root/"r";a.license="CC-BY";a.source_url="https://example.test";a.output=root/"out.jsonl"
    dp.import_miracl(a);row=dp.read_jsonl(a.output)[0]
