@@ -108,7 +108,7 @@ jobs:
           echo "HF_HOME=$RUNNER_TEMP/paida2-method-b/huggingface-cache" >> "$GITHUB_ENV"
           echo "METHOD_B_DATA_DIR=$RUNNER_TEMP/paida2-method-b-data" >> "$GITHUB_ENV"
       - name: Validate evaluation-only inputs
-        if: ${{ inputs.skip_training }}
+        if: ${{ inputs.skip_training || inputs.legacy_split_eval }}
         env:
           RESUME_RUN_ID: ${{ inputs.resume_run_id }}
           LEGACY_SPLIT_EVAL: ${{ inputs.legacy_split_eval }}
@@ -220,7 +220,6 @@ jobs:
           TARGET_PRECISION: ${{ inputs.target_precision }}
           SKIP_TRAINING: ${{ inputs.skip_training }}
           LEGACY_SPLIT_EVAL: ${{ inputs.legacy_split_eval }}
-          LEGACY_DATASET_PATH: ${{ env.LEGACY_DATASET_PATH }}
         run: |
           set -euo pipefail
           mkdir -p artifacts report
@@ -228,6 +227,7 @@ jobs:
           if [[ -n "${METHOD_B_CHECKPOINT_IN:-}" ]]; then args+=(--checkpoint-in "$METHOD_B_CHECKPOINT_IN"); fi
           if [[ "$SKIP_TRAINING" == "true" ]]; then args+=(--evaluate-only); fi
           if [[ "$LEGACY_SPLIT_EVAL" == "true" ]]; then
+            LEGACY_DATASET_PATH="$RUNNER_TEMP/method-b-legacy-data/public-combined.jsonl"
             test -s "$LEGACY_DATASET_PATH"
             args+=(--legacy-dataset "$LEGACY_DATASET_PATH")
           fi
