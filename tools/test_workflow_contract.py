@@ -222,15 +222,15 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertNotIn("evaluate_fixed(&index", evaluator)
         self.assertIn("answer_semantic_scores(&client, embedding_url", evaluator)
 
-    def test_direct_answer_dataset_has_fifty_diverse_cases(self):
+    def test_direct_answer_dataset_has_one_hundred_diverse_cases(self):
         import json
 
         path = ROOT / "queries/direct-answer.jsonl"
         cases = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-        self.assertEqual(len(cases), 50)
-        self.assertEqual(len({case["id"] for case in cases}), 50)
-        self.assertEqual(sum(case["answerable"] for case in cases), 40)
-        self.assertEqual(sum(not case["answerable"] for case in cases), 10)
+        self.assertEqual(len(cases), 100)
+        self.assertEqual(len({case["id"] for case in cases}), 100)
+        self.assertEqual(sum(case["answerable"] for case in cases), 80)
+        self.assertEqual(sum(not case["answerable"] for case in cases), 20)
         self.assertGreaterEqual(len({case["category"] for case in cases}), 8)
         self.assertTrue(all(case["pages"] for case in cases))
         self.assertTrue(all(case["accepted_answers"] or case["expected_facts"] for case in cases if case["answerable"]))
