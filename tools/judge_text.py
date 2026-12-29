@@ -5,6 +5,7 @@ Rust analyzer. It intentionally does not import any code from the old Paida repo
 """
 import re
 import unicodedata
+from functools import lru_cache
 
 ZWNJ = "\u200c"
 PREFIXES = {"می", "نمی"}
@@ -55,8 +56,21 @@ def _map_char(ch: str) -> str:
     return " "
 
 
-def _words(text: str) -> list[str]:
-    cleaned = "".join(_map_char(ch) for ch in text)
+class _CharTable(dict):
+    """Lazily filled str.translate table: _map_char runs once per distinct character."""
+
+    def __missing__(self, codepoint: int) -> str:
+        mapped = self[codepoint] = _map_char(chr(codepoint))
+        return mapped
+
+
+_CHAR_TABLE = _CharTable()
+
+
+# index_stem_text and surface_text are called back to back on the same field.
+@lru_cache(maxsize=4)
+def _words(text: str) -> tuple[str, ...]:
+    cleaned = text.translate(_CHAR_TABLE)
     raw_words = cleaned.split()
     result: list[str] = []
     glue_next = False
@@ -69,7 +83,7 @@ def _words(text: str) -> list[str]:
         else:
             result.append(word)
         glue_next = word in PREFIXES
-    return result
+    return tuple(result)
 
 
 def _verb_stem(word: str) -> str | None:
@@ -90,6 +104,7 @@ def _verb_stem(word: str) -> str | None:
     return None
 
 
+@lru_cache(maxsize=200_000)
 def _stem(word: str) -> str:
     joined = word.replace(ZWNJ, "")
     if joined in EXCEPTIONS:

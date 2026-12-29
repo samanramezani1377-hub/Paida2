@@ -2,10 +2,12 @@ import os
 import signal
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
 from build_main_search_index import (
+    drive_pipeline,
     legacy_authority_multiplier,
     legacy_spam_rank_factor,
     legacy_spam_components,
@@ -16,6 +18,7 @@ from build_main_search_index import (
     shutdown_requested,
     write_state,
 )
+import judge_text
 from judge_text import index_stem_text, index_text, query_terms, surface_text
 
 
@@ -132,6 +135,46 @@ class MainSearchIndexSignalTests(unittest.TestCase):
         self.assertEqual(query_terms("می روم"), ["میرو"])
         self.assertEqual(index_stem_text("کاربران کتاب‌ها"), "کاربر کتاب")
         self.assertEqual(surface_text("کاربران کتاب‌ها"), "کاربران کتابها")
+
+    def test_cached_analyzer_matches_uncached_rules(self):
+        sample = "".join(chr(c) for c in range(0x3000)) + " می‌روم کتاب ها كاربران ۱۴۰۴ ـ"
+        self.assertEqual(
+            sample.translate(judge_text._CHAR_TABLE),
+            "".join(judge_text._map_char(ch) for ch in sample),
+        )
+        for word in judge_text._words(sample):
+            self.assertEqual(judge_text._stem(word), judge_text._stem.__wrapped__(word))
+
+
+class PipelineTests(unittest.TestCase):
+    def run_pipeline(self, feed_ready):
+        source = list(range(6))
+        pending, inflight = [], set()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            def queue_next():
+                value = source.pop(0)
+                future = pool.submit(lambda v=value: v)
+                pending.append((value, future, 0.0))
+                inflight.add(future)
+            drive_pipeline(pending, inflight, lambda: bool(source), queue_next,
+                           feed_ready, {"embedding_wait_seconds": 0.0})
+
+    def test_batches_are_fed_in_source_order(self):
+        fed = []
+        self.run_pipeline(lambda value, future, submitted: fed.append(value))
+        self.assertEqual(fed, list(range(6)))
+
+    def test_nothing_is_fed_after_a_failed_batch(self):
+        fed = []
+
+        def feed_ready(value, future, submitted):
+            if value == 2:
+                raise RuntimeError("feed failed")
+            fed.append(value)
+
+        with self.assertRaisesRegex(RuntimeError, "feed failed"):
+            self.run_pipeline(feed_ready)
+        self.assertEqual(fed, [0, 1])
 
 
 if __name__ == "__main__":

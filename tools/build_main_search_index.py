@@ -480,6 +480,51 @@ def write_progress_metrics(state_path, metrics, state, phase, phase_started, run
     os.replace(temporary, path)
 
 
+def drive_pipeline(pending, inflight, has_more, queue_next, feed_ready, metrics):
+    """Prepare and feed on a separate thread so embedding workers are refilled meanwhile.
+
+    Each pending item ends with (embedding_future, submitted_at). Only one feed is
+    outstanding and the next starts after it succeeded, so checkpoints advance in
+    source order and never past a failed batch.
+    """
+    with ThreadPoolExecutor(max_workers=1) as feeder:
+        feeding = None
+        while pending or feeding or (has_more() and not shutdown_requested()):
+            if feeding is not None and feeding.done():
+                feeding.result()
+                feeding = None
+            while (not shutdown_requested() and has_more()
+                   and len(pending) < MAX_EMBED_PENDING_BATCHES
+                   and len(inflight) < EMBED_WORKERS):
+                queue_next()
+            if feeding is None and pending and pending[0][-2].done():
+                feeding = feeder.submit(feed_ready, *pending.pop(0))
+                continue
+            waiting = set(inflight)
+            if feeding is not None:
+                waiting.add(feeding)
+            if waiting:
+                started = time.monotonic()
+                done, _ = wait(waiting, return_when=FIRST_COMPLETED)
+                if feeding is None:
+                    # Nothing to feed: the pipeline is waiting for embeddings.
+                    metrics["embedding_wait_seconds"] += time.monotonic() - started
+                inflight.difference_update(done)
+
+
+def stage_timing(metrics, elapsed):
+    """Share of wall time per stage. Stages overlap, so the shares need not add to 100%."""
+    def share(seconds):
+        return f"{100 * seconds / max(elapsed, 0.001):.0f}%"
+    return (
+        f"Stage timing: embed_busy={share(metrics['embedding_request_wall_seconds'] / EMBED_WORKERS)} "
+        f"waiting_for_embed={share(metrics['embedding_wait_seconds'])} "
+        f"prepare={share(metrics['prepare_seconds'])} "
+        f"feed={share(metrics['feed_seconds'])} "
+        f"fetch_decompress={share(metrics['source_fetch_seconds'] + metrics['decompression_seconds'])}"
+    )
+
+
 def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, metrics, pagerank_scores):
     last_url = state.get("pages_last_url", "")
     processed = int(state.get("pages_processed", 0))
@@ -563,16 +608,16 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
 
     def feed_ready(rows, bodies, embedding_future, submitted_at):
         nonlocal processed, last_url
-        embedding_wait_started = time.monotonic()
         vectors, embed_elapsed, queue_wait = embedding_future.result()
-        metrics["embedding_wait_seconds"] += time.monotonic() - embedding_wait_started
 
+        prepare_started = time.monotonic()
         feed_documents = []
         for row, body, vector in zip(rows, bodies, vectors):
             if not body.strip() and not (row[2] or "").strip():
                 continue
             doc = page_document(row, body, vector, pagerank_scores.get(normalize_host(row[1] or urlparse(row[0]).hostname), 0.0))
             feed_documents.append((stable_id("page", row[0]), doc))
+        metrics["prepare_seconds"] += time.monotonic() - prepare_started
         feed_started = time.monotonic()
         feed_batch(vespa_app, feed_documents, metrics)
         metrics["feed_seconds"] += time.monotonic() - feed_started
@@ -594,26 +639,15 @@ def run_pages(conn, vespa_app, embedding_url, state_path, state, decompressor, m
                 f"total={processed:,} documents ({metrics['pages_run_processed']/elapsed:.2f} new docs/s)",
                 flush=True,
             )
+            print(stage_timing(metrics, time.monotonic() - metrics["run_started_monotonic"]), flush=True)
 
     with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
         # Keep at most two batches per worker in memory and at most one active
         # request per worker. Refill freed workers as soon as any request completes.
         # Feed/checkpoint in source order so a slow earlier batch cannot be skipped.
         # On graceful shutdown, drain every submitted batch before returning.
-        completed = set()
-        while pending or (not exhausted and not shutdown_requested()):
-            while (not shutdown_requested() and not exhausted
-                   and len(pending) < MAX_EMBED_PENDING_BATCHES
-                   and len(inflight) < EMBED_WORKERS):
-                queue_next()
-            while pending and pending[0][2] in completed:
-                rows, bodies, future, submitted_at = pending.pop(0)
-                completed.discard(future)
-                feed_ready(rows, bodies, future, submitted_at)
-            if inflight:
-                done, _ = wait(inflight, return_when=FIRST_COMPLETED)
-                inflight.difference_update(done)
-                completed.update(done)
+        drive_pipeline(pending, inflight, lambda: not exhausted,
+                       queue_next, feed_ready, metrics)
     cur.close()
     metrics["pages_seconds"] += time.monotonic() - started
     return processed
@@ -689,10 +723,9 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
 
     def feed_ready(rows, future, submitted_at):
         nonlocal processed, last_key
-        embedding_wait_started = time.monotonic()
         vectors, embed_elapsed, queue_wait = future.result()
-        metrics["embedding_wait_seconds"] += time.monotonic() - embedding_wait_started
 
+        prepare_started = time.monotonic()
         feed_documents = []
         for row, vector in zip(rows, vectors):
             ranking = tuple(row[9:22])
@@ -701,6 +734,7 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
                                  pagerank_scores.get(normalize_host(row[2] or urlparse(row[1]).hostname), 0.0))
             media_key = f"{kind}\n{row[1]}\n{row[0]}"
             feed_documents.append((stable_id("media", media_key), doc))
+        metrics["prepare_seconds"] += time.monotonic() - prepare_started
         feed_started = time.monotonic()
         feed_batch(vespa_app, feed_documents, metrics)
         metrics["feed_seconds"] += time.monotonic() - feed_started
@@ -723,25 +757,14 @@ def run_media_kind(conn, vespa_app, embedding_url, kind,
                 f"total={processed:,} documents ({run_processed/elapsed:.2f} new docs/s)",
                 flush=True,
             )
+            print(stage_timing(metrics, time.monotonic() - metrics["run_started_monotonic"]), flush=True)
 
     with ThreadPoolExecutor(max_workers=EMBED_WORKERS) as embed_pool:
         # Bound completed results in memory while keeping active workers busy.
         # Preserve source-order feeds so checkpoints remain monotonic and resumable.
         # On graceful shutdown, drain every submitted batch before returning.
-        completed = set()
-        while pending or (not exhausted and not shutdown_requested()):
-            while (not shutdown_requested() and not exhausted
-                   and len(pending) < MAX_EMBED_PENDING_BATCHES
-                   and len(inflight) < EMBED_WORKERS):
-                queue_next()
-            while pending and pending[0][1] in completed:
-                rows, future, submitted_at = pending.pop(0)
-                completed.discard(future)
-                feed_ready(rows, future, submitted_at)
-            if inflight:
-                done, _ = wait(inflight, return_when=FIRST_COMPLETED)
-                inflight.difference_update(done)
-                completed.update(done)
+        drive_pipeline(pending, inflight, lambda: not exhausted,
+                       queue_next, feed_ready, metrics)
     cur.close()
     metrics[f"{kind}_seconds"] += time.monotonic() - started
     return processed
@@ -933,6 +956,7 @@ def main():
                    "embedding_client_queue_wait_seconds": 0.0,
                    "embedding_client_queue_wait_samples": 0,
                    "embedding_max_request_seconds": 0.0, "feed_seconds": 0.0,
+                   "prepare_seconds": 0.0,
                    "pages_run_processed": 0, "pages_total_processed": int(state.get("pages_processed", 0)),
                    "images_run_processed": 0, "videos_run_processed": 0,
                    "feed_connections": FEED_CONNECTIONS,
