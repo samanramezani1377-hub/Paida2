@@ -247,6 +247,31 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertNotIn("src/answer.rs", workflow)
         self.assertNotIn("PAIDA_DATABASE_URL", workflow)
 
+    def test_method_b_uses_public_labels_and_resumable_checkpoints(self):
+        path = ROOT / ".github/workflows/method-b-training.yml"
+        workflow = path.read_text(encoding="utf-8")
+        self.assertEqual(workflow_triggers(path), {"workflow_dispatch"})
+        self.assertIn('default: "public"', workflow)
+        self.assertIn("prepare_public_data.py", workflow)
+        self.assertIn("cancel-in-progress: false", workflow)
+        self.assertIn("--time-budget-seconds 9000", workflow)
+        self.assertIn("timeout-minutes: 180", workflow)
+        self.assertIn("always() && hashFiles('artifacts/method-b-checkpoint.joblib')", workflow)
+        self.assertIn("always() && hashFiles('report/method-b-report.json')", workflow)
+        self.assertIn('.conclusion == "cancelled"', workflow)
+        trainer = (ROOT / "experiments/method-b/train_eval.py").read_text(encoding="utf-8")
+        self.assertIn("signal.SIGTERM", trainer)
+        self.assertIn("signal.SIGINT", trainer)
+        self.assertIn("atomic_checkpoint", trainer)
+        self.assertIn('"phase":phase', trainer)
+        self.assertIn("completed_epochs", trainer)
+        pipeline = (ROOT / "experiments/method-b/data_pipeline.py").read_text(encoding="utf-8")
+        self.assertIn('"label":score', pipeline)
+        self.assertIn('if impossible', pipeline)
+        prepare = (ROOT / "experiments/method-b/prepare_public_data.py").read_text(encoding="utf-8")
+        self.assertIn('load_dataset("miracl/miracl", "fa"', prepare)
+        self.assertIn('"negative_passages"', prepare)
+
     def test_ci_is_separate_and_runs_on_code_changes(self):
         triggers = workflow_triggers(ROOT / ".github/workflows/ci.yml")
         self.assertIn("push", triggers)
