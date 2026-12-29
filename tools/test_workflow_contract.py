@@ -219,6 +219,13 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertNotIn("workflow_run", triggers)
 
 
+    def test_ci_embedding_benchmark_uses_only_two_workers(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("name: Benchmark embedding concurrency (2 workers)", workflow)
+        self.assertIn("--workers 2\\\\", workflow)
+        self.assertNotIn("--workers 2,4,6", workflow)
+        self.assertIn("Controlled E5 embedding benchmark (2 workers)", workflow)
+
     def test_embedding_benchmark_tei_parser_is_covered_by_ci(self):
         benchmark = (ROOT / "tools/benchmark_embedding_workers.py").read_text(encoding="utf-8")
         parser = (ROOT / "tools/tei_log_parser.py").read_text(encoding="utf-8")
