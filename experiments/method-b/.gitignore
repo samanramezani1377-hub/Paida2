@@ -1,0 +1,5 @@
+artifacts/
+report/
+__pycache__/
+*.py[cod]
+*.joblib
