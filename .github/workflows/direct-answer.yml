@@ -1,11 +1,6 @@
 name: Direct Answer Evaluation
 run-name: Direct Answer Evaluation
 on:
-  # GitHub may surface a push check when this workflow file is first introduced.
-  # Keep that check inert; the expensive evaluator is strictly manual.
-  push:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       mode:
@@ -32,17 +27,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  push_notice:
-    name: Manual-only workflow guard
-    if: ${{ github.event_name == 'push' }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Confirm evaluation is intentionally manual
-        run: echo "Direct Answer evaluation is manual-only; use workflow_dispatch to run it."
-
   evaluate:
-    # The expensive evaluator is strictly manual.
-    if: ${{ github.event_name == 'workflow_dispatch' }}
     name: Direct Answer fixed-input and end-to-end evaluation
     runs-on: ubuntu-latest
     timeout-minutes: 350
