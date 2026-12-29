@@ -200,13 +200,13 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         ):
             self.assertIn(f"rank-profile {profile}", schema)
 
-    def test_direct_answer_evaluation_is_manual_and_push_safe(self):
+    def test_direct_answer_evaluation_is_manual_only(self):
         path = ROOT / ".github/workflows/direct-answer.yml"
         workflow = path.read_text(encoding="utf-8")
         triggers = workflow_triggers(path)
-        self.assertEqual(triggers, {"push", "workflow_dispatch"})
-        self.assertIn("branches:", workflow)
-        self.assertIn("github.event_name == 'workflow_dispatch'", workflow)
+        self.assertEqual(triggers, {"workflow_dispatch"})
+        self.assertNotIn("push:", workflow)
+        self.assertNotIn("pull_request:", workflow)
         self.assertIn("runs-on: ubuntu-latest", workflow)
         self.assertIn("inputs:", workflow)
         self.assertIn("paida direct-answer-eval", workflow)
