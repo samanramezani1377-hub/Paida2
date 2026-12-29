@@ -27,6 +27,10 @@ python experiments/method-b/train_eval.py --dataset /tmp/paida2-method-b-data/pu
 - MIRACL train/dev و PQuAD train/validation/test به‌ترتیب به splitهای train/validation/test نگاشت می‌شوند.
 - برای custom dataset، هر query باید split صریح داشته باشد و هر سه split باید نمونه مثبت و منفی داشته باشند.
 
+## ارزیابی بدون آموزش مجدد
+
+در اجرای دستی Workflow، گزینهٔ `skip_training` به‌صورت پیش‌فرض خاموش است. با روشن‌کردن آن، باید `resume_run_id` یک اجرای قبلیِ کامل و دارای Checkpoint را وارد کنید. Workflow Checkpoint را بازیابی می‌کند و فقط ارزیابی را اجرا می‌کند؛ هیچ `partial_fit` یا به‌روزرسانی وزن مدل انجام نمی‌شود. Checkpoint باید کامل باشد و hash و fingerprintهای دیتاست انتخاب‌شده دقیقاً با آن تطبیق داشته باشند؛ در غیر این صورت اجرا به‌جای ارزیابی اشتباه، متوقف می‌شود. در این حالت داده‌های validation/test برای محاسبهٔ معیارها استفاده می‌شوند و گزارش جدید ساخته می‌شود.
+
 ## Checkpoint و ادامهٔ آموزش
 
 Workflow مستقل \`workflow_dispatch\` است و با CI اصلی تداخل ندارد. checkpoint:
