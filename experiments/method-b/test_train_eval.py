@@ -71,6 +71,16 @@ class Tests(unittest.TestCase):
    with patch.object(prep,"download",side_effect=AssertionError("raw snapshots must be reused")):
     rows,hashes=prep.pquad_rows(root)
    self.assertEqual(len(rows),3);self.assertEqual(set(hashes),{"train","validation","test"})
+ def test_evaluation_only_accepts_matching_completed_checkpoint(self):
+  fingerprints={"q1":"abc"}
+  state={"phase":"complete","fitted":True,"data_sha256":"dataset-hash","fingerprints":fingerprints}
+  t.validate_evaluation_checkpoint(state,"dataset-hash",fingerprints)
+ def test_evaluation_only_rejects_incomplete_or_mismatched_checkpoint(self):
+  fingerprints={"q1":"abc"}
+  with self.assertRaisesRegex(ValueError,"completed, fitted"):
+   t.validate_evaluation_checkpoint({"phase":"paused","fitted":True,"data_sha256":"dataset-hash","fingerprints":fingerprints},"dataset-hash",fingerprints)
+  with self.assertRaisesRegex(ValueError,"does not match"):
+   t.validate_evaluation_checkpoint({"phase":"complete","fitted":True,"data_sha256":"other","fingerprints":fingerprints},"dataset-hash",fingerprints)
  def test_atomic_checkpoint_round_trip(self):
   with tempfile.TemporaryDirectory() as d:
    path=Path(d)/"checkpoint.joblib"
