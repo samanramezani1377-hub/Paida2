@@ -119,14 +119,12 @@ def validate_evaluation_checkpoint(st,data_sha,fingerprints):
  if st.get("data_sha256")!=data_sha or st.get("fingerprints")!=fingerprints:
   raise ValueError("evaluation-only checkpoint does not match the selected dataset")
 
-def validate_legacy_evaluation_checkpoint(st,legacy_data_sha,legacy_fingerprints,current_fingerprints):
+def validate_legacy_evaluation_checkpoint(st,legacy_data_sha,legacy_fingerprints,legacy_content_fingerprints,current_content_fingerprints):
  if st.get("phase")!="complete" or not st.get("fitted"):
   raise ValueError("legacy evaluation requires a completed, fitted checkpoint")
  if st.get("data_sha256")!=legacy_data_sha or st.get("fingerprints")!=legacy_fingerprints:
   raise ValueError("legacy dataset artifact does not match the checkpoint provenance")
- if {k:v for k,v in legacy_fingerprints.items()} != legacy_fingerprints:
-  raise ValueError("invalid legacy fingerprint manifest")
- if current_fingerprints != legacy_fingerprints:
+ if current_content_fingerprints != legacy_content_fingerprints:
   raise ValueError("new dataset content differs from the legacy dataset; only split-field changes are allowed")
 
 def write_report(report_dir,report):
@@ -182,7 +180,7 @@ def main():
   st=joblib.load(a.checkpoint_in)
   if st.get("version")!=VERSION or st.get("model")!=MODEL or st.get("seed")!=a.seed:raise ValueError("checkpoint config mismatch")
   if a.evaluate_only and a.legacy_dataset:
-   validate_legacy_evaluation_checkpoint(st,legacy_data_sha,legacy_fps,fps)
+   validate_legacy_evaluation_checkpoint(st,legacy_data_sha,legacy_fps,query_fingerprints(legacy_rows,ignore_split=True),query_fingerprints(qs,ignore_split=True))
   else:
    if not set(st["fingerprints"]).issubset(fps):raise ValueError("old query removed")
    for k,v in st["fingerprints"].items():
