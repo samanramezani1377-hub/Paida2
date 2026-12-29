@@ -295,7 +295,7 @@ def dcg(values):
     return sum((2 ** value - 1) / math.log2(index + 2) for index, value in enumerate(values))
 
 
-def query_variant_metrics(row, variant, scores, union_relevant):
+def query_variant_metrics(row, variant, scores, union_scores):
     hits = row["variants"][variant]["hits"]
     ranked, seen = [], set()
     for hit in hits:
@@ -308,7 +308,12 @@ def query_variant_metrics(row, variant, scores, union_relevant):
     first = next((i for i, (_, score, _) in enumerate(top10, 1) if score >= RELEVANT), None)
     relevant10 = sum(score >= RELEVANT for _, score, _ in top10)
     relevant_pool_hits = sum(score >= RELEVANT for _, score, _ in ranked[:TOP_K])
-    ideal = sorted((grade_value for _, grade_value in union_relevant), reverse=True)[:METRIC_K]
+    # The ideal ranking must use the same complete candidate universe and
+    # grading function as the actual ranking, including grade-1 candidates.
+    # Filtering the ideal list at RELEVANT while retaining grade-1 gains in
+    # actual DCG can produce invalid nDCG values greater than 1.
+    ideal = sorted((grade(score) for score in union_scores.values()), reverse=True)[:METRIC_K]
+    relevant_pool_count = sum(score >= RELEVANT for score in union_scores.values())
     actual = [grade_value for _, _, grade_value in top10]
     ideal_dcg = dcg(ideal)
     return {
@@ -316,7 +321,7 @@ def query_variant_metrics(row, variant, scores, union_relevant):
         "precision_at_10": relevant10 / METRIC_K,
         "mrr_at_10": 1 / first if first else 0.0,
         "ndcg_at_10": dcg(actual) / ideal_dcg if ideal_dcg else 0.0,
-        "recall_at_10_candidate_pool": relevant_pool_hits / max(len(union_relevant), 1),
+        "recall_at_10_candidate_pool": relevant_pool_hits / max(relevant_pool_count, 1),
         "relevant_in_top_10": relevant10, "relevant_in_top_k": relevant_pool_hits,
         "retrieval_ms": row["variants"][variant]["retrieval_ms"],
     }
@@ -332,19 +337,105 @@ def evaluate(results, scores):
                 union[hit["url"]] = max(
                     union.get(hit["url"], 0.0), hit_relevance(row["query"], hit, scores)
                 )
-        relevant_pool = [(url, grade(score)) for url, score in union.items() if score >= RELEVANT]
+        relevant_pool_count = sum(score >= RELEVANT for score in union.values())
         variant_results = {}
         for variant in VARIANTS:
-            measured = query_variant_metrics(row, variant, scores, relevant_pool)
+            measured = query_variant_metrics(row, variant, scores, union)
             by_variant[variant].append(measured)
             variant_results[variant] = measured
         enriched.append({
             "category": row["category"], "query": row["query"],
             "union_candidate_count": len(union),
-            "union_relevant_candidate_count": len(relevant_pool),
+            "union_relevant_candidate_count": relevant_pool_count,
             "variants": variant_results,
         })
     return by_variant, enriched
+
+
+def quality_ablation_diagnostics(details):
+    """Explain query-level changes when the quality multiplier is removed."""
+    improved, worsened, unchanged = [], [], []
+    by_category = defaultdict(lambda: {"improved": 0, "worsened": 0, "unchanged": 0})
+
+    def hit_map(items):
+        return {item["url"]: item for item in items}
+
+    for row in details:
+        full = row["variants"]["hybrid_full"]
+        no_quality = row["variants"]["hybrid_full_no_quality"]
+        full_metrics, no_quality_metrics = full["metrics"], no_quality["metrics"]
+        delta = no_quality_metrics["precision_at_10"] - full_metrics["precision_at_10"]
+        state = "improved" if delta > 0 else "worsened" if delta < 0 else "unchanged"
+        by_category[row["category"]][state] += 1
+        if state == "unchanged":
+            unchanged.append(row["query"])
+            continue
+
+        full_hits, no_quality_hits = hit_map(full["top10"]), hit_map(no_quality["top10"])
+        added = [item for url, item in no_quality_hits.items() if url not in full_hits]
+        removed = [item for url, item in full_hits.items() if url not in no_quality_hits]
+
+        def compact(item):
+            signals = item.get("signals", {})
+            page_quality = signals.get("quality", 0.5)
+            site_quality = signals.get("site_quality", 0.5)
+            return {
+                "url": item["url"], "host": item.get("host"), "title": item.get("title"),
+                "automatic_relevance": item["automatic_relevance"],
+                "page_quality": page_quality, "site_quality": site_quality,
+                "quality_factor": round(
+                    1.0 + 0.2 * (page_quality - 0.5) + 0.2 * (site_quality - 0.5), 5
+                ),
+            }
+
+        entry = {
+            "category": row["category"], "query": row["query"],
+            "precision_full": full_metrics["precision_at_10"],
+            "precision_without_quality": no_quality_metrics["precision_at_10"],
+            "delta_precision": round(delta, 5),
+            "delta_mrr": round(
+                no_quality_metrics["mrr_at_10"] - full_metrics["mrr_at_10"], 5
+            ),
+            "delta_ndcg": round(
+                no_quality_metrics["ndcg_at_10"] - full_metrics["ndcg_at_10"], 5
+            ),
+            "only_without_quality": [compact(item) for item in added],
+            "only_with_quality": [compact(item) for item in removed],
+        }
+        (improved if state == "improved" else worsened).append(entry)
+
+    improved.sort(key=lambda item: item["delta_precision"], reverse=True)
+    worsened.sort(key=lambda item: item["delta_precision"])
+    return {
+        "improved_count": len(improved), "worsened_count": len(worsened),
+        "unchanged_count": len(unchanged),
+        "by_category": {key: value for key, value in sorted(by_category.items())},
+        "improved_queries": improved, "worsened_queries": worsened,
+        "unchanged_queries": unchanged,
+    }
+
+
+def freshness_diagnostics(details):
+    """Break first-result freshness down by category and retain actionable cases."""
+    states = ("current", "old", "undated", "no_result")
+    by_category = defaultdict(lambda: {state: 0 for state in states})
+    issues = []
+    for row in details:
+        if not is_time_sensitive(row["query"]):
+            continue
+        top10 = row["variants"]["hybrid_full"]["top10"]
+        first = top10[0] if top10 else None
+        status = first["freshness"]["status"] if first else "no_result"
+        by_category[row["category"]][status] += 1
+        if status != "current":
+            issues.append({
+                "category": row["category"], "query": row["query"],
+                "status": status, "first_result": first,
+            })
+    return {
+        "by_category": {key: value for key, value in sorted(by_category.items())},
+        "non_current_first_results": issues,
+    }
 
 
 def aggregate(rows):
@@ -505,6 +596,30 @@ def main():
         )
     if not weak:
         lines.append("No query lacked a model-relevant result in the full profile Top 10.")
+    quality_report = quality_ablation_diagnostics(details)
+    freshness_report = freshness_diagnostics(details)
+
+    lines += [
+        "", "## Quality ablation diagnostics", "",
+        f"- Removing Quality improves P@10 for {quality_report['improved_count']} queries, "
+        f"worsens it for {quality_report['worsened_count']}, and leaves "
+        f"{quality_report['unchanged_count']} unchanged.",
+        "- Query-level changes and the page/site quality values of displaced results are in metrics.json.",
+        "",
+        "| Category | Improved without Quality | Worsened | Unchanged |",
+        "|---|---:|---:|---:|",
+    ]
+    for category, counts in quality_report["by_category"].items():
+        lines.append(
+            f"| {category} | {counts['improved']} | {counts['worsened']} | {counts['unchanged']} |"
+        )
+    lines += ["", "Largest P@10 gains after removing Quality:", ""]
+    for item in quality_report["improved_queries"][:20]:
+        lines.append(
+            f"- {item['query']} ({item['category']}): "
+            f"{item['precision_full']:.2f} → {item['precision_without_quality']:.2f} "
+            f"(Δ {item['delta_precision']:+.2f})"
+        )
     lines += ["", "## Freshness audit — hybrid_full", "",
               f"- Time-sensitive queries: {len(timely)}",
               "- First result: " + ", ".join(f"{k}={v}" for k, v in freshness_counts.items()),
@@ -564,7 +679,9 @@ def main():
         "unique_scored_pairs": len(scores), "query_details": details,
         "freshness": {"time_sensitive_queries": len(timely),
                       "first_result_states": freshness_counts,
-                      "top10_with_current_year": freshness_current_top10},
+                      "top10_with_current_year": freshness_current_top10,
+                      **freshness_report},
+        "quality_ablation": quality_report,
         "methodology": {"automatic_judge": MODEL, "human_labels": False,
                         "relevance_threshold": RELEVANT, "top_k": TOP_K,
                         "candidate_pool_recall": True},
