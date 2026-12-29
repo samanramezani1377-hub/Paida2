@@ -82,15 +82,16 @@ def load_corpus(path):
    docs[did]=text
  return docs
 def iter_corpus(path):
- for line_no,line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(),1):
-  if not line.strip():continue
-  if line.lstrip().startswith("{"):
-   x=json.loads(line);did=str(x["doc_id"]);text=str(x["text"])
-  else:
-   cols=line.split("\\t")
-   if len(cols)<2:raise ValueError(f"invalid corpus row {line_no}")
-   did=cols[0];text=" ".join(z for z in cols[1:] if z.strip())
-  if text.strip():yield did,text
+ with Path(path).open(encoding="utf-8") as handle:
+  for line_no,line in enumerate(handle,1):
+   if not line.strip():continue
+   if line.lstrip().startswith("{"):
+    x=json.loads(line);did=str(x["doc_id"]);text=str(x["text"])
+   else:
+    cols=line.rstrip("\\n").split("\\t")
+    if len(cols)<2:raise ValueError(f"invalid corpus row {line_no}")
+    did=cols[0];text=" ".join(z for z in cols[1:] if z.strip())
+   if text.strip():yield did,text
 def mine(a):
  import numpy as np,heapq
  rows=read_jsonl(a.dataset)
