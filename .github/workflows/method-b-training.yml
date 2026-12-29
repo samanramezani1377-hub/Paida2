@@ -2,18 +2,24 @@ name: Method B Validation and Training
 on:
   workflow_dispatch:
     inputs:
+      dataset_source:
+        description: "Use official Persian MIRACL + PQuAD, or a prepared custom JSONL"
+        required: true
+        default: "public"
+        type: choice
+        options: ["public", "custom"]
       dataset_path:
-        description: "Canonical query/candidate JSONL under experiments/method-b/data/"
+        description: "Custom canonical JSONL (used only when dataset_source=custom)"
         required: true
         default: "experiments/method-b/data/seed.jsonl"
         type: string
       resume_run_id:
-        description: "Successful previous Method B workflow run ID; blank for fresh training"
+        description: "Previous Method B run with a checkpoint artifact (success, cancel, timeout, or failure)"
         required: false
         default: ""
         type: string
       epochs:
-        description: "Training epochs"
+        description: "Total target epochs; resumes continue up to this total"
         required: true
         default: "8"
         type: choice
@@ -70,12 +76,13 @@ jobs:
   train-evaluate:
     if: github.event_name == 'workflow_dispatch'
     needs: validate
-    name: Train, calibrate and evaluate Method B
+    name: Train, checkpoint, calibrate and evaluate Method B
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
       PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
-      HF_HOME: ${{ runner.temp }}/paida2-method-b/huggingface-cache
+      HF_HOME: \${{ runner.temp }}/paida2-method-b/huggingface-cache
+      METHOD_B_DATA_DIR: \${{ runner.temp }}/paida2-method-b-data
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -88,27 +95,68 @@ jobs:
           set -euo pipefail
           python -m pip install --upgrade pip
           python -m pip install -r experiments/method-b/requirements.txt
-      - name: Validate selected dataset path
-        env:
-          DATASET_PATH: ${{ inputs.dataset_path }}
-        run: |
-          set -euo pipefail
-          case "$DATASET_PATH" in /*|*..*|*://*) echo "Invalid repository-relative path" >&2; exit 1 ;; esac
-          case "$DATASET_PATH" in experiments/method-b/data/*) ;; *) echo "Dataset must be under experiments/method-b/data/" >&2; exit 1 ;; esac
-          test -s "$DATASET_PATH"
       - name: Restore previous checkpoint
-        if: ${{ inputs.resume_run_id != '' }}
+        if: \${{ inputs.resume_run_id != '' }}
         env:
-          GH_TOKEN: ${{ github.token }}
-          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+          GH_TOKEN: \${{ github.token }}
+          RESUME_RUN_ID: \${{ inputs.resume_run_id }}
         run: |
           set -euo pipefail
           [[ "$RESUME_RUN_ID" =~ ^[0-9]+$ ]]
-          META=$(gh run view "$RESUME_RUN_ID" --repo "$GITHUB_REPOSITORY" --json workflowName,conclusion,event,headBranch)
-          echo "$META" | jq -e '.workflowName == ".github/workflows/method-b-training.yml" and .conclusion == "success" and .event == "workflow_dispatch" and .headBranch == "main"' >/dev/null
+          META=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RESUME_RUN_ID")
+          echo "$META" | jq -e '
+            .path == ".github/workflows/method-b-training.yml" and
+            .event == "workflow_dispatch" and
+            .head_branch == "main" and
+            (.conclusion == "success" or .conclusion == "cancelled" or .conclusion == "timed_out" or .conclusion == "failure")
+          ' >/dev/null
           gh run download "$RESUME_RUN_ID" --repo "$GITHUB_REPOSITORY" --name paida2-method-b-checkpoint --dir "$RUNNER_TEMP/method-b-restore"
           test -s "$RUNNER_TEMP/method-b-restore/method-b-checkpoint.joblib"
           echo "METHOD_B_CHECKPOINT_IN=$RUNNER_TEMP/method-b-restore/method-b-checkpoint.joblib" >> "$GITHUB_ENV"
+      - name: Prepare official Persian MIRACL and PQuAD datasets
+        if: \${{ inputs.dataset_source == 'public' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$METHOD_B_DATA_DIR"
+          python experiments/method-b/prepare_public_data.py --output-dir "$METHOD_B_DATA_DIR"
+          test -s "$METHOD_B_DATA_DIR/public-combined.jsonl"
+          test -s "$METHOD_B_DATA_DIR/dataset-manifest.json"
+          echo "DATASET_PATH=$METHOD_B_DATA_DIR/public-combined.jsonl" >> "$GITHUB_ENV"
+      - name: Select custom dataset
+        if: \${{ inputs.dataset_source == 'custom' }}
+        env:
+          CUSTOM_DATASET_PATH: \${{ inputs.dataset_path }}
+        run: |
+          set -euo pipefail
+          case "$CUSTOM_DATASET_PATH" in /*|*..*|*://*) echo "Invalid repository-relative path" >&2; exit 1 ;; esac
+          case "$CUSTOM_DATASET_PATH" in experiments/method-b/data/*) ;; *) echo "Custom dataset must be under experiments/method-b/data/" >&2; exit 1 ;; esac
+          test -s "$CUSTOM_DATASET_PATH"
+          echo "DATASET_PATH=$CUSTOM_DATASET_PATH" >> "$GITHUB_ENV"
+      - name: Validate selected dataset
+        run: |
+          set -euo pipefail
+          test -s "$DATASET_PATH"
+          python - "$DATASET_PATH" <<'PY'
+          import json,sys
+          from collections import Counter
+          rows=[json.loads(x) for x in open(sys.argv[1],encoding="utf-8") if x.strip()]
+          assert rows, "empty dataset"
+          assert all(x.get("split") in ("train","validation","test") for x in rows), "all queries need explicit splits"
+          counts={s:Counter(c.get("label") for q in rows if q["split"]==s for c in q.get("candidates",[])) for s in ("train","validation","test")}
+          for split,labels in counts.items():
+              assert labels[0] and labels[1], f"{split} must contain explicit positive and negative labels: {labels}"
+          print(json.dumps({"queries":len(rows),"label_counts":{k:dict(v) for k,v in counts.items()}},ensure_ascii=False))
+          PY
+      - name: Upload public dataset snapshot
+        if: \${{ always() && inputs.dataset_source == 'public' && hashFiles(format('{0}/public-combined.jsonl', env.METHOD_B_DATA_DIR)) != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-method-b-data-\${{ github.run_id }}-\${{ github.run_attempt }}
+          path: |
+            \${{ runner.temp }}/paida2-method-b-data/public-combined.jsonl
+            \${{ runner.temp }}/paida2-method-b-data/dataset-manifest.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Start CPU E5 service
         run: |
           set -euo pipefail
@@ -120,37 +168,54 @@ jobs:
           done
           docker logs paida2-method-b-e5 || true
           echo "E5 did not become healthy" >&2; exit 1
-      - name: Train and evaluate
+      - name: Train and evaluate with graceful checkpointing
         env:
-          DATASET_PATH: ${{ inputs.dataset_path }}
-          EPOCHS: ${{ inputs.epochs }}
-          SEED: ${{ inputs.seed }}
-          TARGET_PRECISION: ${{ inputs.target_precision }}
+          EPOCHS: \${{ inputs.epochs }}
+          SEED: \${{ inputs.seed }}
+          TARGET_PRECISION: \${{ inputs.target_precision }}
         run: |
           set -euo pipefail
           mkdir -p artifacts report
-          args=(--dataset "$DATASET_PATH" --embedding-url "$PAIDA_EMBEDDING_URL" --checkpoint-out artifacts/method-b-checkpoint.joblib --report-dir report --epochs "$EPOCHS" --seed "$SEED" --target-precision "$TARGET_PRECISION")
-          if [[ -n "${METHOD_B_CHECKPOINT_IN:-}" ]]; then args+=(--checkpoint-in "$METHOD_B_CHECKPOINT_IN"); fi
-          python experiments/method-b/train_eval.py "${args[@]}" | tee report/console.json
+          args=(--dataset "$DATASET_PATH" --embedding-url "$PAIDA_EMBEDDING_URL" --checkpoint-out artifacts/method-b-checkpoint.joblib --report-dir report --epochs "$EPOCHS" --seed "$SEED" --target-precision "$TARGET_PRECISION" --time-budget-seconds 9000 --checkpoint-every-batches 100)
+          if [[ -n "\${METHOD_B_CHECKPOINT_IN:-}" ]]; then args+=(--checkpoint-in "$METHOD_B_CHECKPOINT_IN"); fi
+          python experiments/method-b/train_eval.py "\${args[@]}" 2>&1 | tee report/console.log
       - name: Upload resumable checkpoint
-        if: success()
+        if: \${{ always() && hashFiles('artifacts/method-b-checkpoint.joblib') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: paida2-method-b-checkpoint
           path: artifacts/method-b-checkpoint.joblib
           if-no-files-found: error
           retention-days: 90
-      - name: Upload evaluation report
-        if: always() && hashFiles('report/method-b-report.json') != ''
+      - name: Upload evaluation or pause report
+        if: \${{ always() && hashFiles('report/method-b-report.json') != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: paida2-method-b-report-${{ github.run_id }}-${{ github.run_attempt }}
+          name: paida2-method-b-report-\${{ github.run_id }}-\${{ github.run_attempt }}
           path: |
             report/method-b-report.json
             report/method-b-summary.md
-            report/console.json
+            report/console.log
           if-no-files-found: error
           retention-days: 90
+      - name: Publish run status
+        if: always()
+        run: |
+          {
+            echo "## Method B run"
+            if [[ -s report/method-b-report.json ]]; then
+              python - <<'PY'
+          import json
+          x=json.load(open("report/method-b-report.json",encoding="utf-8"))["metadata"]
+          print(f"- Status: **{x.get('status','unknown')}**")
+          print(f"- Completed epochs: {x.get('completed_epochs',x.get('target_epochs','n/a'))}/{x.get('target_epochs','n/a')}")
+          print(f"- Dataset SHA-256: \`{x.get('dataset_sha256','n/a')}\`")
+          print(f"- Checkpoint: \`paida2-method-b-checkpoint\`")
+          PY
+            else
+              echo "- No training report was produced; inspect the failed/cancelled step logs."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Stop E5
         if: always()
         run: docker rm -f paida2-method-b-e5 >/dev/null 2>&1 || true
