@@ -278,9 +278,36 @@ fn make_result(
 }
 
 fn contains_normalized(haystack: &str, needle: &str) -> bool {
-    let normalize = |value: &str| value.split_whitespace().collect::<String>().to_lowercase();
+    fn normalize(value: &str) -> String {
+        let mut out = String::with_capacity(value.len());
+        for ch in value.chars() {
+            let mapped = match ch {
+                '۰' | '٠' => '0',
+                '۱' | '١' => '1',
+                '۲' | '٢' => '2',
+                '۳' | '٣' => '3',
+                '۴' | '٤' => '4',
+                '۵' | '٥' => '5',
+                '۶' | '٦' => '6',
+                '۷' | '٧' => '7',
+                '۸' | '٨' => '8',
+                '۹' | '٩' => '9',
+                'ي' => 'ی',
+                'ك' => 'ک',
+                _ => ch,
+            };
+            if mapped.is_alphanumeric() {
+                out.push(mapped.to_lowercase().next().unwrap_or(mapped));
+            } else if !out.ends_with(' ') {
+                out.push(' ');
+            }
+        }
+        out.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    let haystack = normalize(haystack);
     let needle = normalize(needle);
-    !needle.is_empty() && normalize(haystack).contains(&needle)
+    !needle.is_empty() && format!(" {haystack} ").contains(&format!(" {needle} "))
 }
 
 fn summarize(track: &'static str, results: Vec<CaseResult>) -> TrackReport {
@@ -334,5 +361,24 @@ fn ratio(numerator: usize, denominator: usize) -> f64 {
         0.0
     } else {
         numerator as f64 / denominator as f64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answer_matching_normalizes_persian_digits_and_requires_token_boundaries() {
+        assert!(contains_normalized("مجموع زاویه‌ها 180 درجه است", "۱۸۰ درجه"));
+        assert!(contains_normalized("جذر اصلی عدد ۸۱ برابر با ۹ است", "۹"));
+        assert!(!contains_normalized("مقاومت 46.15 درصد و سقف 5 ساله", "۹"));
+        assert!(!contains_normalized("عدد ۱۹۹۰ ثبت شد", "۹"));
+    }
+
+    #[test]
+    fn answer_matching_normalizes_arabic_persian_letter_variants() {
+        assert!(contains_normalized("کنترل نسخه توزیع‌شده", "کنترل نسخه توزیع شده"));
+        assert!(contains_normalized("مسئوليت و كاربرد", "مسئولیت و کاربرد"));
     }
 }
