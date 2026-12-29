@@ -106,6 +106,7 @@ jobs:
           python3 -m pip install -r experiments/method-b/requirements.txt
           python3 -m py_compile experiments/method-b/*.py
           (cd experiments/method-b && python3 -m unittest -v)
+          (cd experiments/span-head && python3 -m unittest -v)
 
   vespa:
     name: Vespa application (deploy, feed, query)

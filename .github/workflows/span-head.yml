@@ -1,0 +1,81 @@
+name: Span Head Experiment
+on:
+  workflow_dispatch:
+    inputs:
+      probe_only:
+        description: "Only check TEI token vectors and Persian offsets"
+        required: true
+        default: false
+        type: boolean
+      train_examples:
+        description: "PQuAD training examples"
+        required: true
+        default: "20000"
+        type: choice
+        options: ["5000", "10000", "20000", "30000"]
+      epochs:
+        description: "Training epochs"
+        required: true
+        default: "5"
+        type: choice
+        options: ["3", "5", "10"]
+permissions:
+  contents: read
+concurrency:
+  group: paida2-span-head
+  cancel-in-progress: false
+jobs:
+  experiment:
+    name: Probe, train and evaluate the span head
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies and run unit tests
+        run: |
+          set -euo pipefail
+          python -m pip install -r experiments/span-head/requirements.txt
+          (cd experiments/span-head && python -m unittest -v)
+      - name: Start CPU E5 service
+        run: |
+          set -euo pipefail
+          docker run -d --name paida2-span-e5 -p 8081:80 ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 --model-id intfloat/multilingual-e5-small --max-client-batch-size 32
+          for _ in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:8081/health >/dev/null; then exit 0; fi
+            sleep 5
+          done
+          docker logs paida2-span-e5 || true
+          exit 1
+      - name: Run the experiment
+        env:
+          PROBE_ONLY: ${{ inputs.probe_only }}
+          TRAIN_EXAMPLES: ${{ inputs.train_examples }}
+          EPOCHS: ${{ inputs.epochs }}
+        run: |
+          set -euo pipefail
+          args=(--data-dir "$RUNNER_TEMP/pquad" --output-dir span-head-output --train-examples "$TRAIN_EXAMPLES" --epochs "$EPOCHS")
+          if [[ "$PROBE_ONLY" == "true" ]]; then args+=(--probe-only); fi
+          python experiments/span-head/span_head.py "${args[@]}"
+          result=span-head-output/probe.json
+          if [[ -s span-head-output/report.json ]]; then result=span-head-output/report.json; fi
+          {
+            echo "## Span head"
+            echo '```json'
+            cat "$result"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Span head::$(tr '\n' ' ' < "$result")"
+      - name: Show E5 log on failure
+        if: failure()
+        run: docker logs --tail 100 paida2-span-e5 || true
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-span-head-${{ github.run_id }}-${{ github.run_attempt }}
+          path: span-head-output/
+          if-no-files-found: warn
+          retention-days: 90
