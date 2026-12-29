@@ -18,6 +18,13 @@ python experiments/method-b/data_pipeline.py import-miracl --queries queries.tra
 ```
 فقط qrels مثبت وارد می‌شوند؛ سندهای بدون judgment ناشناخته می‌مانند.
 
+برای PQuAD از snapshot رسمی JSON استفاده کنید:
+```bash
+python experiments/method-b/data_pipeline.py import-pquad --input Dataset/Train.json --license "CC-BY-SA-4.0" --output data/pquad-train.jsonl
+```
+پاسخ مثبت فقط وقتی پذیرفته می‌شود که متن پاسخ در passage موجود باشد؛ سؤال بدون پاسخ فقط وقتی منفی می‌شود که خود dataset آن را صریحاً unanswerable علامت زده باشد. نبودن answer field به‌تنهایی برچسب منفی نمی‌سازد.
+
+
 ## Hard negatives و داوری
 ```bash
 python experiments/method-b/data_pipeline.py mine --dataset data/miracl.jsonl --corpus corpus.jsonl --top-k 8 --output data/mined.jsonl
@@ -25,7 +32,7 @@ python experiments/method-b/data_pipeline.py export-queue --dataset data/mined.j
 python experiments/method-b/data_pipeline.py apply-labels --dataset data/mined.jsonl --labels annotation.csv --output data/adjudicated.jsonl
 python experiments/method-b/data_pipeline.py weak-suggestions --dataset data/mined.jsonl --output data/review.jsonl
 ```
-Hard negatives با E5 استخراج می‌شوند ولی label=null باقی می‌مانند. Weak suggestions از نوع REVIEW_POSITIVE، REVIEW_NEGATIVE یا ABSTAIN هستند و هرگز به label آموزشی تبدیل نمی‌شوند.
+Hard negatives با E5 و پردازش corpus به‌صورت batchهای محدود استخراج می‌شوند؛ حتی corpus چندمیلیونی یک‌جا در RAM embedding نمی‌شود. نتیجه‌ها label=null باقی می‌مانند. Weak suggestions از دو سیگنال مستقل lexical و E5 استفاده می‌کنند؛ تعارض یا اطمینان پایین به ABSTAIN می‌رسد. صف داوری با uncertainty و disagreement اولویت‌بندی می‌شود. هیچ‌کدام به label آموزشی تبدیل نمی‌شوند.
 
 ## آموزش و معیارها
 ```bash
