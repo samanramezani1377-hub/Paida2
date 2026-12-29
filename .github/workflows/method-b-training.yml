@@ -150,7 +150,7 @@ jobs:
           print(json.dumps({"queries":len(rows),"label_counts":{k:dict(v) for k,v in counts.items()}},ensure_ascii=False))
           PY
       - name: Upload public dataset snapshot
-        if: ${{ always() && inputs.dataset_source == 'public' && hashFiles(format('{0}/public-combined.jsonl', env.METHOD_B_DATA_DIR)) != '' }}
+        if: ${{ always() && inputs.dataset_source == 'public' && steps.prepare-public.outputs.ready == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: paida2-method-b-data-${{ github.run_id }}-${{ github.run_attempt }}
