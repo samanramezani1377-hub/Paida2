@@ -640,6 +640,26 @@ impl SearchIndex {
         Ok(preferred.into_iter().take(limit.clamp(1, 100)).collect())
     }
 
+    /// Score answer-sized passages with the existing multilingual-e5-small service.
+    /// The main Vespa retrieval/ranking path is not changed.
+    pub async fn answer_semantic_scores(&self, query: &str, candidates: &[String]) -> Result<Vec<f32>> {
+        if candidates.is_empty() { return Ok(Vec::new()); }
+        let mut inputs = Vec::with_capacity(candidates.len() + 1);
+        inputs.push(format!("query: {}", query.trim()));
+        inputs.extend(candidates.iter().map(|text| format!("passage: {text}")));
+        let vectors = self.embed_batch(&inputs, "", false).await?;
+        let query_vector = vectors.first().context("embedding service returned no query vector")?;
+        let mut scores = Vec::with_capacity(candidates.len());
+        for passage in vectors.iter().skip(1) {
+            anyhow::ensure!(passage.len() == query_vector.len(), "embedding dimensions differ");
+            let dot = query_vector.iter().zip(passage).map(|(a,b)| a*b).sum::<f32>();
+            let qnorm = query_vector.iter().map(|v|v*v).sum::<f32>().sqrt();
+            let pnorm = passage.iter().map(|v|v*v).sum::<f32>().sqrt();
+            scores.push(if qnorm > 0.0 && pnorm > 0.0 { (dot/(qnorm*pnorm)).clamp(-1.0,1.0) } else { 0.0 });
+        }
+        Ok(scores)
+    }
+
     async fn query(&self, body: Value) -> Result<Value> {
         let response = self
             .client
