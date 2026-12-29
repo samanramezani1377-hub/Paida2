@@ -29,38 +29,45 @@ def import_miracl(a):
  for qid,q in qs.items():
   candidates=[{"doc_id":d,"text":docs[d],"label":1,"label_source":"gold","evidence_spans":[]} for d in sorted(rel[qid]) if d in docs]
   # split omitted intentionally; trainer assigns stable query-level split.
-  rows.append({"query_id":qid,"query":q,"source":{"dataset":"MIRACL","license":a.license,"source_url":a.source_url},"candidates":candidates})
+  row={"query_id":qid,"query":q,"source":{"dataset":"MIRACL","dataset_version":a.version,"license":a.license,"source_url":a.source_url},"candidates":candidates}\n  if a.split:row["split"]=a.split\n  rows.append(row)
  write_jsonl(a.output,rows)
  print(json.dumps({"queries":len(rows),"positive_pairs":sum(len(x["candidates"]) for x in rows),"policy":"Unjudged documents are not negatives."},ensure_ascii=False))
 def import_pquad(a):
- raw=json.loads(Path(a.input).read_text(encoding="utf-8")); rows=[]
- def visit(node):
+ import hashlib
+ raw=json.loads(Path(a.input).read_text(encoding="utf-8"));rows=[];corpus={}
+ def visit(node,inherited_title=""):
   if isinstance(node,dict):
+   title=str(node.get("title") or inherited_title)
    context=node.get("context") or node.get("paragraph") or ""
-   for qa in node.get("qas",node.get("questions",[])) if isinstance(node.get("qas",node.get("questions",[])),list) else []:
-    qid=str(qa.get("id") or f"pquad-{len(rows)+1}");query=qa.get("question") or qa.get("query")
-    if not query:continue
-    answers=qa.get("answers") or []
-    impossible=bool(qa.get("is_impossible",False))
-    # Only use a positive when an answer span is present in the context.
-    valid=[str(x.get("text","")).strip() for x in answers if isinstance(x,dict) and str(x.get("text","")).strip() and str(x.get("text","")).strip() in context]
-    candidates=[]
-    if context.strip():
-     candidates.append({"doc_id":f"pquad-context-{qid}","text":context,"label":1 if valid and not impossible else 0 if impossible else None,
-       "label_source":"gold" if valid and not impossible or impossible else "unjudged",
-       "evidence_spans":valid if valid and not impossible else []})
-    rows.append({"query_id":qid,"query":str(query),"source":{"dataset":"PQuAD","license":a.license,"source_url":a.source_url},"candidates":candidates})
+   doc_id=None
+   if context:
+    doc_id="pquad-"+hashlib.sha256((title+"\0"+context).encode("utf-8")).hexdigest()[:24]
+    corpus[doc_id]={"doc_id":doc_id,"title":title,"text":context}
+   qas=node.get("qas",node.get("questions",[]))
+   if isinstance(qas,list):
+    for qa in qas:
+     qid=str(qa.get("id") or f"pquad-{len(rows)+1}");query=qa.get("question") or qa.get("query")
+     if not query:continue
+     answers=qa.get("answers") or [];impossible=bool(qa.get("is_impossible",False))
+     valid=[str(x.get("text","")).strip() for x in answers if isinstance(x,dict) and str(x.get("text","")).strip() and str(x.get("text","")).strip() in context]
+     candidates=[]
+     if doc_id:
+      label=1 if valid and not impossible else 0 if impossible else None
+      candidates.append({"doc_id":doc_id,"text":context,"label":label,"label_source":"gold" if label is not None else "unjudged","evidence_spans":valid if label==1 else []})
+     row={"query_id":qid,"query":str(query),"source":{"dataset":"PQuAD","dataset_version":str(raw.get("version","unknown")),"license":a.license,"source_url":a.source_url},"candidates":candidates}
+     if a.split:row["split"]=a.split
+     rows.append(row)
    for value in node.values():
-    if isinstance(value,(dict,list)):visit(value)
+    if isinstance(value,(dict,list)):visit(value,title)
   elif isinstance(node,list):
-   for value in node:visit(value)
+   for value in node:visit(value,inherited_title)
  visit(raw)
- # SQuAD-like trees can be nested and repeated traversal may duplicate IDs.
  ids=[str(x["query_id"]) for x in rows]
  if len(ids)!=len(set(ids)):raise ValueError("PQuAD duplicate question IDs; inspect the source schema before import")
  if not rows:raise ValueError("no SQuAD-style question/context records found; inspect this PQuAD snapshot schema")
  write_jsonl(a.output,rows)
- print(json.dumps({"queries":len(rows),"answerable_positive":sum(c.get("label")==1 for q in rows for c in q["candidates"]),"unanswerable_negative":sum(c.get("label")==0 for q in rows for c in q["candidates"]),"note":"Positive labels require answer text found verbatim in context."},ensure_ascii=False))
+ if a.corpus_output:write_jsonl(a.corpus_output,corpus.values())
+ print(json.dumps({"queries":len(rows),"corpus_documents":len(corpus),"split":a.split or "hash-assigned","answerable_positive":sum(c.get("label")==1 for q in rows for c in q["candidates"]),"unanswerable_negative":sum(c.get("label")==0 for q in rows for c in q["candidates"]),"note":"Positive labels require answer text found verbatim in context."},ensure_ascii=False))
 def embed(texts,url):
  out=[]
  for i in range(0,len(texts),32):
@@ -173,8 +180,8 @@ def weak(a):
  write_jsonl(a.output,rows);print(json.dumps({"suggestions":n,"gold_labels_created":0,"policy":"independent abstaining signals; disagreements prioritized"}))
 def main():
  p=argparse.ArgumentParser();s=p.add_subparsers(dest="cmd",required=True)
- x=s.add_parser("import-miracl");x.add_argument("--queries",required=True);x.add_argument("--corpus",required=True);x.add_argument("--qrels",required=True);x.add_argument("--license",required=True);x.add_argument("--source-url",default="https://github.com/project-miracl/miracl");x.add_argument("--output",required=True);x.set_defaults(fn=import_miracl)
- x=s.add_parser("import-pquad");x.add_argument("--input",required=True);x.add_argument("--license",required=True);x.add_argument("--source-url",default="https://github.com/AUT-NLP/PQuAD");x.add_argument("--output",required=True);x.set_defaults(fn=import_pquad)
+ x=s.add_parser("import-miracl");x.add_argument("--queries",required=True);x.add_argument("--corpus",required=True);x.add_argument("--qrels",required=True);x.add_argument("--license",required=True);x.add_argument("--source-url",default="https://github.com/project-miracl/miracl");x.add_argument("--version",default="unspecified");x.add_argument("--split",choices=["train","validation","test"],default="");x.add_argument("--output",required=True);x.set_defaults(fn=import_miracl)
+ x=s.add_parser("import-pquad");x.add_argument("--input",required=True);x.add_argument("--license",required=True);x.add_argument("--source-url",default="https://github.com/AUT-NLP/PQuAD");x.add_argument("--split",choices=["train","validation","test"],default="");x.add_argument("--corpus-output",default="");x.add_argument("--output",required=True);x.set_defaults(fn=import_pquad)
  x=s.add_parser("mine");x.add_argument("--dataset",required=True);x.add_argument("--corpus",required=True);x.add_argument("--output",required=True);x.add_argument("--embedding-url",default="http://127.0.0.1:8081");x.add_argument("--top-k",type=int,default=8);x.set_defaults(fn=mine)
  x=s.add_parser("export-queue");x.add_argument("--dataset",required=True);x.add_argument("--output",required=True);x.set_defaults(fn=export_queue)
  x=s.add_parser("apply-labels");x.add_argument("--dataset",required=True);x.add_argument("--labels",required=True);x.add_argument("--output",required=True);x.set_defaults(fn=apply_labels)
