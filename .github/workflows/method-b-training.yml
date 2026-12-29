@@ -81,8 +81,8 @@ jobs:
     timeout-minutes: 180
     env:
       PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
-      HF_HOME: \${{ runner.temp }}/paida2-method-b/huggingface-cache
-      METHOD_B_DATA_DIR: \${{ runner.temp }}/paida2-method-b-data
+      HF_HOME: ${{ runner.temp }}/paida2-method-b/huggingface-cache
+      METHOD_B_DATA_DIR: ${{ runner.temp }}/paida2-method-b-data
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -96,10 +96,10 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r experiments/method-b/requirements.txt
       - name: Restore previous checkpoint
-        if: \${{ inputs.resume_run_id != '' }}
+        if: ${{ inputs.resume_run_id != '' }}
         env:
-          GH_TOKEN: \${{ github.token }}
-          RESUME_RUN_ID: \${{ inputs.resume_run_id }}
+          GH_TOKEN: ${{ github.token }}
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
         run: |
           set -euo pipefail
           [[ "$RESUME_RUN_ID" =~ ^[0-9]+$ ]]
@@ -115,7 +115,7 @@ jobs:
           echo "METHOD_B_CHECKPOINT_IN=$RUNNER_TEMP/method-b-restore/method-b-checkpoint.joblib" >> "$GITHUB_ENV"
       - name: Prepare official Persian MIRACL and PQuAD datasets
         id: prepare-public
-        if: \${{ inputs.dataset_source == 'public' }}
+        if: ${{ inputs.dataset_source == 'public' }}
         run: |
           set -euo pipefail
           mkdir -p "$METHOD_B_DATA_DIR"
@@ -125,9 +125,9 @@ jobs:
           echo "DATASET_PATH=$METHOD_B_DATA_DIR/public-combined.jsonl" >> "$GITHUB_ENV"
           echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Select custom dataset
-        if: \${{ inputs.dataset_source == 'custom' }}
+        if: ${{ inputs.dataset_source == 'custom' }}
         env:
-          CUSTOM_DATASET_PATH: \${{ inputs.dataset_path }}
+          CUSTOM_DATASET_PATH: ${{ inputs.dataset_path }}
         run: |
           set -euo pipefail
           case "$CUSTOM_DATASET_PATH" in /*|*..*|*://*) echo "Invalid repository-relative path" >&2; exit 1 ;; esac
@@ -150,13 +150,13 @@ jobs:
           print(json.dumps({"queries":len(rows),"label_counts":{k:dict(v) for k,v in counts.items()}},ensure_ascii=False))
           PY
       - name: Upload public dataset snapshot
-        if: \${{ always() && inputs.dataset_source == 'public' && hashFiles(format('{0}/public-combined.jsonl', env.METHOD_B_DATA_DIR)) != '' }}
+        if: ${{ always() && inputs.dataset_source == 'public' && hashFiles(format('{0}/public-combined.jsonl', env.METHOD_B_DATA_DIR)) != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: paida2-method-b-data-\${{ github.run_id }}-\${{ github.run_attempt }}
+          name: paida2-method-b-data-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            \${{ runner.temp }}/paida2-method-b-data/public-combined.jsonl
-            \${{ runner.temp }}/paida2-method-b-data/dataset-manifest.json
+            ${{ runner.temp }}/paida2-method-b-data/public-combined.jsonl
+            ${{ runner.temp }}/paida2-method-b-data/dataset-manifest.json
           if-no-files-found: error
           retention-days: 90
       - name: Start CPU E5 service
@@ -172,17 +172,17 @@ jobs:
           echo "E5 did not become healthy" >&2; exit 1
       - name: Train and evaluate with graceful checkpointing
         env:
-          EPOCHS: \${{ inputs.epochs }}
-          SEED: \${{ inputs.seed }}
-          TARGET_PRECISION: \${{ inputs.target_precision }}
+          EPOCHS: ${{ inputs.epochs }}
+          SEED: ${{ inputs.seed }}
+          TARGET_PRECISION: ${{ inputs.target_precision }}
         run: |
           set -euo pipefail
           mkdir -p artifacts report
           args=(--dataset "$DATASET_PATH" --embedding-url "$PAIDA_EMBEDDING_URL" --checkpoint-out artifacts/method-b-checkpoint.joblib --report-dir report --epochs "$EPOCHS" --seed "$SEED" --target-precision "$TARGET_PRECISION" --time-budget-seconds 9000 --checkpoint-every-batches 500)
-          if [[ -n "\${METHOD_B_CHECKPOINT_IN:-}" ]]; then args+=(--checkpoint-in "$METHOD_B_CHECKPOINT_IN"); fi
-          python experiments/method-b/train_eval.py "\${args[@]}" 2>&1 | tee report/console.log
+          if [[ -n "${METHOD_B_CHECKPOINT_IN:-}" ]]; then args+=(--checkpoint-in "$METHOD_B_CHECKPOINT_IN"); fi
+          python experiments/method-b/train_eval.py "${args[@]}" 2>&1 | tee report/console.log
       - name: Upload resumable checkpoint
-        if: \${{ always() && hashFiles('artifacts/method-b-checkpoint.joblib') != '' }}
+        if: ${{ always() && hashFiles('artifacts/method-b-checkpoint.joblib') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: paida2-method-b-checkpoint
@@ -190,10 +190,10 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Upload evaluation or pause report
-        if: \${{ always() && hashFiles('report/method-b-report.json') != '' }}
+        if: ${{ always() && hashFiles('report/method-b-report.json') != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: paida2-method-b-report-\${{ github.run_id }}-\${{ github.run_attempt }}
+          name: paida2-method-b-report-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             report/method-b-report.json
             report/method-b-summary.md
