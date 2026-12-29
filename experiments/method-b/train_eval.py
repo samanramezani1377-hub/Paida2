@@ -69,8 +69,9 @@ def main():
  if a.checkpoint_in:
   st=joblib.load(a.checkpoint_in)
   if st["version"]!=VERSION or st["model_id"]!=MODEL or st["seed"]!=a.seed:raise ValueError("checkpoint configuration mismatch")
+  if not set(st["fingerprints"]).issubset(fps): raise ValueError("append-only violation: existing cases were removed")
   for cid,fp in st["fingerprints"].items():
-   if cid in fps and fps[cid]!=fp:raise ValueError("append-only violation: modified case "+cid)
+   if fps[cid]!=fp:raise ValueError("append-only violation: modified case "+cid)
   model=st["model"];cache=st["cache"];old=set(st["trained_ids"]);resumed=True
  else:model=SGDClassifier(loss="log_loss",alpha=.0001,penalty="l2",random_state=a.seed,average=True)
  trainids={str(c["id"]) for c in cs if part(str(c["id"]),a.seed)=="train"};new=trainids-old if resumed else trainids
