@@ -47,6 +47,21 @@ enum Command {
     },
     Check,
     Eval,
+    /// Run fixed-input, end-to-end, or both Direct Answer evaluation tracks.
+    DirectAnswerEval {
+        #[arg(long, default_value = "queries/direct-answer.jsonl")]
+        dataset: PathBuf,
+        #[arg(long, value_parser = ["both", "fixed", "e2e"], default_value = "both")]
+        mode: String,
+        #[arg(long, default_value = "http://127.0.0.1:8080")]
+        vespa_url: String,
+        #[arg(long, default_value = "http://127.0.0.1:8081")]
+        embedding_url: String,
+        #[arg(long, default_value = "/tmp/paida-direct-answer-eval")]
+        data_dir: PathBuf,
+        #[arg(long, default_value = "report/direct-answer-report.json")]
+        output: PathBuf,
+    },
     Bench {
         #[arg(long, default_value_t = 5_000)]
         rows: usize,
@@ -149,6 +164,17 @@ async fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&storage.stats().await?)?);
         }
         Command::Eval => println!("{}", serde_json::to_string_pretty(&run_synthetic_eval())?),
+        Command::DirectAnswerEval { dataset, mode, vespa_url, embedding_url, data_dir, output } => {
+            let report = paida::direct_answer_eval::run(
+                &dataset, &mode, &vespa_url, &embedding_url, &data_dir
+            ).await?;
+            if let Some(parent) = output.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&output, serde_json::to_vec_pretty(&report)?)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            println!("Direct Answer report written to {}", output.display());
+        }
         Command::Bench { rows } => println!(
             "{}",
             serde_json::to_string_pretty(&run_synthetic_benchmark(rows))?
