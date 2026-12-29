@@ -123,6 +123,10 @@ jobs:
             echo "legacy_split_eval requires dataset_source=public." >&2
             exit 1
           fi
+          if [[ "$LEGACY_SPLIT_EVAL" == "true" && "${{ inputs.skip_training }}" != "true" ]]; then
+            echo "legacy_split_eval requires skip_training=true." >&2
+            exit 1
+          fi
       - name: Restore previous checkpoint
         if: ${{ inputs.resume_run_id != '' }}
         env:
