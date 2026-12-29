@@ -92,6 +92,25 @@ class Tests(unittest.TestCase):
    t.validate_evaluation_checkpoint({"phase":"paused","fitted":True,"data_sha256":"dataset-hash","fingerprints":fingerprints},"dataset-hash",fingerprints)
   with self.assertRaisesRegex(ValueError,"does not match"):
    t.validate_evaluation_checkpoint({"phase":"complete","fitted":True,"data_sha256":"other","fingerprints":fingerprints},"dataset-hash",fingerprints)
+ def test_legacy_evaluation_accepts_split_only_change(self):
+  legacy=[{"query_id":"q1","query":"پرسش","split":"validation","candidates":[{"doc_id":"d1","text":"متن","label":1,"label_source":"gold"}]}]
+  current=[{"query_id":"q1","query":"پرسش","split":"test","candidates":[{"doc_id":"d1","text":"متن","label":1,"label_source":"gold"}]}]
+  old_fp=t.query_fingerprints(legacy)
+  state={"phase":"complete","fitted":True,"data_sha256":"legacy-hash","fingerprints":old_fp}
+  t.validate_legacy_evaluation_checkpoint(state,"legacy-hash",old_fp,t.query_fingerprints(legacy,True),t.query_fingerprints(current,True))
+ def test_legacy_evaluation_rejects_content_change(self):
+  legacy=[{"query_id":"q1","query":"پرسش","split":"validation","candidates":[{"doc_id":"d1","text":"متن","label":1,"label_source":"gold"}]}]
+  changed=[{"query_id":"q1","query":"پرسش","split":"test","candidates":[{"doc_id":"d1","text":"متن تغییرکرده","label":1,"label_source":"gold"}]}]
+  old_fp=t.query_fingerprints(legacy)
+  state={"phase":"complete","fitted":True,"data_sha256":"legacy-hash","fingerprints":old_fp}
+  with self.assertRaisesRegex(ValueError,"content differs"):
+   t.validate_legacy_evaluation_checkpoint(state,"legacy-hash",old_fp,t.query_fingerprints(legacy,True),t.query_fingerprints(changed,True))
+ def test_legacy_evaluation_rejects_wrong_original_dataset(self):
+  legacy=[{"query_id":"q1","query":"پرسش","split":"validation","candidates":[{"doc_id":"d1","text":"متن","label":1,"label_source":"gold"}]}]
+  old_fp=t.query_fingerprints(legacy)
+  state={"phase":"complete","fitted":True,"data_sha256":"wrong-hash","fingerprints":old_fp}
+  with self.assertRaisesRegex(ValueError,"provenance"):
+   t.validate_legacy_evaluation_checkpoint(state,"actual-hash",old_fp,t.query_fingerprints(legacy,True),t.query_fingerprints(legacy,True))
  def test_atomic_checkpoint_round_trip(self):
   with tempfile.TemporaryDirectory() as d:
    path=Path(d)/"checkpoint.joblib"
