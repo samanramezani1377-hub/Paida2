@@ -7,6 +7,11 @@ on:
         required: true
         default: false
         type: boolean
+      legacy_split_eval:
+        description: "Allow split-only dataset changes when verifying the original checkpoint and dataset artifact"
+        required: true
+        default: false
+        type: boolean
       dataset_source:
         description: "Use official Persian MIRACL + PQuAD, or a prepared custom JSONL"
         required: true
@@ -106,10 +111,16 @@ jobs:
         if: ${{ inputs.skip_training }}
         env:
           RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+          LEGACY_SPLIT_EVAL: ${{ inputs.legacy_split_eval }}
+          DATASET_SOURCE: ${{ inputs.dataset_source }}
         run: |
           set -euo pipefail
           if [[ -z "$RESUME_RUN_ID" ]]; then
             echo "skip_training requires resume_run_id pointing to a completed Method B run." >&2
+            exit 1
+          fi
+          if [[ "$LEGACY_SPLIT_EVAL" == "true" && "$DATASET_SOURCE" != "public" ]]; then
+            echo "legacy_split_eval requires dataset_source=public." >&2
             exit 1
           fi
       - name: Restore previous checkpoint
@@ -134,7 +145,17 @@ jobs:
           RUN_ATTEMPT=$(echo "$META" | jq -r '.run_attempt')
           DATA_ARTIFACT_NAME="paida2-method-b-data-$RESUME_RUN_ID-$RUN_ATTEMPT"
           ARTIFACTS=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RESUME_RUN_ID/artifacts")
-          if echo "$ARTIFACTS" | jq -e --arg n "$DATA_ARTIFACT_NAME" '.artifacts[] | select(.name == $n and .expired == false)' >/dev/null; then
+          if [[ "${{ inputs.legacy_split_eval }}" == "true" ]]; then
+            LEGACY_DIR="$RUNNER_TEMP/method-b-legacy-data"
+            mkdir -p "$LEGACY_DIR"
+            if ! echo "$ARTIFACTS" | jq -e --arg n "$DATA_ARTIFACT_NAME" '.artifacts[] | select(.name == $n and .expired == false)' >/dev/null; then
+              echo "Legacy evaluation requires the original, unexpired dataset artifact: $DATA_ARTIFACT_NAME" >&2
+              exit 1
+            fi
+            gh run download "$RESUME_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$DATA_ARTIFACT_NAME" --dir "$LEGACY_DIR"
+            test -s "$LEGACY_DIR/public-combined.jsonl"
+            echo "LEGACY_DATASET_PATH=$LEGACY_DIR/public-combined.jsonl" >> "$GITHUB_ENV"
+          elif echo "$ARTIFACTS" | jq -e --arg n "$DATA_ARTIFACT_NAME" '.artifacts[] | select(.name == $n and .expired == false)' >/dev/null; then
             gh run download "$RESUME_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$DATA_ARTIFACT_NAME" --dir "$METHOD_B_DATA_DIR"
           fi
       - name: Prepare official Persian MIRACL and PQuAD datasets
@@ -198,12 +219,18 @@ jobs:
           SEED: ${{ inputs.seed }}
           TARGET_PRECISION: ${{ inputs.target_precision }}
           SKIP_TRAINING: ${{ inputs.skip_training }}
+          LEGACY_SPLIT_EVAL: ${{ inputs.legacy_split_eval }}
+          LEGACY_DATASET_PATH: ${{ env.LEGACY_DATASET_PATH }}
         run: |
           set -euo pipefail
           mkdir -p artifacts report
           args=(--dataset "$DATASET_PATH" --embedding-url "$PAIDA_EMBEDDING_URL" --checkpoint-out artifacts/method-b-checkpoint.joblib --report-dir report --epochs "$EPOCHS" --seed "$SEED" --target-precision "$TARGET_PRECISION" --time-budget-seconds 9000 --checkpoint-every-batches 500)
           if [[ -n "${METHOD_B_CHECKPOINT_IN:-}" ]]; then args+=(--checkpoint-in "$METHOD_B_CHECKPOINT_IN"); fi
           if [[ "$SKIP_TRAINING" == "true" ]]; then args+=(--evaluate-only); fi
+          if [[ "$LEGACY_SPLIT_EVAL" == "true" ]]; then
+            test -s "$LEGACY_DATASET_PATH"
+            args+=(--legacy-dataset "$LEGACY_DATASET_PATH")
+          fi
           python experiments/method-b/train_eval.py "${args[@]}" 2>&1 | tee report/console.log
       - name: Upload resumable checkpoint
         if: ${{ always() && hashFiles('artifacts/method-b-checkpoint.joblib') != '' }}
