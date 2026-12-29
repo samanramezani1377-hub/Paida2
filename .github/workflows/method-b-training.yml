@@ -81,8 +81,6 @@ jobs:
     timeout-minutes: 180
     env:
       PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
-      HF_HOME: ${{ runner.temp }}/paida2-method-b/huggingface-cache
-      METHOD_B_DATA_DIR: ${{ runner.temp }}/paida2-method-b-data
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -95,6 +93,10 @@ jobs:
           set -euo pipefail
           python -m pip install --upgrade pip
           python -m pip install -r experiments/method-b/requirements.txt
+      - name: Set run-local directories
+        run: |
+          echo "HF_HOME=$RUNNER_TEMP/paida2-method-b/huggingface-cache" >> "$GITHUB_ENV"
+          echo "METHOD_B_DATA_DIR=$RUNNER_TEMP/paida2-method-b-data" >> "$GITHUB_ENV"
       - name: Restore previous checkpoint
         if: ${{ inputs.resume_run_id != '' }}
         env:
@@ -169,7 +171,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$HF_HOME"
           docker run -d --name paida2-method-b-e5 -p 8081:80 -v "$HF_HOME:/data" ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 --model-id intfloat/multilingual-e5-small --max-client-batch-size 32
-          for i in $(seq 1 120); do
+          for _ in $(seq 1 120); do
             if curl -fsS "$PAIDA_EMBEDDING_URL/health" >/dev/null; then exit 0; fi
             sleep 5
           done
