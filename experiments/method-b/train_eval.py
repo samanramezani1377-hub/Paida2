@@ -257,7 +257,9 @@ def main():
   "completed_epochs":completed_epochs,"target_epochs":a.epochs,"threshold":cut,"e5_cosine_threshold":base_cut,
   "target_precision":a.target_precision,"resumed":resumed,"continued_interrupted_run":same_run,
   "dataset_sha256":data_sha,"evaluation_mode":"legacy_checkpoint_split_only" if a.legacy_dataset else ("checkpoint_only" if a.evaluate_only else "train_or_resume"),
-  "legacy_source_dataset_sha256":legacy_data_sha,"training_performed":not a.evaluate_only,
+  "legacy_source_dataset_sha256":legacy_data_sha,
+  "source_checkpoint_sha256":hashlib.sha256(Path(a.checkpoint_in).read_bytes()).hexdigest() if a.checkpoint_in else None,
+  "training_performed":not a.evaluate_only,
   "warning":"MIRACL judgments and PQuAD annotations are dataset-provided labels; unjudged passages are excluded. Legacy evaluation permits split-field changes only after exact provenance and content checks."}}
  for s in ev:
   ey,meta,sc,cos=ev[s]
