@@ -32,8 +32,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  push_notice:
+    name: Manual-only workflow guard
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm evaluation is intentionally manual
+        run: echo "Direct Answer evaluation is manual-only; use workflow_dispatch to run it."
+
   evaluate:
-    # Push-triggered placeholder runs must never consume a hosted runner.
+    # The expensive evaluator is strictly manual.
     if: ${{ github.event_name == 'workflow_dispatch' }}
     name: Direct Answer fixed-input and end-to-end evaluation
     runs-on: ubuntu-latest
