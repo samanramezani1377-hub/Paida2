@@ -20,7 +20,7 @@ class Tests(unittest.TestCase):
    class A:pass
    a=A();a.queries=root/"q";a.corpus=root/"c";a.qrels=root/"r";a.license="CC-BY";a.source_url="https://example.test";a.version="test";a.split="train";a.output=root/"out.jsonl"
    dp.import_miracl(a);row=dp.read_jsonl(a.output)[0]
-   self.assertNotIn("split",row);self.assertEqual(row["candidates"][0]["label"],1)
+   self.assertEqual(row["split"],"train");self.assertEqual(row["candidates"][0]["label"],1)
    self.assertIn("متن سند",row["candidates"][0]["text"])
  def test_pquad_missing_answer_is_unjudged_not_negative(self):
   with tempfile.TemporaryDirectory() as d:
