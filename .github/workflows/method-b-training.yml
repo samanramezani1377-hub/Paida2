@@ -2,6 +2,11 @@ name: Method B Validation and Training
 on:
   workflow_dispatch:
     inputs:
+      skip_training:
+        description: "Skip fitting and evaluate an existing completed checkpoint; resume_run_id is required"
+        required: true
+        default: false
+        type: boolean
       dataset_source:
         description: "Use official Persian MIRACL + PQuAD, or a prepared custom JSONL"
         required: true
@@ -97,6 +102,16 @@ jobs:
         run: |
           echo "HF_HOME=$RUNNER_TEMP/paida2-method-b/huggingface-cache" >> "$GITHUB_ENV"
           echo "METHOD_B_DATA_DIR=$RUNNER_TEMP/paida2-method-b-data" >> "$GITHUB_ENV"
+      - name: Validate evaluation-only inputs
+        if: ${{ inputs.skip_training }}
+        env:
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RESUME_RUN_ID" ]]; then
+            echo "skip_training requires resume_run_id pointing to a completed Method B run." >&2
+            exit 1
+          fi
       - name: Restore previous checkpoint
         if: ${{ inputs.resume_run_id != '' }}
         env:
@@ -182,11 +197,13 @@ jobs:
           EPOCHS: ${{ inputs.epochs }}
           SEED: ${{ inputs.seed }}
           TARGET_PRECISION: ${{ inputs.target_precision }}
+          SKIP_TRAINING: ${{ inputs.skip_training }}
         run: |
           set -euo pipefail
           mkdir -p artifacts report
           args=(--dataset "$DATASET_PATH" --embedding-url "$PAIDA_EMBEDDING_URL" --checkpoint-out artifacts/method-b-checkpoint.joblib --report-dir report --epochs "$EPOCHS" --seed "$SEED" --target-precision "$TARGET_PRECISION" --time-budget-seconds 9000 --checkpoint-every-batches 500)
           if [[ -n "${METHOD_B_CHECKPOINT_IN:-}" ]]; then args+=(--checkpoint-in "$METHOD_B_CHECKPOINT_IN"); fi
+          if [[ "$SKIP_TRAINING" == "true" ]]; then args+=(--evaluate-only); fi
           python experiments/method-b/train_eval.py "${args[@]}" 2>&1 | tee report/console.log
       - name: Upload resumable checkpoint
         if: ${{ always() && hashFiles('artifacts/method-b-checkpoint.joblib') != '' }}
