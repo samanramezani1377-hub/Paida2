@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import tempfile
 import requests
 from datasets import load_dataset
 import data_pipeline as dp
