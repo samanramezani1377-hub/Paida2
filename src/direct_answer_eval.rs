@@ -145,7 +145,8 @@ async fn evaluate_fixed(embedding_url: &str, cases: &[DirectAnswerCase]) -> Resu
             .map(AnswerPage::from)
             .collect::<Vec<_>>();
         let candidates = answer_candidate_texts(&pages);
-        let scores = answer_semantic_scores(&client, embedding_url, &case.query, &candidates).await?;
+        let scores =
+            answer_semantic_scores(&client, embedding_url, &case.query, &candidates).await?;
         let semantic = candidates
             .into_iter()
             .zip(scores)
@@ -156,33 +157,73 @@ async fn evaluate_fixed(embedding_url: &str, cases: &[DirectAnswerCase]) -> Resu
     Ok(summarize("fixed_input", results))
 }
 
-async fn answer_semantic_scores(client: &reqwest::Client, embedding_url: &str, query: &str, candidates: &[String]) -> Result<Vec<f32>> {
-    if candidates.is_empty() { return Ok(Vec::new()); }
+async fn answer_semantic_scores(
+    client: &reqwest::Client,
+    embedding_url: &str,
+    query: &str,
+    candidates: &[String],
+) -> Result<Vec<f32>> {
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut inputs = Vec::with_capacity(candidates.len() + 1);
     inputs.push(format!("query: {}", query.trim()));
     inputs.extend(candidates.iter().map(|text| format!("passage: {text}")));
     let mut vectors = Vec::<Vec<f32>>::with_capacity(inputs.len());
     for batch in inputs.chunks(32) {
-        let value: serde_json::Value = client.post(format!("{}/embed", embedding_url.trim_end_matches('/')))
-            .json(&serde_json::json!({"inputs": batch, "truncate": true})).send().await
-            .context("fixed-input embedding request failed")?.error_for_status()
-            .context("embedding service rejected fixed-input request")?.json().await
+        let value: serde_json::Value = client
+            .post(format!("{}/embed", embedding_url.trim_end_matches('/')))
+            .json(&serde_json::json!({"inputs": batch, "truncate": true}))
+            .send()
+            .await
+            .context("fixed-input embedding request failed")?
+            .error_for_status()
+            .context("embedding service rejected fixed-input request")?
+            .json()
+            .await
             .context("embedding service returned invalid JSON")?;
-        let rows = value.as_array().context("embedding response must be an array")?;
-        anyhow::ensure!(rows.len() == batch.len(), "embedding response batch size mismatch");
+        let rows = value
+            .as_array()
+            .context("embedding response must be an array")?;
+        anyhow::ensure!(
+            rows.len() == batch.len(),
+            "embedding response batch size mismatch"
+        );
         for row in rows {
-            let values = row.as_array().context("embedding vector must be an array")?;
+            let values = row
+                .as_array()
+                .context("embedding vector must be an array")?;
             anyhow::ensure!(values.len() == 384, "expected 384-dimension embeddings");
-            vectors.push(values.iter().map(|v| v.as_f64().map(|n| n as f32).filter(|n| n.is_finite()).context("embedding vector contains a non-finite value")).collect::<Result<Vec<_>>>()?);
+            vectors.push(
+                values
+                    .iter()
+                    .map(|v| {
+                        v.as_f64()
+                            .map(|n| n as f32)
+                            .filter(|n| n.is_finite())
+                            .context("embedding vector contains a non-finite value")
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+            );
         }
     }
-    let query_vector = vectors.first().context("embedding service returned no query vector")?;
+    let query_vector = vectors
+        .first()
+        .context("embedding service returned no query vector")?;
     let qnorm = query_vector.iter().map(|v| v * v).sum::<f32>().sqrt();
     let mut scores = Vec::with_capacity(candidates.len());
     for passage in vectors.iter().skip(1) {
         let pnorm = passage.iter().map(|v| v * v).sum::<f32>().sqrt();
-        let dot = query_vector.iter().zip(passage).map(|(a, b)| a * b).sum::<f32>();
-        scores.push(if qnorm > 0.0 && pnorm > 0.0 { (dot / (qnorm * pnorm)).clamp(-1.0, 1.0) } else { 0.0 });
+        let dot = query_vector
+            .iter()
+            .zip(passage)
+            .map(|(a, b)| a * b)
+            .sum::<f32>();
+        scores.push(if qnorm > 0.0 && pnorm > 0.0 {
+            (dot / (qnorm * pnorm)).clamp(-1.0, 1.0)
+        } else {
+            0.0
+        });
     }
     Ok(scores)
 }
