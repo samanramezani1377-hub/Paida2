@@ -17,10 +17,13 @@ def tsv(path,n):
   yield parts
 def import_miracl(a):
  qs={r[0]:r[1] for r in tsv(a.queries,2)}
- docs={r[0]:" ".join(z for z in r[1:] if z.strip()) for r in tsv(a.corpus,2)}
  rel=defaultdict(set)
  for r in tsv(a.qrels,4):
   if int(r[3])>0:rel[r[0]].add(r[2])
+ needed=set().union(*rel.values()) if rel else set()
+ docs={}
+ for r in tsv(a.corpus,2):
+  if r[0] in needed:docs[r[0]]=" ".join(z for z in r[1:] if z.strip())
  rows=[]
  for qid,q in qs.items():
   candidates=[{"doc_id":d,"text":docs[d],"label":1,"label_source":"gold","evidence_spans":[]} for d in sorted(rel[qid]) if d in docs]
@@ -78,21 +81,48 @@ def load_corpus(path):
    if did in docs and docs[did]!=text:raise ValueError(f"duplicate document id with conflicting content: {did}")
    docs[did]=text
  return docs
+def iter_corpus(path):
+ for line_no,line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(),1):
+  if not line.strip():continue
+  if line.lstrip().startswith("{"):
+   x=json.loads(line);did=str(x["doc_id"]);text=str(x["text"])
+  else:
+   cols=line.split("\\t")
+   if len(cols)<2:raise ValueError(f"invalid corpus row {line_no}")
+   did=cols[0];text=" ".join(z for z in cols[1:] if z.strip())
+  if text.strip():yield did,text
 def mine(a):
- import numpy as np
- rows=read_jsonl(a.dataset);docs=load_corpus(a.corpus)
- if not docs:raise ValueError("empty corpus")
- ids=list(docs);mat=np.asarray(embed(["passage: "+docs[x] for x in ids],a.embedding_url),dtype=np.float32);mat/=np.maximum(np.linalg.norm(mat,axis=1,keepdims=True),1e-12);added=0
- for q in rows:
-  v=np.asarray(embed(["query: "+q["query"]],a.embedding_url)[0],dtype=np.float32);v/=max(float(np.linalg.norm(v)),1e-12)
-  scores=mat@v;known={str(c["doc_id"]):c for c in q.get("candidates",[])};n=0
-  for ix in np.argsort(-scores):
-   did=ids[int(ix)]
-   if did in known:continue
-   known[did]={"doc_id":did,"text":docs[did],"label":None,"label_source":"unjudged","mining":{"method":"multilingual-e5-small","cosine":float(scores[ix])},"evidence_spans":[]};n+=1;added+=1
-   if n>=a.top_k:break
-  q["candidates"]=list(known.values())
- write_jsonl(a.output,rows);print(json.dumps({"queries":len(rows),"unjudged_hard_candidates_added":added,"labels_auto_created":0}))
+ import numpy as np,heapq
+ rows=read_jsonl(a.dataset)
+ if not rows:raise ValueError("empty query dataset")
+ qvec=np.asarray(embed(["query: "+q["query"] for q in rows],a.embedding_url),dtype=np.float32)
+ qvec/=np.maximum(np.linalg.norm(qvec,axis=1,keepdims=True),1e-12)
+ heaps=[[] for _ in rows];known=[{str(c["doc_id"]) for c in q.get("candidates",[])} for q in rows]
+ chunk=[];seen=0;added=0;batch_size=256
+ def consume(items):
+  nonlocal seen
+  texts=["passage: "+x[1] for x in items]
+  matrix=np.asarray(embed(texts,a.embedding_url),dtype=np.float32)
+  matrix/=np.maximum(np.linalg.norm(matrix,axis=1,keepdims=True),1e-12)
+  scores=qvec@matrix.T
+  for qi in range(len(rows)):
+   heap=heaps[qi]
+   for di,(did,body) in enumerate(items):
+    if did in known[qi]:continue
+    value=float(scores[qi,di]);entry=(value,did,body)
+    if len(heap)<a.top_k:heapq.heappush(heap,entry)
+    elif value>heap[0][0]:heapq.heapreplace(heap,entry)
+  seen+=len(items)
+ for did,body in iter_corpus(a.corpus):
+  chunk.append((did,body))
+  if len(chunk)>=batch_size:consume(chunk);chunk=[]
+ if chunk:consume(chunk)
+ for qi,q in enumerate(rows):
+  additions=sorted(heaps[qi],reverse=True)
+  for value,did,body in additions:
+   q.setdefault("candidates",[]).append({"doc_id":did,"text":body,"label":None,"label_source":"unjudged","mining":{"method":"multilingual-e5-small","cosine":value},"evidence_spans":[]});added+=1
+ write_jsonl(a.output,rows)
+ print(json.dumps({"queries":len(rows),"corpus_documents_scanned":seen,"unjudged_hard_candidates_added":added,"labels_auto_created":0,"embedding_batch_size":batch_size},ensure_ascii=False))
 def export_queue(a):
  rows=read_jsonl(a.dataset);items=[]
  for q in rows:
