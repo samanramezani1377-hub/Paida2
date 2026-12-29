@@ -49,6 +49,7 @@ jobs:
           df -h /
 
       - name: Select newest complete index, falling back to newest resumable checkpoint
+        if: inputs.mode != 'fixed'
         id: snapshot
         env:
           GH_TOKEN: ${{ github.token }}
@@ -100,6 +101,7 @@ jobs:
           fi
 
       - name: Verify selected index bundle and record scope
+        if: inputs.mode != 'fixed'
         id: verify
         run: |
           set -euo pipefail
@@ -118,24 +120,33 @@ jobs:
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
           echo "Selected snapshot: $snapshot_id ($scope)"
 
-      - name: Restore persistent Vespa data and start Vespa plus E5
+      - name: Start E5 embedding service
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/paida2-direct-answer/embedding-cache"
+          docker run -d --name paida2-direct-answer-e5 -p 8081:80             -v "$RUNNER_TEMP/paida2-direct-answer/embedding-cache:/data"             ghcr.io/huggingface/text-embeddings-inference:cpu-1.10             --model-id intfloat/multilingual-e5-small --max-client-batch-size 32
+          for attempt in $(seq 1 180); do
+            if curl -fsS "$PAIDA_EMBEDDING_URL/health" >/dev/null; then exit 0; fi
+            sleep 10
+          done
+          echo "E5 embedding service did not become healthy." >&2
+          exit 1
+
+      - name: Restore persistent Vespa data and start Vespa
+        if: inputs.mode != 'fixed'
         run: |
           set -euo pipefail
           path="$RUNNER_TEMP/paida2-direct-answer/index"
-          mkdir -p "$RUNNER_TEMP/paida2-direct-answer/vespa-var" "$RUNNER_TEMP/paida2-direct-answer/embedding-cache"
+          mkdir -p "$RUNNER_TEMP/paida2-direct-answer/vespa-var"
           tar --zstd -xf "$path/vespa-index.tar.zst" -C "$RUNNER_TEMP/paida2-direct-answer/vespa-var"
           sudo chown -R 1000:1000 "$RUNNER_TEMP/paida2-direct-answer/vespa-var"
           docker run -d --name paida2-direct-answer-vespa --hostname vespa --privileged             --ulimit nofile=65535:65535 -p 8080:8080 -p 19071:19071             -v "$RUNNER_TEMP/paida2-direct-answer/vespa-var:/opt/vespa/var"             vespaengine/vespa:8.763.13
-          docker run -d --name paida2-direct-answer-e5 -p 8081:80             -v "$RUNNER_TEMP/paida2-direct-answer/embedding-cache:/data"             ghcr.io/huggingface/text-embeddings-inference:cpu-1.10             --model-id intfloat/multilingual-e5-small --max-client-batch-size 32
-          vespa_ok=0; e5_ok=0
           for attempt in $(seq 1 180); do
-            curl -fsS "$PAIDA_VESPA_URL/state/v1/health" >/dev/null && vespa_ok=1 || true
-            curl -fsS "$PAIDA_EMBEDDING_URL/health" >/dev/null && e5_ok=1 || true
-            [[ "$vespa_ok" == 1 && "$e5_ok" == 1 ]] && break
+            if curl -fsS "$PAIDA_VESPA_URL/state/v1/health" >/dev/null; then exit 0; fi
             sleep 10
           done
-          test "$vespa_ok" = 1 && test "$e5_ok" = 1
-
+          echo "Vespa did not become healthy." >&2
+          exit 1
       - name: Build Direct Answer evaluator
         run: |
           set -euo pipefail
@@ -146,8 +157,8 @@ jobs:
       - name: Run requested Direct Answer evaluation tracks
         env:
           EVALUATION_MODE: ${{ inputs.mode }}
-          SNAPSHOT_ID: ${{ steps.verify.outputs.id }}
-          EVALUATION_SCOPE: ${{ steps.verify.outputs.scope }}
+          SNAPSHOT_ID: ${{ steps.verify.outputs.id || 'not_applicable' }}
+          EVALUATION_SCOPE: ${{ steps.verify.outputs.scope || 'fixed_evidence_only' }}
         run: |
           set -euo pipefail
           mkdir -p report
@@ -170,7 +181,7 @@ jobs:
           PY
 
       - name: Upload Direct Answer reports
-        if: always() && steps.verify.outputs.id != ''
+        if: always() && hashFiles('report/direct-answer-metrics.json') != ''
         uses: actions/upload-artifact@v4
         with:
           name: paida2-direct-answer-report-${{ steps.verify.outputs.id }}-${{ github.run_id }}-${{ github.run_attempt }}
