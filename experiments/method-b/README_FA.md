@@ -20,9 +20,11 @@ python experiments/method-b/data_pipeline.py import-miracl --queries queries.tra
 
 برای PQuAD از snapshot رسمی JSON استفاده کنید:
 ```bash
-python experiments/method-b/data_pipeline.py import-pquad --input Dataset/Train.json --license "CC-BY-SA-4.0" --output data/pquad-train.jsonl
+python experiments/method-b/data_pipeline.py import-pquad --input Dataset/Train.json --split train --license "CC-BY-SA-4.0" --corpus-output data/pquad-corpus-train.jsonl --output data/pquad-train.jsonl
+python experiments/method-b/data_pipeline.py import-pquad --input Dataset/Validation.json --split validation --license "CC-BY-SA-4.0" --corpus-output data/pquad-corpus-validation.jsonl --output data/pquad-validation.jsonl
+python experiments/method-b/data_pipeline.py import-pquad --input Dataset/Test.json --split test --license "CC-BY-SA-4.0" --corpus-output data/pquad-corpus-test.jsonl --output data/pquad-test.jsonl
 ```
-پاسخ مثبت فقط وقتی پذیرفته می‌شود که متن پاسخ در passage موجود باشد؛ سؤال بدون پاسخ فقط وقتی منفی می‌شود که خود dataset آن را صریحاً unanswerable علامت زده باشد. نبودن answer field به‌تنهایی برچسب منفی نمی‌سازد.
+split رسمی هر بخش حفظ می‌شود و corpus هر split جداگانه صادر می‌شود؛ hard-negative mining باید روی corpus همان split انجام شود تا سندهای test به train نشت نکنند. پاسخ مثبت فقط وقتی پذیرفته می‌شود که متن پاسخ در passage موجود باشد؛ سؤال بدون پاسخ فقط وقتی منفی می‌شود که خود dataset آن را صریحاً unanswerable علامت زده باشد. نبودن answer field به‌تنهایی برچسب منفی نمی‌سازد.
 
 
 ## Hard negatives و داوری
