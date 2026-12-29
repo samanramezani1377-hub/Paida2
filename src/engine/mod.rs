@@ -619,7 +619,7 @@ pub async fn answer_from_hits_with_index(
         if pages.is_empty() {
             return None;
         }
-        let candidates = answer_candidate_texts(&pages);
+        let candidates = answer_candidate_texts(query, &pages);
         let fresh = candidates
             .iter()
             .filter(|text| !semantic.contains_key(*text))

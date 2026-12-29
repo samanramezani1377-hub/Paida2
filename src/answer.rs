@@ -142,16 +142,16 @@ pub fn should_try_answer(query: &str) -> bool {
 }
 
 /// Return unique answer-sized fragments for one batched E5 request.
-pub fn answer_candidate_texts(pages: &[AnswerPage]) -> Vec<String> {
+pub fn answer_candidate_texts(query: &str, pages: &[AnswerPage]) -> Vec<String> {
+    let q = meaningful_query_terms(query);
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for page in pages.iter().take(MAX_PAGES) {
         if !is_http_url(&page.url) {
             continue;
         }
-        for fragment in format!("{}\n{}", page.description, page.body)
-            .split(['.', '!', '?', '؟', '؛', '\n', '\r'])
-        {
+        let text = format!("{}\n{}", page.description, page.body);
+        for fragment in sentences(&text) {
             let sentence = normalize_space(fragment);
             let n = sentence.chars().count();
             if !(MIN_SENTENCE_CHARS..=MAX_SENTENCE_CHARS).contains(&n) {
@@ -159,6 +159,10 @@ pub fn answer_candidate_texts(pages: &[AnswerPage]) -> Vec<String> {
             }
             let terms = text_terms(&sentence);
             if terms.len() < MIN_SENTENCE_WORDS || is_navigation_text(&sentence) {
+                continue;
+            }
+            // Scoring drops sentences that share no query term, so never embed them.
+            if !q.iter().any(|t| terms.contains(t)) {
                 continue;
             }
             let key = terms.join(" ");
@@ -191,9 +195,8 @@ pub fn extract_direct_answer_scored(
         if !is_http_url(&page.url) {
             continue;
         }
-        for fragment in format!("{}\n{}", page.description, page.body)
-            .split(['.', '!', '?', '؟', '؛', '\n', '\r'])
-        {
+        let text = format!("{}\n{}", page.description, page.body);
+        for fragment in sentences(&text) {
             let sentence = normalize_space(fragment);
             let n = sentence.chars().count();
             if !(MIN_SENTENCE_CHARS..=MAX_SENTENCE_CHARS).contains(&n) {
@@ -281,6 +284,25 @@ fn text_terms(t: &str) -> Vec<String> {
         .filter(|v| !v.is_empty())
         .collect()
 }
+/// Split into sentences, keeping a '.' between two digits (decimals, versions).
+fn sentences(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut previous: Option<char> = None;
+    let mut chars = text.char_indices().peekable();
+    while let Some((index, c)) = chars.next() {
+        let decimal = c == '.'
+            && previous.is_some_and(char::is_numeric)
+            && chars.peek().is_some_and(|&(_, next)| next.is_numeric());
+        if matches!(c, '.' | '!' | '?' | '؟' | '؛' | '\n' | '\r') && !decimal {
+            out.push(&text[start..index]);
+            start = index + c.len_utf8();
+        }
+        previous = Some(c);
+    }
+    out.push(&text[start..]);
+    out
+}
 fn normalize_space(t: &str) -> String {
     t.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -353,7 +375,7 @@ mod tests {
             page("https://example.test/a", "پایتخت ژاپن توکیو است."),
             page("https://example.test/a", "پایتخت ژاپن توکیو است."),
         ];
-        assert_eq!(answer_candidate_texts(&p).len(), 1);
+        assert_eq!(answer_candidate_texts("پایتخت ژاپن چیست؟", &p).len(), 1);
     }
     #[test]
     fn candidate_texts_include_more_than_256_unique_sentences() {
@@ -361,12 +383,32 @@ mod tests {
             .map(|i| format!("این متن آزمایشی درباره موضوع شماره {i} شامل اطلاعات کامل و معتبر است"))
             .collect::<Vec<_>>()
             .join(". ");
-        let candidates = answer_candidate_texts(&[page("https://example.test/many", &body)]);
+        let candidates = answer_candidate_texts(
+            "اطلاعات معتبر ژاپن",
+            &[page("https://example.test/many", &body)],
+        );
         assert!(
             candidates.len() > 256,
             "only {} candidates returned",
             candidates.len()
         );
+    }
+
+    #[test]
+    fn keeps_decimal_numbers_in_one_sentence() {
+        assert_eq!(
+            sentences("نرخ ۳.۵ درصد است. پایان"),
+            ["نرخ ۳.۵ درصد است", " پایان"]
+        );
+    }
+
+    #[test]
+    fn sentences_without_query_terms_are_not_embedded() {
+        let p = [page(
+            "https://example.test/a",
+            "پایتخت ژاپن توکیو است. هوای امروز بسیار خوب و دلپذیر است.",
+        )];
+        assert_eq!(answer_candidate_texts("پایتخت ژاپن چیست؟", &p).len(), 1);
     }
 
     #[test]
