@@ -1,7 +1,7 @@
 import json,tempfile,unittest
 from pathlib import Path
 import numpy as np
-import data_pipeline as dp,train_eval as t
+import data_pipeline as dp,train_eval as t,prepare_public_data as prep
 class Tests(unittest.TestCase):
  def test_split(self):self.assertEqual(t.split_for("q",7),t.split_for("q",7))
  def test_features(self):
@@ -46,6 +46,30 @@ class Tests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    p=Path(d)/"x";p.write_text(json.dumps({"query_id":"q","query":"q","candidates":[{"doc_id":"d","text":"t","label":1,"label_source":"human","evidence_spans":[]}]}),encoding="utf-8")
    with self.assertRaises(ValueError):t.load(p)
+ def test_miracl_data_stage_checkpoint_reuse(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d)
+   fake={"train":[{"query_id":"q1","query":"پرسش","positive_passages":[{"docid":"p1","title":"عنوان","text":"مثبت"}],"negative_passages":[{"docid":"n1","title":"عنوان","text":"منفی"}]}],
+         "dev":[{"query_id":"q2","query":"پرسش دوم","positive_passages":[{"docid":"p2","title":"عنوان","text":"مثبت دوم"}],"negative_passages":[{"docid":"n2","title":"عنوان","text":"منفی دوم"}]}]}
+   from unittest.mock import patch
+   with patch.object(prep,"load_dataset",return_value=fake) as loader:
+    rows,counts=prep.miracl_rows(root)
+    self.assertEqual(len(rows),2);self.assertEqual(counts["train"]["explicit_negative_pairs"],1)
+    self.assertTrue((root/"parts/miracl-fa-train.complete").is_file())
+    loader.assert_called_once()
+   with patch.object(prep,"load_dataset",side_effect=AssertionError("complete stages must be reused")):
+    again,_=prep.miracl_rows(root)
+   self.assertEqual(len(again),2)
+ def test_pquad_completed_stage_files_are_reused(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d);(root/"raw/pquad").mkdir(parents=True);(root/"parts").mkdir()
+   for split,filename in prep.PQUAD_FILES.items():
+    (root/"raw/pquad"/filename).write_text("snapshot",encoding="utf-8")
+    row={"query_id":"pquad-"+split,"query":"پرسش","split":split,"source":{"dataset":"PQuAD"},"candidates":[{"doc_id":"d-"+split,"text":"متن","label":1,"label_source":"gold"}]}
+    dp.write_jsonl(root/"parts"/f"pquad-{split}.jsonl",[row])
+   with patch.object(prep,"download",side_effect=AssertionError("raw snapshots must be reused")):
+    rows,hashes=prep.pquad_rows(root)
+   self.assertEqual(len(rows),3);self.assertEqual(set(hashes),{"train","validation","test"})
  def test_atomic_checkpoint_round_trip(self):
   with tempfile.TemporaryDirectory() as d:
    path=Path(d)/"checkpoint.joblib"
