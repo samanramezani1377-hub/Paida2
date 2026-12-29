@@ -29,7 +29,9 @@ def import_miracl(a):
  for qid,q in qs.items():
   candidates=[{"doc_id":d,"text":docs[d],"label":1,"label_source":"gold","evidence_spans":[]} for d in sorted(rel[qid]) if d in docs]
   # split omitted intentionally; trainer assigns stable query-level split.
-  row={"query_id":qid,"query":q,"source":{"dataset":"MIRACL","dataset_version":a.version,"license":a.license,"source_url":a.source_url},"candidates":candidates}\n  if a.split:row["split"]=a.split\n  rows.append(row)
+  row={"query_id":qid,"query":q,"source":{"dataset":"MIRACL","dataset_version":a.version,"license":a.license,"source_url":a.source_url},"candidates":candidates}
+  if a.split:row["split"]=a.split
+  rows.append(row)
  write_jsonl(a.output,rows)
  print(json.dumps({"queries":len(rows),"positive_pairs":sum(len(x["candidates"]) for x in rows),"policy":"Unjudged documents are not negatives."},ensure_ascii=False))
 def import_pquad(a):
