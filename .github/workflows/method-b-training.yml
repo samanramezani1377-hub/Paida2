@@ -102,13 +102,18 @@ jobs:
           TARGET_PRECISION: ${{ inputs.target_precision }}
         run: |
           set -euo pipefail
-          CHECKPOINT_ARGS=()
-          if [[ -n "$METHOD_B_CHECKPOINT_IN" ]]; then CHECKPOINT_ARGS+=(--checkpoint-in "$METHOD_B_CHECKPOINT_IN"); fi
-          python experiments/method-b/train_eval.py \
-            --dataset "$DATASET_PATH" --embedding-url "$PAIDA_EMBEDDING_URL" \
-            --checkpoint-out artifacts/method-b-checkpoint.joblib --report-dir report \
-            --epochs "$EPOCHS" --seed "$SEED" --target-precision "$TARGET_PRECISION" \
-            "${CHECKPOINT_ARGS[@]}" | tee report/console.json
+          if [[ -n "$METHOD_B_CHECKPOINT_IN" ]]; then
+            python experiments/method-b/train_eval.py \
+              --dataset "$DATASET_PATH" --embedding-url "$PAIDA_EMBEDDING_URL" \
+              --checkpoint-in "$METHOD_B_CHECKPOINT_IN" \
+              --checkpoint-out artifacts/method-b-checkpoint.joblib --report-dir report \
+              --epochs "$EPOCHS" --seed "$SEED" --target-precision "$TARGET_PRECISION" | tee report/console.json
+          else
+            python experiments/method-b/train_eval.py \
+              --dataset "$DATASET_PATH" --embedding-url "$PAIDA_EMBEDDING_URL" \
+              --checkpoint-out artifacts/method-b-checkpoint.joblib --report-dir report \
+              --epochs "$EPOCHS" --seed "$SEED" --target-precision "$TARGET_PRECISION" | tee report/console.json
+          fi
       - name: Upload resumable checkpoint
         if: success()
         uses: actions/upload-artifact@v4
