@@ -5,6 +5,20 @@ import numpy as np
 import data_pipeline as dp,train_eval as t,prepare_public_data as prep
 class Tests(unittest.TestCase):
  def test_split(self):self.assertEqual(t.split_for("q",7),t.split_for("q",7))
+ def test_evaluation_only_embedding_skips_all_training_pairs(self):
+  train=[({"query_id":"tr","query":"train"},{"doc_id":"trd","text":"train passage","label":1})]
+  validation=[({"query_id":"va","query":"validation"},{"doc_id":"vad","text":"validation passage","label":1})]
+  test=[({"query_id":"te","query":"test"},{"doc_id":"ted","text":"test passage","label":0})]
+  pairs={"train":train,"validation":validation,"test":test}
+  selected=t.embedding_pairs(pairs,[],True)
+  self.assertEqual(selected,validation+test)
+  self.assertFalse(any(q["query_id"]=="tr" for q,c in selected))
+ def test_training_embedding_still_includes_training_pairs(self):
+  train=[({"query_id":"tr","query":"train"},{"doc_id":"trd","text":"train passage","label":1})]
+  validation=[({"query_id":"va","query":"validation"},{"doc_id":"vad","text":"validation passage","label":1})]
+  test=[({"query_id":"te","query":"test"},{"doc_id":"ted","text":"test passage","label":0})]
+  pairs={"train":train,"validation":validation,"test":test}
+  self.assertEqual(t.embedding_pairs(pairs,train,False),train+validation+test)
  def test_features(self):
   q={"query_id":"q","query":"q"};c={"doc_id":"d","text":"p","label":1}
   x,y,_=t.features([(q,c)],{"query: q":[.1]*384,"passage: p":[.2]*384})
