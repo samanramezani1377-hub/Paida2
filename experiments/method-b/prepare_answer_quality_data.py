@@ -88,7 +88,7 @@ def build(output, seed):
                     overlap = len(query_terms & set(norm(passage).split()))
                     distractors.append((overlap, passage, other["doc_id"]))
             rng.shuffle(distractors)
-            distractors.sort(key=lambda value: value[0], reverse=True)
+            # Near-miss negatives come from the same source context; external distractors are kept low-overlap to reduce accidental answer leakage.\n            distractors.sort(key=lambda value: (value[0], rng.random()))
             desired = rng.randint(5, 13)
             for _, passage, doc_id in distractors:
                 if len(candidates) >= desired:
