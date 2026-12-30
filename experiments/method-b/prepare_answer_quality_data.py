@@ -40,7 +40,7 @@ def chunks(context):
 
 def contains_answer(text, answer):
     a, t = norm(answer), norm(text)
-    return bool(a and len(a) >= 2 and (" " + a + " ") in (" " + t + " "))
+    return bool(a and (" " + a + " ") in (" " + t + " "))
 
 def stable_id(*parts):
     return hashlib.sha256("|".join(map(str, parts)).encode("utf-8")).hexdigest()[:20]
