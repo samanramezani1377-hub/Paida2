@@ -21,6 +21,8 @@ def split_sentences(text):
 
 def chunks(context):
     sentences = split_sentences(context)
+    if len(sentences) < 2 and 25 <= len(context) <= 650:
+        sentences = [context]
     values = []
     for size in (2, 3):
         for start in range(0, len(sentences), size):
