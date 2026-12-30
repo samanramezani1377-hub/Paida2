@@ -240,7 +240,7 @@ jobs:
               if digest!="1bff81ec52852601cbfb8bbfc7ba43847d40a054f569f53937545bd25867ecf2":
                   raise SystemExit("Checkpoint has no persisted Method B threshold; retrain Method B before evaluating this checkpoint.")
               value=0.6051267385482788
-              print("::warning::Using the recorded validation threshold for the exact legacy checkpoint.", flush=True)
+              print("::warning::Using the recorded validation threshold for the exact legacy checkpoint.", file=sys.stderr, flush=True)
           value=float(value)
           if not 0.0 <= value <= 1.000001:
               raise SystemExit("Invalid Method B deployment threshold")
