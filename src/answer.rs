@@ -225,7 +225,7 @@ pub fn extract_direct_answer_scored(
                 continue;
             }
             if let Some(threshold) = method_b_threshold {
-                if method_b_probability.unwrap_or(0.0) < threshold || matched < 2 {
+                if method_b_probability.unwrap_or(0.0) < threshold {
                     continue;
                 }
             } else {
