@@ -283,12 +283,20 @@ jobs:
           compression-level: 6
           retention-days: 90
 
+      - name: Stop temporary inference services
+        if: always()
+        run: |
+          docker rm -f paida2-direct-answer-e5 paida2-direct-answer-vespa >/dev/null 2>&1 || true
+          if [[ -f "$RUNNER_TEMP/paida2-method-b-proxy.pid" ]]; then kill "$(cat "$RUNNER_TEMP/paida2-method-b-proxy.pid")" 2>/dev/null || true; fi
+
   compare:
     name: Compare baseline and Method B reports
     if: always()
     needs: evaluate
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout Paida2
+        uses: actions/checkout@v4
       - name: Download both evaluation reports
         env:
           GH_TOKEN: ${{ github.token }}
@@ -305,8 +313,3 @@ jobs:
           path: comparison/output/
           if-no-files-found: error
           retention-days: 90
-      - name: Stop temporary inference services
-        if: always()
-        run: |
-          docker rm -f paida2-direct-answer-e5 paida2-direct-answer-vespa >/dev/null 2>&1 || true
-          if [[ -f "$RUNNER_TEMP/paida2-method-b-proxy.pid" ]]; then kill "$(cat "$RUNNER_TEMP/paida2-method-b-proxy.pid")" 2>/dev/null || true; fi
