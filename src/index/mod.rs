@@ -19,6 +19,7 @@ use crate::{
 
 const EMBEDDING_DIMENSION: usize = 384;
 const MAX_EMBED_BATCH: usize = 32;
+const MAX_ANSWER_EMBED_BATCH: usize = 64;
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct SearchHit {
@@ -653,7 +654,7 @@ impl SearchIndex {
         let mut inputs = Vec::with_capacity(candidates.len() + 1);
         inputs.push(format!("query: {}", query.trim()));
         inputs.extend(candidates.iter().map(|text| format!("passage: {text}")));
-        let vectors = self.embed_batch(&inputs, "", false).await?;
+        let vectors = self.embed_batch_with_limit(&inputs, "", false, MAX_ANSWER_EMBED_BATCH).await?;
         let query_vector = vectors
             .first()
             .context("embedding service returned no query vector")?;
@@ -701,6 +702,17 @@ impl SearchIndex {
         prefix: &str,
         background_work: bool,
     ) -> Result<Vec<Vec<f32>>> {
+        self.embed_batch_with_limit(inputs, prefix, background_work, MAX_EMBED_BATCH)
+            .await
+    }
+
+    async fn embed_batch_with_limit(
+        &self,
+        inputs: &[String],
+        prefix: &str,
+        background_work: bool,
+        batch_limit: usize,
+    ) -> Result<Vec<Vec<f32>>> {
         if inputs.is_empty() {
             return Ok(Vec::new());
         }
@@ -715,7 +727,7 @@ impl SearchIndex {
             })
             .collect::<Vec<_>>();
         let mut vectors = Vec::with_capacity(normalized.len());
-        for batch in normalized.chunks(MAX_EMBED_BATCH) {
+        for batch in normalized.chunks(batch_limit) {
             // Background work owns the TEI admission slot for one batch only.
             // Interactive work waits only for that in-flight batch, never for queued
             // or future index batches; search requests can still run concurrently.
