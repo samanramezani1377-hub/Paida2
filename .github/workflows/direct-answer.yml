@@ -229,6 +229,11 @@ jobs:
           done
           echo "Vespa did not become healthy." >&2
           exit 1
+      - name: Validate Method B scorer and comparison helper syntax
+        run: |
+          set -euo pipefail
+          python3 -m py_compile experiments/method-b/direct_answer_proxy.py tools/compare_direct_answer_reports.py
+
       - name: Build Direct Answer evaluator
         run: |
           set -euo pipefail
