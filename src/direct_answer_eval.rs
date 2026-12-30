@@ -5,7 +5,7 @@ use std::{collections::HashMap, path::Path, sync::Arc, time::Instant};
 
 use crate::{
     answer::{AnswerPage, DirectAnswer, answer_candidate_texts, extract_direct_answer_scored},
-    engine::answer_from_hits_with_index,
+    engine::{answer_candidate_diagnostics, answer_from_hits_with_index},
     index::SearchIndex,
     scheduler::ResourceGovernor,
 };
@@ -56,6 +56,9 @@ struct CaseResult {
     correct: bool,
     answer: Option<String>,
     sources: Vec<String>,
+    retrieved_hits: usize,
+    selected_pages: usize,
+    candidate_sentences: usize,
     latency_ms: u128,
 }
 
@@ -74,6 +77,10 @@ struct TrackReport {
     abstention_precision: f64,
     false_answer_rate: f64,
     mean_latency_ms: f64,
+    retrieved_hits_total: usize,
+    selected_pages_total: usize,
+    candidate_sentences_total: usize,
+    zero_candidate_cases: usize,
     results: Vec<CaseResult>,
 }
 
@@ -152,7 +159,14 @@ async fn evaluate_fixed(embedding_url: &str, cases: &[DirectAnswerCase]) -> Resu
             .zip(scores)
             .collect::<HashMap<_, _>>();
         let answer = extract_direct_answer_scored(&case.query, &pages, &semantic);
-        results.push(make_result(case, answer, started.elapsed().as_millis()));
+        results.push(make_result(
+            case,
+            answer,
+            pages.len(),
+            pages.len(),
+            candidates.len(),
+            started.elapsed().as_millis(),
+        ));
     }
     Ok(summarize("fixed_input", results))
 }
@@ -235,8 +249,18 @@ async fn evaluate_e2e(index: &SearchIndex, cases: &[DirectAnswerCase]) -> Result
             .search(&case.query, 0, 20)
             .await
             .with_context(|| format!("Vespa search failed for case {}", case.id))?;
+        let (selected_pages, candidate_sentences) =
+            answer_candidate_diagnostics(&case.query, &hits);
+        let retrieved_hits = hits.len();
         let answer = answer_from_hits_with_index(index, &case.query, &hits).await;
-        results.push(make_result(case, answer, started.elapsed().as_millis()));
+        results.push(make_result(
+            case,
+            answer,
+            retrieved_hits,
+            selected_pages,
+            candidate_sentences,
+            started.elapsed().as_millis(),
+        ));
     }
     Ok(summarize("end_to_end", results))
 }
@@ -244,6 +268,9 @@ async fn evaluate_e2e(index: &SearchIndex, cases: &[DirectAnswerCase]) -> Result
 fn make_result(
     case: &DirectAnswerCase,
     answer: Option<DirectAnswer>,
+    retrieved_hits: usize,
+    selected_pages: usize,
+    candidate_sentences: usize,
     latency_ms: u128,
 ) -> CaseResult {
     let predicted = answer.is_some();
@@ -273,6 +300,9 @@ fn make_result(
         sources: answer
             .map(|value| value.sources.into_iter().map(|source| source.url).collect())
             .unwrap_or_default(),
+        retrieved_hits,
+        selected_pages,
+        candidate_sentences,
         latency_ms,
     }
 }
@@ -352,6 +382,10 @@ fn summarize(track: &'static str, results: Vec<CaseResult>) -> TrackReport {
         abstention_precision: ratio(correct_abstentions, correct_abstentions + false_answers),
         false_answer_rate: ratio(false_answers, cases.saturating_sub(answerable_cases)),
         mean_latency_ms,
+        retrieved_hits_total: results.iter().map(|row| row.retrieved_hits).sum(),
+        selected_pages_total: results.iter().map(|row| row.selected_pages).sum(),
+        candidate_sentences_total: results.iter().map(|row| row.candidate_sentences).sum(),
+        zero_candidate_cases: results.iter().filter(|row| row.candidate_sentences == 0).count(),
         results,
     }
 }
