@@ -21,10 +21,10 @@ def _doc_id(text):
 
 
 def convert_triplet_rows(rows, max_triplets=DEFAULT_MAX_TRIPLETS):
-    """Convert a bounded stream of triplet rows; each row becomes one training query."""
+    """Group a bounded stream of triplets by shared query ID."""
     if max_triplets < 1:
         raise ValueError("max_triplets must be positive")
-    result = []
+    grouped = {}
     for index, item in enumerate(rows):
         if index >= max_triplets:
             break
@@ -34,31 +34,46 @@ def convert_triplet_rows(rows, max_triplets=DEFAULT_MAX_TRIPLETS):
         negative = str(item.get("neg", "")).strip()
         if not shared_id or not query or not positive or not negative:
             raise ValueError("FineWeb2-IR triplet is missing shared_id/query/pos/neg")
-        pos_id, neg_id = _doc_id(positive), _doc_id(negative)
-        if pos_id == neg_id:
-            raise ValueError("FineWeb2-IR positive and negative texts are identical")
-        result.append({
-            "query_id": f"fineweb2-ir-fa-{shared_id}-{index}",
-            "query": query,
-            "split": "train",
-            "source": {
-                "dataset": "FineWeb2-IR",
-                "dataset_config": DATASET_CONFIG,
-                "dataset_revision": DATASET_REVISION,
-                "shared_id": shared_id,
-                "license": "upstream FineWeb2/Common Crawl terms; see dataset card",
-                "source_url": SOURCE_URL,
-                "label_type": "synthetic_triplet",
-            },
-            "candidates": [
-                {"doc_id": pos_id, "text": positive, "label": 1,
-                 "label_source": "synthetic", "evidence_spans": []},
-                {"doc_id": neg_id, "text": negative, "label": 0,
-                 "label_source": "synthetic", "evidence_spans": []},
-            ],
-        })
+        row = grouped.get(shared_id)
+        if row is None:
+            row = {
+                "query_id": f"fineweb2-ir-fa-{shared_id}",
+                "query": query,
+                "split": "train",
+                "source": {
+                    "dataset": "FineWeb2-IR",
+                    "dataset_config": DATASET_CONFIG,
+                    "dataset_revision": DATASET_REVISION,
+                    "shared_id": shared_id,
+                    "license": "upstream FineWeb2/Common Crawl terms; see dataset card",
+                    "source_url": SOURCE_URL,
+                    "label_type": "synthetic_triplet",
+                },
+                "candidates": [],
+            }
+            grouped[shared_id] = row
+        elif row["query"] != query:
+            raise ValueError("one shared_id maps to multiple query strings")
+        by_doc = {candidate["doc_id"]: candidate for candidate in row["candidates"]}
+        for text, label in ((positive, 1), (negative, 0)):
+            doc_id = _doc_id(text)
+            existing = by_doc.get(doc_id)
+            if existing is not None:
+                if existing["label"] != label:
+                    raise ValueError("same document appears as both positive and negative")
+                continue
+            candidate = {
+                "doc_id": doc_id, "text": text, "label": label,
+                "label_source": "synthetic", "evidence_spans": [],
+            }
+            row["candidates"].append(candidate)
+            by_doc[doc_id] = candidate
+    result = list(grouped.values())
     if not result:
         raise ValueError("FineWeb2-IR stream produced no usable triplets")
+    if any(not any(c["label"] == 1 for c in row["candidates"])
+           or not any(c["label"] == 0 for c in row["candidates"]) for row in result):
+        raise ValueError("each imported query must have a positive and a negative")
     return result
 
 
@@ -118,7 +133,7 @@ def main():
         "base_sha256": base_sha,
         "max_triplets": args.max_triplets,
         "fineweb2_triplets_imported": len(fineweb_rows),
-        "fineweb2_queries_in_rows": len(fineweb_rows),
+        "fineweb2_unique_queries_imported": len(fineweb_rows),
         "fineweb2_positive_pairs": sum(c["label"] == 1 for q in fineweb_rows for c in q["candidates"]),
         "fineweb2_synthetic_negative_pairs": sum(c["label"] == 0 for q in fineweb_rows for c in q["candidates"]),
         "fineweb2_split": "train_only",
