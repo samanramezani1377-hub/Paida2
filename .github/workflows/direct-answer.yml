@@ -133,6 +133,14 @@ jobs:
           echo "E5 embedding service did not become healthy." >&2
           exit 1
 
+      - name: Cache Python packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-direct-answer-pip-${{ hashFiles('experiments/method-b/direct_answer_proxy.py') }}
+          restore-keys: |
+            ${{ runner.os }}-direct-answer-pip-
+
       - name: Install shared inference dependencies
         run: |
           set -euo pipefail
@@ -237,6 +245,11 @@ jobs:
           set -euo pipefail
           python3 -m py_compile experiments/method-b/direct_answer_proxy.py tools/compare_direct_answer_reports.py
 
+      - name: Cache Rust build dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: direct-answer-evaluator-1-94
+
       - name: Build Direct Answer evaluator
         run: |
           set -euo pipefail
@@ -291,7 +304,7 @@ jobs:
                 "answer_generation":"extractive; production Rust implementation; no LLM"}
           json.dump({"metadata":meta,"tracks":raw},open(sys.argv[2],"w",encoding="utf-8"),ensure_ascii=False,indent=2)
           with open(sys.argv[2].replace("direct-answer-metrics.json","direct-answer-summary.md"),"w",encoding="utf-8") as f:
-            f.write("# Direct Answer Evaluation\\n\\n")
+            f.write("# Direct Answer Evaluation\n\n")
             f.write(f"- Snapshot: `{sys.argv[3]}`\\n- Scope: `{sys.argv[4]}`\\n- Mode: `{sys.argv[5]}`\\n")
             for name,track in raw.items():
               f.write(f"\\n## {name}\\n\\n")
