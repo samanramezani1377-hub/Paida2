@@ -54,6 +54,12 @@ def embed(texts,url,cache,on_batch=None):
   if on_batch:on_batch(min(i//32+1,batches),batches)
   if STOP_REQUESTED:raise PauseTraining()
 
+def embedding_pairs(pairs,train_pairs,evaluate_only):
+ # A restored classifier needs only validation/test features for evaluation.
+ # Training pairs are embedded only when the classifier will actually be fitted.
+ if evaluate_only:return pairs["validation"]+pairs["test"]
+ return train_pairs+pairs["validation"]+pairs["test"]
+
 def features(pairs,cache):
  X=np.empty((len(pairs),4*DIM+1),dtype=np.float32);y=np.empty(len(pairs),dtype=np.int64);meta=[]
  for i,(q,c) in enumerate(pairs):
@@ -216,7 +222,11 @@ def main():
  def checkpoint(phase,status):
   atomic_checkpoint(a.checkpoint_out,state(phase,status))
  checkpoint("embedding","running")
- allp=(pairs["train"] if a.evaluate_only else train)+pairs["validation"]+pairs["test"]
+ if a.evaluate_only and train:
+  raise AssertionError("evaluation-only mode must never prepare classifier training pairs")
+ allp=embedding_pairs(pairs,train,a.evaluate_only)
+ print("Execution mode: EVALUATION ONLY (checkpoint inference; classifier fitting disabled)" if a.evaluate_only else "Execution mode: TRAINING/RESUME (classifier fitting enabled)",flush=True)
+ print(f"Embedding pairs selected: {len(allp)}; classifier training pairs selected: {len(train)}",flush=True)
  def on_batch(index,total):
   if index%a.checkpoint_every_batches==0 or index==total:checkpoint("embedding","running")
   if budget_expired():
