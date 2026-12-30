@@ -125,6 +125,14 @@ class Tests(unittest.TestCase):
   state={"phase":"complete","fitted":True,"data_sha256":"wrong-hash","fingerprints":old_fp}
   with self.assertRaisesRegex(ValueError,"provenance"):
    t.validate_legacy_evaluation_checkpoint(state,"actual-hash",old_fp,t.query_fingerprints(legacy,True),t.query_fingerprints(legacy,True))
+ def test_evaluation_only_never_writes_or_replaces_checkpoint(self):
+  calls=[]
+  t.maybe_checkpoint(True,lambda phase,status:calls.append((phase,status)),"complete","complete")
+  self.assertEqual(calls,[])
+ def test_training_mode_still_writes_checkpoints(self):
+  calls=[]
+  t.maybe_checkpoint(False,lambda phase,status:calls.append((phase,status)),"training","running")
+  self.assertEqual(calls,[("training","running")])
  def test_atomic_checkpoint_round_trip(self):
   with tempfile.TemporaryDirectory() as d:
    path=Path(d)/"checkpoint.joblib"
