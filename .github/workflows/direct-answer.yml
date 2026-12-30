@@ -28,11 +28,7 @@ concurrency:
 
 jobs:
   evaluate:
-    name: Direct Answer evaluation (${{ matrix.model }})
-    strategy:
-      fail-fast: false
-      matrix:
-        model: [baseline-e5, method-b]
+    name: Prepare once and evaluate E5 + Method B in parallel
     runs-on: ubuntu-latest
     timeout-minutes: 350
     env:
@@ -137,14 +133,12 @@ jobs:
           echo "E5 embedding service did not become healthy." >&2
           exit 1
 
-      - name: Install Method B checkpoint validation dependencies
-        if: matrix.model == 'method-b'
+      - name: Install shared inference dependencies
         run: |
           set -euo pipefail
           python -m pip install --disable-pip-version-check numpy scikit-learn joblib requests
 
       - name: Restore latest valid Method B checkpoint
-        if: matrix.model == 'method-b'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -204,7 +198,6 @@ jobs:
           echo "METHOD_B_CHECKPOINT=$selected" >> "$GITHUB_ENV"
 
       - name: Start Method B scorer proxy
-        if: matrix.model == 'method-b'
         run: |
           set -euo pipefail
           python experiments/method-b/direct_answer_proxy.py \
@@ -251,54 +244,86 @@ jobs:
           rustup default 1.94.0
           cargo build --release --locked --bin paida
 
-      - name: Run unchanged Direct Answer evaluation tracks
+      - name: Run unchanged Direct Answer evaluations concurrently
         env:
-          MODEL_VARIANT: ${{ matrix.model }}
           EVALUATION_MODE: ${{ inputs.mode }}
           SNAPSHOT_ID: ${{ steps.verify.outputs.id || 'not_applicable' }}
           EVALUATION_SCOPE: ${{ steps.verify.outputs.scope || 'fixed_evidence_only' }}
         run: |
           set -euo pipefail
-          mkdir -p report
-          : "${METHOD_B_SOURCE_RUN_ID:=}"
-          : "${METHOD_B_SOURCE_RUN_ATTEMPT:=}"
-          : "${METHOD_B_CHECKPOINT_SHA256:=}"
-          target/release/paida direct-answer-eval             --dataset queries/direct-answer.jsonl             --mode "$EVALUATION_MODE"             --vespa-url "$PAIDA_VESPA_URL"             --embedding-url "$PAIDA_EMBEDDING_URL"             --data-dir "$RUNNER_TEMP/paida2-direct-answer"             --output report/direct-answer-metrics.json             | tee report/direct-answer-console.json
-          DATASET_SHA256=$(sha256sum queries/direct-answer.jsonl | cut -c1-64)
-          python3 - "$SNAPSHOT_ID" "$EVALUATION_SCOPE" "$EVALUATION_MODE" "$MODEL_VARIANT" "$METHOD_B_SOURCE_RUN_ID" "$METHOD_B_SOURCE_RUN_ATTEMPT" "$METHOD_B_CHECKPOINT_SHA256" "$DATASET_SHA256" <<'PY'
-          import json,sys
-          p="report/direct-answer-metrics.json"
-          data=json.load(open(p,encoding="utf-8"))
-          meta={"snapshot_id":sys.argv[1],"evaluation_scope":sys.argv[2],"mode":sys.argv[3],
-                "evaluation_model":sys.argv[4],
-                "embedding_model":"intfloat/multilingual-e5-small",
-                "method_b_source_run_id":sys.argv[5] or None,
-                "method_b_source_run_attempt":sys.argv[6] or None,
-                "method_b_checkpoint_sha256":sys.argv[7] or None,
-                "method_b_checkpoint_phase":__import__("os").environ.get("METHOD_B_CHECKPOINT_PHASE"),
-                "method_b_completed_epochs":__import__("os").environ.get("METHOD_B_COMPLETED_EPOCHS"),
-                "dataset_sha256":sys.argv[8],
-                "score_backend":"E5 cosine" if sys.argv[4]=="baseline-e5" else "Method B probability mapped to existing Direct Answer score scale",
-                "answer_generation":"extractive; production Rust implementation; no LLM"}
-          json.dump({"metadata":meta,"tracks":data},open(p,"w",encoding="utf-8"),ensure_ascii=False,indent=2)
-          with open("report/direct-answer-summary.md","w",encoding="utf-8") as f:
-            f.write("# Direct Answer Evaluation\n\n")
-            f.write(f"- Snapshot: `{sys.argv[1]}`\n- Scope: `{sys.argv[2]}`\n- Mode: `{sys.argv[3]}`\n")
-            for name,track in data.items():
-              f.write(f"\n## {name}\n\n")
-              for key in ("cases","answer_coverage","answer_accuracy","abstention_precision","false_answer_rate","mean_latency_ms"):
-                f.write(f"- {key}: {track.get(key)}\n")
-          PY
+          mkdir -p report/baseline-e5 report/method-b
 
-      - name: Upload Direct Answer reports
-        if: always() && hashFiles('report/direct-answer-metrics.json') != ''
+          run_track() {
+            local model="$1"
+            local embedding_url="$2"
+            local output_dir="report/$model"
+            local source_run="${METHOD_B_SOURCE_RUN_ID:-}"
+            local source_attempt="${METHOD_B_SOURCE_RUN_ATTEMPT:-}"
+            local checkpoint_sha="${METHOD_B_CHECKPOINT_SHA256:-}"
+            local checkpoint_phase="${METHOD_B_CHECKPOINT_PHASE:-}"
+            local completed_epochs="${METHOD_B_COMPLETED_EPOCHS:-}"
+
+            target/release/paida direct-answer-eval \
+              --dataset queries/direct-answer.jsonl \
+              --mode "$EVALUATION_MODE" \
+              --vespa-url "$PAIDA_VESPA_URL" \
+              --embedding-url "$embedding_url" \
+              --data-dir "$RUNNER_TEMP/paida2-direct-answer" \
+              --output "$output_dir/direct-answer-console.json" \
+              > "$output_dir/evaluator-stdout.log" 2>&1
+
+            DATASET_SHA256=$(sha256sum queries/direct-answer.jsonl | cut -c1-64)
+            python3 - "$output_dir/direct-answer-console.json" "$output_dir/direct-answer-metrics.json" \
+              "$SNAPSHOT_ID" "$EVALUATION_SCOPE" "$EVALUATION_MODE" "$model" \
+              "$source_run" "$source_attempt" "$checkpoint_sha" "$checkpoint_phase" "$completed_epochs" "$DATASET_SHA256" <<'PY'
+          import json,sys
+          raw=json.load(open(sys.argv[1],encoding="utf-8"))
+          meta={"snapshot_id":sys.argv[3],"evaluation_scope":sys.argv[4],"mode":sys.argv[5],
+                "evaluation_model":sys.argv[6],
+                "embedding_model":"intfloat/multilingual-e5-small",
+                "method_b_source_run_id":sys.argv[7] or None,
+                "method_b_source_run_attempt":sys.argv[8] or None,
+                "method_b_checkpoint_sha256":sys.argv[9] or None,
+                "method_b_checkpoint_phase":sys.argv[10] or None,
+                "method_b_completed_epochs":sys.argv[11] or None,
+                "dataset_sha256":sys.argv[12],
+                "score_backend":"E5 cosine" if sys.argv[6]=="baseline-e5" else "Method B probability mapped to existing Direct Answer score scale",
+                "answer_generation":"extractive; production Rust implementation; no LLM"}
+          json.dump({"metadata":meta,"tracks":raw},open(sys.argv[2],"w",encoding="utf-8"),ensure_ascii=False,indent=2)
+          with open(sys.argv[2].replace("direct-answer-metrics.json","direct-answer-summary.md"),"w",encoding="utf-8") as f:
+            f.write("# Direct Answer Evaluation\\n\\n")
+            f.write(f"- Snapshot: `{sys.argv[3]}`\\n- Scope: `{sys.argv[4]}`\\n- Mode: `{sys.argv[5]}`\\n")
+            for name,track in raw.items():
+              f.write(f"\\n## {name}\\n\\n")
+              for key in ("cases","answer_coverage","answer_accuracy","abstention_precision","false_answer_rate","mean_latency_ms"):
+                f.write(f"- {key}: {track.get(key)}\\n")
+          PY
+          }
+
+          set +e
+          run_track baseline-e5 "$PAIDA_EMBEDDING_URL" &
+          baseline_pid=$!
+          run_track method-b http://127.0.0.1:8082 &
+          method_b_pid=$!
+          wait "$baseline_pid"; baseline_status=$?
+          wait "$method_b_pid"; method_b_status=$?
+          set -e
+
+          echo "Baseline E5 exit code: $baseline_status"
+          echo "Method B exit code: $method_b_status"
+          if [[ "$baseline_status" -ne 0 || "$method_b_status" -ne 0 ]]; then
+            echo "One or both evaluation tracks failed; preserving any report that was produced." >&2
+            exit 1
+          fi
+
+      - name: Upload both Direct Answer reports
+        if: always() && hashFiles('report/**/direct-answer-metrics.json') != ''
         uses: actions/upload-artifact@v4
         with:
-          name: paida2-direct-answer-report-${{ matrix.model }}-${{ steps.verify.outputs.id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: paida2-direct-answer-reports-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            report/direct-answer-metrics.json
-            report/direct-answer-summary.md
-            report/direct-answer-console.json
+            report/baseline-e5/
+            report/method-b/
           if-no-files-found: warn
           compression-level: 6
           retention-days: 90
@@ -323,7 +348,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p comparison/input comparison/output
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern "paida2-direct-answer-report-*" --dir comparison/input || true
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern "paida2-direct-answer-reports-*" --dir comparison/input || true
           python3 tools/compare_direct_answer_reports.py --reports comparison/input --output comparison/output
       - name: Upload side-by-side comparison
         if: always() && hashFiles('comparison/output/direct-answer-comparison.json') != ''
