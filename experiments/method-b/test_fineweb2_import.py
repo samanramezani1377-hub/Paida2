@@ -8,25 +8,34 @@ from train_eval import load
 
 
 class FineWeb2ImportTests(unittest.TestCase):
-    def test_converts_triplets_as_synthetic_training_only(self):
+    def test_groups_triplets_by_shared_query(self):
         rows = convert_triplet_rows([
             {"shared_id": 7, "query": "پایتخت ایران", "pos": "تهران پایتخت ایران است", "neg": "اصفهان شهری تاریخی است"},
             {"shared_id": 7, "query": "پایتخت ایران", "pos": "تهران پایتخت ایران است", "neg": "شیراز شهری تاریخی است"},
             {"shared_id": 8, "query": "آب و هوا", "pos": "پیش‌بینی هوا", "neg": "دستور پخت غذا"},
-        ], max_triplets=2)
+        ], max_triplets=3)
         self.assertEqual(len(rows), 2)
-        self.assertTrue(all(row["split"] == "train" for row in rows))
-        self.assertEqual(rows[0]["query_id"], "fineweb2-ir-fa-7-0")
+        self.assertEqual(rows[0]["query_id"], "fineweb2-ir-fa-7")
+        self.assertEqual(rows[0]["split"], "train")
         self.assertEqual({c["label_source"] for c in rows[0]["candidates"]}, {"synthetic"})
-        self.assertEqual([c["label"] for c in rows[0]["candidates"]], [1, 0])
+        self.assertEqual(sum(c["label"] == 1 for c in rows[0]["candidates"]), 1)
+        self.assertEqual(sum(c["label"] == 0 for c in rows[0]["candidates"]), 2)
 
-    def test_stops_at_triplet_limit(self):
+    def test_caps_triplet_rows_before_grouping(self):
         rows = convert_triplet_rows([
             {"shared_id": 1, "query": "q1", "pos": "p1", "neg": "n1"},
-            {"shared_id": 2, "query": "q2", "pos": "p2", "neg": "n2"},
-        ], max_triplets=1)
+            {"shared_id": 1, "query": "q1", "pos": "p2", "neg": "n2"},
+            {"shared_id": 2, "query": "q2", "pos": "p3", "neg": "n3"},
+        ], max_triplets=2)
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["query_id"], "fineweb2-ir-fa-1-0")
+        self.assertEqual(len(rows[0]["candidates"]), 4)
+
+    def test_rejects_conflicting_labels_for_same_document(self):
+        with self.assertRaisesRegex(ValueError, "both positive and negative"):
+            convert_triplet_rows([
+                {"shared_id": 1, "query": "q", "pos": "same", "neg": "n"},
+                {"shared_id": 1, "query": "q", "pos": "p", "neg": "same"},
+            ])
 
     def test_synthetic_labels_are_train_only(self):
         base = {
