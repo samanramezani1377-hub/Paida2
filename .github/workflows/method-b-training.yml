@@ -8,7 +8,7 @@ on:
         default: false
         type: boolean
       legacy_split_eval:
-        description: "Allow split-only dataset changes when verifying the original checkpoint and dataset artifact"
+        description: "Evaluation-only compatibility check for split-only changes; leave false when resuming training"
         required: true
         default: false
         type: boolean
@@ -24,7 +24,7 @@ on:
         default: "experiments/method-b/data/seed.jsonl"
         type: string
       resume_run_id:
-        description: "Enter the numeric GitHub Actions run ID to resume/evaluate; use 0 for a fresh run"
+        description: "Source run ID; for training resume keep skip_training=false and legacy_split_eval=false; use 0 for a fresh run"
         required: true
         default: "0"
         type: string
