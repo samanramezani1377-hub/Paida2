@@ -13,7 +13,7 @@ DATASET_REVISION = "8941eee"
 SPLITS = ("train", "validation", "test")
 OMIT_EVIDENCE_RATE = 0.35
 # Bound the per-question negative search independently of corpus size.
-DISTRACTOR_SAMPLE_SIZE = 256
+DISTRACTOR_SAMPLE_SIZE = 64
 
 
 def norm(value):
