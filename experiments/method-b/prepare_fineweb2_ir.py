@@ -74,7 +74,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-dataset", required=True, help="prepared MIRACL + PQuAD JSONL")
     parser.add_argument("--output", required=True)
-    parser.add_argument("--max-triplets", type=int, default=DEFAULT_MAX_QUERIES)
+    parser.add_argument("--max-triplets", type=int, default=DEFAULT_MAX_TRIPLETS)
     args = parser.parse_args()
     base_path, output_path = Path(args.base_dataset), Path(args.output)
     manifest_path = output_path.with_suffix(output_path.suffix + ".manifest.json")
