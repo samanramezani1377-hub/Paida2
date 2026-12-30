@@ -12,6 +12,9 @@ DATASET_ID = "safora/PersianSciQA-Extractive"
 DATASET_REVISION = "8941eee"
 SPLITS = ("train", "validation", "test")
 OMIT_EVIDENCE_RATE = 0.35
+MIN_CANDIDATES = 5
+MAX_CANDIDATES = 13
+MAX_POSITIVE_CANDIDATES = 6
 # Bound the per-question negative search independently of corpus size.
 DISTRACTOR_SAMPLE_SIZE = 64
 
@@ -115,20 +118,36 @@ def build(output, seed):
             negatives = [p for p in item["chunks"] if p not in positives]
             hide_evidence = bool(positives and rng.random() < OMIT_EVIDENCE_RATE)
             visible_positive = [] if hide_evidence else positives
+            if len(visible_positive) > MAX_POSITIVE_CANDIDATES:
+                visible_positive = rng.sample(visible_positive, MAX_POSITIVE_CANDIDATES)
             candidates = [{"text": p, "label": 1, "doc_id": item["doc_id"], "kind": "answer_evidence"} for p in visible_positive]
-            candidates.extend({"text": p, "label": 0, "doc_id": item["doc_id"], "kind": "same_document_near_miss"} for p in negatives)
 
             # Only a fixed-size random subset of the prebuilt corpus pool is inspected.
             sampled, inspected = sample_distractors(passage_pool, item, rng)
             stats[split + "_distractor_passages_inspected"] += inspected
-            desired = rng.randint(5, 13)
-            for _, passage, doc_id in sampled:
-                if len(candidates) >= desired:
-                    break
-                candidates.append({"text": passage, "label": 0, "doc_id": doc_id, "kind": "retrieval_distractor"})
-            if hide_evidence:
-                candidates = [candidate for candidate in candidates if candidate["label"] == 0]
-            if len(candidates) < 3:
+            negative_candidates = [
+                {"text": p, "label": 0, "doc_id": item["doc_id"], "kind": "same_document_near_miss"}
+                for p in negatives
+            ]
+            negative_candidates.extend(
+                {"text": passage, "label": 0, "doc_id": doc_id, "kind": "retrieval_distractor"}
+                for _, passage, doc_id in sampled
+            )
+            # Remove duplicate passages while preserving their first provenance.
+            unique_negatives = []
+            seen_negative_texts = set()
+            for candidate in negative_candidates:
+                key = norm(candidate["text"])
+                if key and key not in seen_negative_texts:
+                    seen_negative_texts.add(key)
+                    unique_negatives.append(candidate)
+            desired = max(rng.randint(MIN_CANDIDATES, MAX_CANDIDATES), len(candidates) + 2)
+            desired = min(desired, MAX_CANDIDATES)
+            negative_slots = desired - len(candidates)
+            if len(unique_negatives) > negative_slots:
+                unique_negatives = rng.sample(unique_negatives, negative_slots)
+            candidates.extend(unique_negatives)
+            if len(candidates) < MIN_CANDIDATES:
                 stats[split + "_small_bundle_skipped"] += 1
                 continue
             rng.shuffle(candidates)
@@ -149,6 +168,9 @@ def build(output, seed):
     if not output_rows:
         raise ValueError("No candidates generated; check source schema and answer-span matching")
     for split in SPLITS:
+        grouped_counts = Counter(row["case_id"] for row in output_rows if row["split"] == split)
+        if any(count < MIN_CANDIDATES or count > MAX_CANDIDATES for count in grouped_counts.values()):
+            raise ValueError(split + " contains a candidate bundle outside configured size limits")
         labels = {row["label"] for row in output_rows if row["split"] == split}
         if labels != {0, 1}:
             raise ValueError(split + " must contain both positive and negative candidates")
@@ -161,6 +183,9 @@ def build(output, seed):
         "dataset_id": DATASET_ID, "dataset_revision": DATASET_REVISION,
         "license": "CC-BY-SA-4.0", "seed": seed, "omit_evidence_rate": OMIT_EVIDENCE_RATE,
         "distractor_sample_size": DISTRACTOR_SAMPLE_SIZE,
+        "min_candidates_per_group": MIN_CANDIDATES,
+        "max_candidates_per_group": MAX_CANDIDATES,
+        "max_positive_candidates_per_group": MAX_POSITIVE_CANDIDATES,
         "candidate_rows": len(output_rows), "stats": dict(stats),
         "splits": {split: {
             "candidate_rows": sum(1 for row in output_rows if row["split"] == split),
