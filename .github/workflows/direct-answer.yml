@@ -137,6 +137,12 @@ jobs:
           echo "E5 embedding service did not become healthy." >&2
           exit 1
 
+      - name: Install Method B checkpoint validation dependencies
+        if: matrix.model == 'method-b'
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check numpy scikit-learn joblib requests
+
       - name: Restore latest valid Method B checkpoint
         if: matrix.model == 'method-b'
         env:
@@ -197,11 +203,10 @@ jobs:
           fi
           echo "METHOD_B_CHECKPOINT=$selected" >> "$GITHUB_ENV"
 
-      - name: Install Method B inference dependencies and start scorer proxy
+      - name: Start Method B scorer proxy
         if: matrix.model == 'method-b'
         run: |
           set -euo pipefail
-          python -m pip install --disable-pip-version-check numpy scikit-learn joblib requests
           python experiments/method-b/direct_answer_proxy.py \
             --checkpoint "$METHOD_B_CHECKPOINT" \
             --upstream http://127.0.0.1:8081 \
