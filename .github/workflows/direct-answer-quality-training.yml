@@ -5,7 +5,7 @@ on:
       source_type:
         description: "Checkpoint source"
         required: true
-        default: method_b
+        default: fresh
         type: choice
         options: [method_b, answer_quality, fresh]
       source_run_id:
@@ -55,11 +55,12 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: experiments/method-b/requirements.txt
-      - name: Install dependencies
+      - name: Install dependencies and run tests
         run: |
+          set -euo pipefail
           python -m pip install --upgrade pip
           python -m pip install -r experiments/method-b/requirements.txt
-          python -m py_compile experiments/method-b/train_answer_quality.py experiments/method-b/test_answer_quality.py
+          python -m py_compile experiments/method-b/prepare_answer_quality_data.py experiments/method-b/train_answer_quality.py experiments/method-b/test_answer_quality.py
           cd experiments/method-b
           python -m unittest -v test_answer_quality
       - name: Validate source selection
@@ -94,6 +95,28 @@ jobs:
           gh run download "$SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT" --dir "$RUNNER_TEMP/source-checkpoint"
           test -s "$RUNNER_TEMP/source-checkpoint/method-b-checkpoint.joblib"
           echo "SOURCE_CHECKPOINT=$RUNNER_TEMP/source-checkpoint/method-b-checkpoint.joblib" >> "$GITHUB_ENV"
+      - name: Download source dataset and construct multi-document bundles
+        env:
+          SEED: ${{ inputs.seed }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/answer-quality-data"
+          python experiments/method-b/prepare_answer_quality_data.py \
+            --output "$RUNNER_TEMP/answer-quality-data/multi-document-training.jsonl" \
+            --seed "$SEED"
+          test -s "$RUNNER_TEMP/answer-quality-data/multi-document-training.jsonl"
+          test -s "$RUNNER_TEMP/answer-quality-data/multi-document-training.jsonl.manifest.json"
+          echo "DATASET_PATH=$RUNNER_TEMP/answer-quality-data/multi-document-training.jsonl" >> "$GITHUB_ENV"
+      - name: Upload generated dataset and provenance manifest
+        if: always() && hashFiles('${{ runner.temp }}/answer-quality-data/multi-document-training.jsonl') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-answer-quality-dataset-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/answer-quality-data/multi-document-training.jsonl
+            ${{ runner.temp }}/answer-quality-data/multi-document-training.jsonl.manifest.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Start multilingual E5
         run: |
           set -euo pipefail
@@ -106,7 +129,7 @@ jobs:
           done
           docker logs paida2-answer-quality-e5 || true
           exit 1
-      - name: Train using answer correctness labels
+      - name: Train on multi-document answerability
         env:
           EPOCHS: ${{ inputs.epochs }}
           SEED: ${{ inputs.seed }}
@@ -116,7 +139,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts report
-          args=(--dataset queries/direct-answer.jsonl --embedding-url "$PAIDA_EMBEDDING_URL" --checkpoint-out artifacts/method-b-checkpoint.joblib --report-dir report --epochs "$EPOCHS" --seed "$SEED" --target-precision "$TARGET_PRECISION" --positive-weight "$POSITIVE_WEIGHT" --source-run-id "$SOURCE_RUN_ID")
+          args=(--dataset "$DATASET_PATH" --embedding-url "$PAIDA_EMBEDDING_URL" --checkpoint-out artifacts/method-b-checkpoint.joblib --report-dir report --epochs "$EPOCHS" --seed "$SEED" --target-precision "$TARGET_PRECISION" --positive-weight "$POSITIVE_WEIGHT" --source-run-id "$SOURCE_RUN_ID")
           if [[ -n "${SOURCE_CHECKPOINT:-}" ]]; then args+=(--checkpoint-in "$SOURCE_CHECKPOINT"); fi
           python experiments/method-b/train_answer_quality.py "${args[@]}" 2>&1 | tee report/console.log
       - name: Upload reusable checkpoint
