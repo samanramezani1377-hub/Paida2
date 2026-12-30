@@ -1,100 +1,221 @@
-import argparse,hashlib,json,os,re
+import argparse
+import hashlib
+import json
+import os
 from pathlib import Path
-import joblib,numpy as np,requests
+
+import joblib
+import numpy as np
+import requests
 from sklearn.linear_model import SGDClassifier
-from sklearn.metrics import precision_score,recall_score,confusion_matrix
-MODEL="intfloat/multilingual-e5-small";DIM=384;VERSION=3
-def norm(s):
- t=str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹يك","01234567890123456789یک")
- return " ".join(re.findall(r"[\w]+",str(s).translate(t).lower().replace("\u200c"," "),flags=re.UNICODE))
-def split_sentences(s): return [x.strip() for x in re.split(r"(?<=[.!?؟؛])\s+|[\r\n]+",s) if x.strip()]
-def answer_match(s,answers,facts):
- h=" "+norm(s)+" "
- return any((" "+norm(a)+" ") in h for a in answers if norm(a)) or any(norm(f) in h for f in facts if norm(f))
+from sklearn.metrics import confusion_matrix, precision_score, recall_score
+
+MODEL = "intfloat/multilingual-e5-small"
+DIM = 384
+VERSION = 3
+
 def load_examples(path):
- out=[]
- for no,line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(),1):
-  if not line.strip():continue
-  q=json.loads(line)
-  if not q.get("id") or not q.get("query") or not isinstance(q.get("pages"),list):raise ValueError(f"invalid case line {no}")
-  if q.get("answerable") and not (q.get("accepted_answers") or q.get("expected_facts")):raise ValueError("answerable case lacks references: "+q["id"])
-  qterms=set(norm(q["query"]).split())-{"چی","چیست","چیه","چه","کجا","کجاست","کی","چند","چگونه","چطور","کیست","کدام","چقدر","چرا","آیا","نام","اسم","را","از","به","در","و","یا","با","برای","این","آن","یک","است","هست"}
-  seen=set()
-  for p in q["pages"]:
-   if not p.get("url","").startswith(("http://","https://")):continue
-   for s in split_sentences((p.get("description","")+"\n"+p.get("body","")).strip()):
-    k=norm(s)
-    terms=set(k.split())
-    if not 18<=len(s)<=360 or len(terms)<4 or k in seen or not (qterms & terms):continue
-    if s.startswith(("در این مقاله","در ادامه","برای اطلاعات بیشتر","روی لینک","کلیک کنید","این صفحه")):continue
-    seen.add(k);positive=bool(q.get("answerable")) and answer_match(s,q.get("accepted_answers",[]),q.get("expected_facts",[]))
-    out.append({"case_id":q["id"],"query":q["query"],"text":s,"label":int(positive),"answerable":bool(q.get("answerable"))})
- if not out or {e["label"] for e in out}!={0,1}:raise ValueError("both answer-bearing positive and negative sentences are required")
- return out
-def split_id(i):
- n=int(hashlib.sha256(i.encode()).hexdigest()[:8],16)%100
- return "test" if n<20 else ("validation" if n<35 else "train")
-def embed(texts,url):
- out=[]
- for i in range(0,len(texts),32):
-  b=texts[i:i+32];r=requests.post(url.rstrip("/")+"/embed",json={"inputs":b,"truncate":True},timeout=180);r.raise_for_status()
-  if len(r.json())!=len(b):raise ValueError("embedding batch mismatch")
-  for v in r.json():
-   a=np.asarray(v,dtype=np.float32)
-   if a.shape!=(DIM,) or not np.isfinite(a).all():raise ValueError("invalid E5 vector")
-   out.append(a)
- return out
-def features(rows,v):
- x=np.empty((len(rows),1537),dtype=np.float32);y=np.array([r["label"] for r in rows],dtype=np.int64)
- for i in range(len(rows)):
-  q,p=v[2*i],v[2*i+1];qn,pn=np.linalg.norm(q),np.linalg.norm(p)
-  x[i,:384]=q;x[i,384:768]=p;x[i,768:1152]=np.abs(q-p);x[i,1152:1536]=q*p;x[i,-1]=float(q@p/(qn*pn)) if qn and pn else 0
- return x,y
-def threshold(y,s,target):
- opts=[]
- for t in sorted(set([0.,1.000001]+s.tolist())):
-  pred=s>=t;pr=precision_score(y,pred,zero_division=0);re=recall_score(y,pred,zero_division=0)
-  if pred.sum() and pr>=target:opts.append((re,pr,float(t)))
- return max(opts)[2] if opts else 1.000001
-def evaluate(rows,y,s,t):
- pred=(s>=t).astype(int);tn,fp,fn,tp=confusion_matrix(y,pred,labels=[0,1]).ravel();cases={}
- for e,p in zip(rows,pred):
-  c=cases.setdefault(e["case_id"],{"answerable":e["answerable"],"pred_answer":False,"pred_any":False});c["pred_any"]|=bool(p);c["pred_answer"]|=bool(e["label"] and p)
- aa=[c for c in cases.values() if c["answerable"]];ua=[c for c in cases.values() if not c["answerable"]]
- missed=sum(not c["pred_answer"] for c in aa);false=sum(c["pred_any"] for c in ua)
- return {"candidate_examples":len(rows),"candidate_precision":float(precision_score(y,pred,zero_division=0)),"candidate_recall":float(recall_score(y,pred,zero_division=0)),"tn":int(tn),"fp":int(fp),"fn":int(fn),"tp":int(tp),"answerable_cases":len(aa),"unanswerable_cases":len(ua),"false_abstention_cases":missed,"false_answer_cases":false,"false_abstention_rate":missed/len(aa) if aa else 0.,"false_answer_rate":false/len(ua) if ua else 0.}
-def dump(s,p):
- p=Path(p);p.parent.mkdir(parents=True,exist_ok=True);tmp=p.with_suffix(p.suffix+".tmp");joblib.dump(s,tmp,compress=3)
- with tmp.open("rb+") as f:os.fsync(f.fileno())
- os.replace(tmp,p)
+    rows = []
+    for line_no, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        required = ("case_id", "query", "text", "label", "answerable", "split")
+        if any(key not in row for key in required):
+            raise ValueError(f"invalid candidate row at line {line_no}")
+        if row["split"] not in ("train", "validation", "test") or row["label"] not in (0, 1):
+            raise ValueError(f"invalid split/label at line {line_no}")
+        rows.append(row)
+    if not rows:
+        raise ValueError("empty multi-document dataset")
+    return rows
+
+def embed(texts, url):
+    vectors = []
+    for start in range(0, len(texts), 32):
+        batch = texts[start:start + 32]
+        response = requests.post(url.rstrip("/") + "/embed", json={"inputs": batch, "truncate": True}, timeout=180)
+        response.raise_for_status()
+        values = response.json()
+        if len(values) != len(batch):
+            raise ValueError("embedding batch mismatch")
+        for value in values:
+            vector = np.asarray(value, dtype=np.float32)
+            if vector.shape != (DIM,) or not np.isfinite(vector).all():
+                raise ValueError("invalid E5 vector")
+            vectors.append(vector)
+    return vectors
+
+def features(rows, vectors):
+    x = np.empty((len(rows), 1537), dtype=np.float32)
+    y = np.asarray([row["label"] for row in rows], dtype=np.int64)
+    for index in range(len(rows)):
+        query_vector, passage_vector = vectors[2 * index], vectors[2 * index + 1]
+        qnorm, pnorm = np.linalg.norm(query_vector), np.linalg.norm(passage_vector)
+        x[index, :384] = query_vector
+        x[index, 384:768] = passage_vector
+        x[index, 768:1152] = np.abs(query_vector - passage_vector)
+        x[index, 1152:1536] = query_vector * passage_vector
+        x[index, -1] = float(query_vector @ passage_vector / (qnorm * pnorm)) if qnorm and pnorm else 0.0
+    return x, y
+
+def choose_threshold(y, scores, target):
+    options = []
+    for cutoff in sorted(set([0.0, 1.000001] + scores.tolist())):
+        predicted = scores >= cutoff
+        precision = precision_score(y, predicted, zero_division=0)
+        recall = recall_score(y, predicted, zero_division=0)
+        if predicted.sum() and precision >= target:
+            options.append((recall, precision, float(cutoff)))
+    return max(options)[2] if options else 1.000001
+
+def evaluate(rows, y, scores, cutoff):
+    predicted = (scores >= cutoff).astype(int)
+    tn, fp, fn, tp = confusion_matrix(y, predicted, labels=[0, 1]).ravel()
+    cases = {}
+    for row, accepted in zip(rows, predicted):
+        case = cases.setdefault(row["case_id"], {
+            "answerable": bool(row["answerable"]),
+            "accepted_positive": False,
+            "accepted_any": False
+        })
+        case["accepted_any"] = case["accepted_any"] or bool(accepted)
+        case["accepted_positive"] = case["accepted_positive"] or bool(accepted and row["label"] == 1)
+    answerable = [case for case in cases.values() if case["answerable"]]
+    unanswerable = [case for case in cases.values() if not case["answerable"]]
+    missed = sum(not case["accepted_positive"] for case in answerable)
+    false_answers = sum(case["accepted_any"] for case in unanswerable)
+    return {
+        "candidate_count": len(rows),
+        "candidate_precision": float(precision_score(y, predicted, zero_division=0)),
+        "candidate_recall": float(recall_score(y, predicted, zero_division=0)),
+        "tn": int(tn), "fp": int(fp), "fn": int(fn), "tp": int(tp),
+        "query_groups": len(cases),
+        "answerable_groups": len(answerable),
+        "unanswerable_groups": len(unanswerable),
+        "false_abstention_groups": int(missed),
+        "false_answer_groups": int(false_answers),
+        "false_abstention_rate": missed / len(answerable) if answerable else None,
+        "false_answer_rate": false_answers / len(unanswerable) if unanswerable else None
+    }
+
+def dump(state, path):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    joblib.dump(state, temporary, compress=3)
+    with temporary.open("rb+") as handle:
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+
 def main():
- a=argparse.ArgumentParser()
- for name,kw in [("--dataset",{"required":True}),("--embedding-url",{"required":True}),("--checkpoint-in",{"default":""}),("--checkpoint-out",{"required":True}),("--report-dir",{"required":True}),("--epochs",{"type":int,"default":8}),("--seed",{"type":int,"default":20261229}),("--target-precision",{"type":float,"default":.9}),("--positive-weight",{"type":float,"default":2.}),("--source-run-id",{"default":""})]:a.add_argument(name,**kw)
- z=a.parse_args()
- if z.epochs<1 or not .5<=z.target_precision<1 or z.positive_weight<1:raise ValueError("invalid training configuration")
- rows=load_examples(z.dataset);groups={s:[e for e in rows if split_id(e["case_id"])==s] for s in ("train","validation","test")}
- for s,g in groups.items():
-  if not g or {e["label"] for e in g}!={0,1}:raise ValueError(f"{s} split must contain both labels")
- if len({e["case_id"] for e in groups["train"] if e["label"]})<2:raise ValueError("need two positive training cases")
- selected=sum((groups[s] for s in ("train","validation","test")),[])
- vec=embed([t for e in selected for t in ("query: "+e["query"],"passage: "+e["text"])],z.embedding_url);x,y=features(selected,vec)
- ix={s:np.array([i for i,e in enumerate(selected) if split_id(e["case_id"])==s]) for s in groups}
- old=joblib.load(z.checkpoint_in) if z.checkpoint_in else None
- if old:
-  if old.get("version")!=VERSION or old.get("model")!=MODEL or old.get("seed")!=z.seed:raise ValueError("checkpoint version/model/seed mismatch")
-  clf=old["classifier"]
-  if not hasattr(clf,"classes_") or clf.coef_.shape[1]!=1537:raise ValueError("source is not a fitted 1537-feature Method B checkpoint")
-  if not hasattr(clf,"partial_fit"):raise ValueError("source classifier cannot be resumed")
- else:clf=SGDClassifier(loss="log_loss",alpha=.0001,random_state=z.seed,average=True)
- tr=ix["train"];ty=y[tr];counts=np.bincount(ty,minlength=2)
- weights=np.array([len(ty)/(2*counts[int(v)])*(z.positive_weight if v else 1.) for v in ty])
- prev=int((old or {}).get("completed_epochs",0) or 0)
- for ep in range(z.epochs):
-  clf.partial_fit(x[tr],ty,classes=np.array([0,1]) if not hasattr(clf,"classes_") else None,sample_weight=weights)
-  dump({"version":VERSION,"model":MODEL,"seed":z.seed,"classifier":clf,"cache":{},"trained":[],"base_trained":[],"pending_new":[],"fingerprints":{},"data_sha256":hashlib.sha256(Path(z.dataset).read_bytes()).hexdigest(),"training_plan_sha256":"answer-quality-v1","phase":"training","status":"running","completed_epochs":prev+ep+1,"target_epochs":prev+z.epochs,"rng_state":None,"fitted":True,"deployment_threshold":None,"training_objective":"answer-bearing evidence correctness","source_run_id":z.source_run_id},z.checkpoint_out)
- cut=threshold(y[ix["validation"]],clf.predict_proba(x[ix["validation"]])[:,1],z.target_precision)
- rep={s:evaluate([selected[i] for i in ix[s]],y[ix[s]],clf.predict_proba(x[ix[s]])[:,1],cut) for s in ("validation","test")}
- st=joblib.load(z.checkpoint_out);st.update(phase="complete",status="complete",deployment_threshold=cut,completed_epochs=prev+z.epochs,target_epochs=prev+z.epochs);dump(st,z.checkpoint_out)
- m={"status":"complete","model":MODEL,"embedding_dimension":384,"feature_dimension":1537,"classifier_parameters":int(clf.coef_.size+clf.intercept_.size),"source_checkpoint_run_id":z.source_run_id if z.source_run_id not in ("","0") else None,"training_examples":len(tr),"positive_examples":int((ty==1).sum()),"negative_examples":int((ty==0).sum()),"additional_epochs":z.epochs,"completed_epochs_total":prev+z.epochs,"threshold":cut,"validation_precision":rep["validation"]["candidate_precision"],"validation_recall":rep["validation"]["candidate_recall"],"test_precision":rep["test"]["candidate_precision"],"test_recall":rep["test"]["candidate_recall"],"false_abstention_rate":rep["test"]["false_abstention_rate"],"false_answer_rate":rep["test"]["false_answer_rate"],"positive_weight":z.positive_weight,"dataset_sha256":st["data_sha256"]}
- report={"metadata":m,"splits":rep};d=Path(z.report_dir);d.mkdir(parents=True,exist_ok=True);(d/"answer-quality-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8");(d/"answer-quality-summary.md").write_text("# Answer quality training\n\n"+json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8");print(json.dumps(report,ensure_ascii=False,indent=2))
-if __name__=="__main__":main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dataset", required=True)
+    parser.add_argument("--embedding-url", required=True)
+    parser.add_argument("--checkpoint-in", default="")
+    parser.add_argument("--checkpoint-out", required=True)
+    parser.add_argument("--report-dir", required=True)
+    parser.add_argument("--epochs", type=int, default=8)
+    parser.add_argument("--seed", type=int, default=20261229)
+    parser.add_argument("--target-precision", type=float, default=0.90)
+    parser.add_argument("--positive-weight", type=float, default=2.0)
+    parser.add_argument("--source-run-id", default="")
+    args = parser.parse_args()
+    if args.epochs < 1 or not 0.5 <= args.target_precision < 1 or args.positive_weight < 1:
+        raise ValueError("invalid training configuration")
+
+    rows = load_examples(args.dataset)
+    groups = {split: [row for row in rows if row["split"] == split] for split in ("train", "validation", "test")}
+    case_split = {}
+    for split, split_rows in groups.items():
+        for row in split_rows:
+            previous = case_split.setdefault(row["case_id"], split)
+            if previous != split:
+                raise ValueError("question bundle leaked across data splits")
+        if not split_rows or {row["label"] for row in split_rows} != {0, 1}:
+            raise ValueError(f"{split} must contain both positive and negative candidates")
+    if len({row["case_id"] for row in groups["train"] if row["label"] == 1}) < 2:
+        raise ValueError("need at least two positive training query groups")
+
+    selected = groups["train"] + groups["validation"] + groups["test"]
+    vectors = embed(
+        [value for row in selected for value in ("query: " + row["query"], "passage: " + row["text"])],
+        args.embedding_url
+    )
+    x, y = features(selected, vectors)
+    indices = {split: np.asarray([i for i, row in enumerate(selected) if row["split"] == split]) for split in groups}
+
+    old = joblib.load(args.checkpoint_in) if args.checkpoint_in else None
+    if old:
+        if old.get("version") != VERSION or old.get("model") != MODEL or old.get("seed") != args.seed:
+            raise ValueError("checkpoint version/model/seed mismatch")
+        classifier = old["classifier"]
+        if not hasattr(classifier, "classes_") or classifier.coef_.shape[1] != 1537 or not hasattr(classifier, "partial_fit"):
+            raise ValueError("source is not a fitted compatible 1537-feature checkpoint")
+    else:
+        classifier = SGDClassifier(loss="log_loss", alpha=0.0001, random_state=args.seed, average=True)
+
+    train_indices = indices["train"]
+    train_y = y[train_indices]
+    counts = np.bincount(train_y, minlength=2)
+    sample_weights = np.asarray([
+        len(train_y) / (2 * counts[int(label)]) * (args.positive_weight if label else 1.0)
+        for label in train_y
+    ])
+    previous_epochs = int((old or {}).get("completed_epochs", 0) or 0)
+    dataset_hash = hashlib.sha256(Path(args.dataset).read_bytes()).hexdigest()
+
+    for epoch in range(args.epochs):
+        classifier.partial_fit(
+            x[train_indices], train_y,
+            classes=np.asarray([0, 1]) if not hasattr(classifier, "classes_") else None,
+            sample_weight=sample_weights
+        )
+        dump({
+            "version": VERSION, "model": MODEL, "seed": args.seed, "classifier": classifier,
+            "cache": {}, "trained": [], "base_trained": [], "pending_new": [], "fingerprints": {},
+            "data_sha256": dataset_hash, "training_plan_sha256": "multi-document-answer-quality-v2",
+            "phase": "training", "status": "running", "completed_epochs": previous_epochs + epoch + 1,
+            "target_epochs": previous_epochs + args.epochs, "rng_state": None, "fitted": True,
+            "deployment_threshold": None, "training_objective": "multi-document answer-bearing evidence correctness",
+            "source_run_id": args.source_run_id
+        }, args.checkpoint_out)
+
+    validation_indices = indices["validation"]
+    cutoff = choose_threshold(y[validation_indices], classifier.predict_proba(x[validation_indices])[:, 1], args.target_precision)
+    reports = {
+        split: evaluate(groups[split], y[indices[split]], classifier.predict_proba(x[indices[split]])[:, 1], cutoff)
+        for split in ("validation", "test")
+    }
+    state = joblib.load(args.checkpoint_out)
+    state.update(
+        phase="complete", status="complete", deployment_threshold=cutoff,
+        completed_epochs=previous_epochs + args.epochs, target_epochs=previous_epochs + args.epochs
+    )
+    dump(state, args.checkpoint_out)
+
+    metadata = {
+        "status": "complete", "model": MODEL, "embedding_dimension": DIM,
+        "feature_dimension": 1537, "classifier_parameters": int(classifier.coef_.size + classifier.intercept_.size),
+        "source_checkpoint_run_id": args.source_run_id or None,
+        "training_candidates": len(train_indices),
+        "training_query_groups": len({row["case_id"] for row in groups["train"]}),
+        "positive_candidates": int((train_y == 1).sum()), "negative_candidates": int((train_y == 0).sum()),
+        "additional_epochs": args.epochs, "completed_epochs_total": previous_epochs + args.epochs,
+        "threshold": cutoff, "target_precision": args.target_precision, "positive_weight": args.positive_weight,
+        "dataset_sha256": dataset_hash,
+        "candidate_counts": {split: len(groups[split]) for split in groups},
+        "query_group_counts": {split: len({row["case_id"] for row in groups[split]}) for split in groups}
+    }
+    report = {"metadata": metadata, "splits": reports}
+    report_dir = Path(args.report_dir)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    (report_dir / "answer-quality-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    (report_dir / "answer-quality-summary.md").write_text(
+        "# Multi-document answer quality training\n\n" + json.dumps(report, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+
+if __name__ == "__main__":
+    main()
