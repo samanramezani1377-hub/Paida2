@@ -210,6 +210,8 @@ def main():
    if st.get("rng_state"):rng.bit_generator.state=st["rng_state"]
   else:
    base_trained=set(st.get("trained",[]))
+ if starting_checkpoint_phase=="complete" and fitted and completed_epochs==0:
+  resume_kind="warm_start_from_completed_checkpoint_with_incomplete_epoch_metadata"
  new=new if same_run else ({str(q["query_id"]) for q in groups["train"]}-base_trained)
  if a.evaluate_only:new=set()
  fresh=[] if a.evaluate_only else [x for x in pairs["train"] if str(x[0]["query_id"]) in new]
@@ -217,7 +219,8 @@ def main():
  if not a.evaluate_only and base_trained and a.replay_fraction:
   prev=[x for x in pairs["train"] if str(x[0]["query_id"]) in base_trained]
   prev.sort(key=lambda x:hashlib.sha256((str(x[0]["query_id"])+str(x[1]["doc_id"])).encode()).hexdigest())
-  replay=prev[:max(1,int(len(prev)*a.replay_fraction))] if prev else []
+  replay_fraction=1.0 if resume_kind=="warm_start_from_completed_checkpoint_with_incomplete_epoch_metadata" else a.replay_fraction
+  replay=prev[:max(1,int(len(prev)*replay_fraction))] if prev else []
  train=fresh+replay
  if a.evaluate_only:train=[]
  if same_run and completed_epochs>=a.epochs:train=[]
@@ -261,7 +264,7 @@ def main():
      maybe_checkpoint(a.evaluate_only,checkpoint,"paused","paused");raise PauseTraining()
  except PauseTraining:
   maybe_checkpoint(a.evaluate_only,checkpoint,"paused","paused")
-  report={"metadata":{"status":"paused","complete":False,"pause_reason":STOP_REASON or "requested","completed_epochs":completed_epochs,"target_epochs":a.epochs,"training_epochs_this_run":epochs_this_run,"training_updates_this_run":training_updates,"training_performed":training_updates>0,"resumed":resumed,"resume_kind":resume_kind,"starting_checkpoint_phase":starting_checkpoint_phase,"dataset_sha256":data_sha,"checkpoint_path":str(a.checkpoint_out),"message":"Resume this run using its checkpoint artifact; completed epochs and embedding cache are preserved."}}
+  report={"metadata":{"status":"paused","complete":False,"pause_reason":STOP_REASON or "requested","completed_epochs":completed_epochs,"target_epochs":a.epochs,"training_epochs_this_run":epochs_this_run,"training_updates_this_run":training_updates,"training_performed":training_updates>0,"resumed":resumed,"resume_kind":resume_kind,"starting_checkpoint_phase":starting_checkpoint_phase,"dataset_sha256":data_sha,"checkpoint_path":str(a.checkpoint_out),"message":("Evaluation was interrupted; rerun it with the original checkpoint." if a.evaluate_only else "Resume this run using its checkpoint artifact; completed epochs and embedding cache are preserved.")}}
   write_report(a.report_dir,report);print(json.dumps(report,ensure_ascii=False,indent=2));return 0
  if not fitted:raise ValueError("classifier has no completed training epoch")
  ev={}
@@ -275,7 +278,7 @@ def main():
   "label_sources":dict(Counter(c.get("label_source","unknown") for q in qs for c in q["candidates"] if c.get("label") in (0,1))),
   "new_training_queries":len(new),"new_training_pairs":len(fresh),"replay_pairs":len(replay),
   "completed_epochs":completed_epochs,"target_epochs":a.epochs,"training_epochs_this_run":epochs_this_run,"training_updates_this_run":training_updates,"threshold":cut,"e5_cosine_threshold":base_cut,
-  "target_precision":a.target_precision,"resumed":resumed,"resume_kind":resume_kind,"starting_checkpoint_phase":starting_checkpoint_phase,"continued_interrupted_run":same_run,
+  "target_precision":a.target_precision,"resumed":resumed,"resume_kind":resume_kind,"starting_checkpoint_phase":starting_checkpoint_phase,"checkpoint_epoch_metadata_incomplete":resume_kind=="warm_start_from_completed_checkpoint_with_incomplete_epoch_metadata","continued_interrupted_run":same_run,
   "dataset_sha256":data_sha,"evaluation_mode":"legacy_checkpoint_split_only" if a.legacy_dataset else ("checkpoint_only" if a.evaluate_only else "train_or_resume"),
   "legacy_source_dataset_sha256":legacy_data_sha,
   "source_checkpoint_sha256":hashlib.sha256(Path(a.checkpoint_in).read_bytes()).hexdigest() if a.checkpoint_in else None,
