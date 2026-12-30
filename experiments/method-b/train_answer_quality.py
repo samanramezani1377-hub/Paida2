@@ -144,6 +144,18 @@ def checkpoint_state(classifier, dataset_hash, seed, source_run_id, completed_ep
     }
 
 
+def checkpoint_resume_cursor(old, dataset_hash):
+    """Resume progress only when the checkpoint belongs to this exact training plan and dataset."""
+    if old.get("training_plan_sha256") != TRAINING_PLAN:
+        return 0, 0, 0, False
+    if old.get("data_sha256") != dataset_hash:
+        raise ValueError("resume dataset hash mismatch; use the matching dataset artifact")
+    completed_epochs = int(old.get("completed_epochs", 0) or 0)
+    epoch_in_progress = int(old.get("epoch_in_progress", completed_epochs) or 0)
+    completed_batches = int(old.get("completed_batches_in_epoch", 0) or 0)
+    return completed_epochs, epoch_in_progress, completed_batches, True
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset", required=True)
@@ -183,13 +195,9 @@ def main():
             hasattr(classifier, "classes_") and classifier.coef_.shape[1] != 1537
         ):
             raise ValueError("source is not a compatible 1537-feature checkpoint")
-        # A partial checkpoint from this training plan must resume against exactly
-        # the same generated dataset. Older Method B checkpoints remain valid warm starts.
-        if old.get("training_plan_sha256") == TRAINING_PLAN and old.get("data_sha256") != dataset_hash:
-            raise ValueError("resume dataset hash mismatch; use the matching dataset artifact")
-        previous_epochs = int(old.get("completed_epochs", 0) or 0)
-        epoch_in_progress = int(old.get("epoch_in_progress", previous_epochs) or 0)
-        completed_batches = int(old.get("completed_batches_in_epoch", 0) or 0)
+        # Resume the optimizer cursor only for the exact same training plan and data.
+        # Other compatible checkpoints are warm starts, not resumable training states.
+        previous_epochs, epoch_in_progress, completed_batches, same_training_run = checkpoint_resume_cursor(old, dataset_hash)
     else:
         classifier = SGDClassifier(loss="log_loss", alpha=0.0001, random_state=args.seed, average=True)
         previous_epochs = 0
@@ -205,7 +213,7 @@ def main():
         target_epochs, epoch_in_progress, completed_batches,
         "running" if hasattr(classifier, "classes_") else "prepared"
     )
-    if old:
+    if old and same_training_run:
         initial["deployment_threshold"] = old.get("deployment_threshold")
     dump(initial, args.checkpoint_out)
 
