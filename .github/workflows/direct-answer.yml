@@ -228,6 +228,21 @@ jobs:
             exit 1
           fi
           echo "METHOD_B_CHECKPOINT=$selected" >> "$GITHUB_ENV"
+          threshold=$(python - "$selected" <<'PY'
+          import joblib,sys
+          value=joblib.load(sys.argv[1]).get("deployment_threshold")
+          if value is None:
+              # Compatibility for the last pre-migration checkpoint. Its matching
+              # validation report recorded this exact calibrated threshold.
+              value=0.6051267385482788
+              print("::warning::Legacy checkpoint has no persisted threshold; using its recorded validation threshold 0.6051267385482788.", flush=True)
+          value=float(value)
+          if not 0.0 <= value <= 1.0:
+              raise SystemExit("Invalid Method B deployment threshold")
+          print(value)
+          PY
+          )
+          echo "METHOD_B_THRESHOLD=$threshold" >> "$GITHUB_ENV"
 
       - name: Start Method B scorer proxy
         run: |
@@ -309,6 +324,12 @@ jobs:
             local checkpoint_phase="${METHOD_B_CHECKPOINT_PHASE:-}"
             local completed_epochs="${METHOD_B_COMPLETED_EPOCHS:-}"
 
+            if [[ "$model" == "method-b" ]]; then
+              export PAIDA_METHOD_B_THRESHOLD="$METHOD_B_THRESHOLD"
+            else
+              unset PAIDA_METHOD_B_THRESHOLD
+            fi
+
             target/release/paida direct-answer-eval \
               --dataset queries/direct-answer.jsonl \
               --mode "$EVALUATION_MODE" \
@@ -333,7 +354,7 @@ jobs:
                 "method_b_checkpoint_phase":sys.argv[10] or None,
                 "method_b_completed_epochs":sys.argv[11] or None,
                 "dataset_sha256":sys.argv[12],
-                "score_backend":"E5 cosine" if sys.argv[6]=="baseline-e5" else "Method B probability mapped to existing Direct Answer score scale",
+                "score_backend":"E5 cosine" if sys.argv[6]=="baseline-e5" else "Method B calibrated probability with checkpoint validation threshold",
                 "answer_generation":"extractive; production Rust implementation; no LLM"}
           json.dump({"metadata":meta,"tracks":raw},open(sys.argv[2],"w",encoding="utf-8"),ensure_ascii=False,indent=2)
           with open(sys.argv[2].replace("direct-answer-metrics.json","direct-answer-summary.md"),"w",encoding="utf-8") as f:
