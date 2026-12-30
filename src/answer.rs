@@ -217,8 +217,7 @@ pub fn extract_direct_answer_scored(
             let matched = q.iter().filter(|t| set.contains(*t)).count();
             let coverage = matched as f32 / q.len() as f32;
             let sem = semantic.get(&sentence).copied();
-            let method_b_probability = sem
-                .map(|cos| ((cos - 0.45) / 0.45).clamp(0.0, 1.0));
+            let method_b_probability = sem.map(|cos| ((cos - 0.45) / 0.45).clamp(0.0, 1.0));
             // A strong semantic match may recover a paraphrase with only one
             // shared query term, but semantic similarity alone never qualifies evidence.
             if matched == 0 {
@@ -241,7 +240,8 @@ pub fn extract_direct_answer_scored(
             let score = if method_b_threshold.is_some() {
                 method_b_probability.unwrap_or(0.0)
             } else if let Some(cos) = sem {
-                0.45 * coverage + 0.55 * ((cos - 0.45) / 0.45).clamp(0.0, 1.0)
+                0.45 * coverage
+                    + 0.55 * ((cos - 0.45) / 0.45).clamp(0.0, 1.0)
                     + 0.015 / (rank as f32 + 1.0)
             } else {
                 coverage + 0.015 / (rank as f32 + 1.0)
