@@ -1,0 +1,137 @@
+name: Direct Answer Quality Training
+on:
+  workflow_dispatch:
+    inputs:
+      source_type:
+        description: "Checkpoint source"
+        required: true
+        default: method_b
+        type: choice
+        options: [method_b, answer_quality, fresh]
+      source_run_id:
+        description: "Run ID containing source checkpoint; use 0 for fresh"
+        required: true
+        default: "0"
+        type: string
+      epochs:
+        description: "Additional epochs"
+        required: true
+        default: "8"
+        type: choice
+        options: ["1", "2", "4", "8", "12"]
+      seed:
+        description: "Must match the source checkpoint"
+        required: true
+        default: "20261229"
+        type: string
+      target_precision:
+        description: "Minimum validation precision; maximize recall subject to it"
+        required: true
+        default: "0.90"
+        type: choice
+        options: ["0.80", "0.85", "0.90", "0.95"]
+      positive_weight:
+        description: "Extra training weight for answer-bearing evidence"
+        required: true
+        default: "2.0"
+        type: choice
+        options: ["1.0", "1.5", "2.0", "3.0"]
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: paida2-answer-quality-training
+  cancel-in-progress: false
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: experiments/method-b/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r experiments/method-b/requirements.txt
+      - name: Validate source selection
+        env:
+          SOURCE_TYPE: ${{ inputs.source_type }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          if [[ "$SOURCE_TYPE" == "fresh" ]]; then
+            [[ "$SOURCE_RUN_ID" == "0" ]] || { echo "fresh requires run ID 0" >&2; exit 1; }
+          else
+            [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ && "$SOURCE_RUN_ID" != "0" ]] || { echo "A non-zero source run ID is required" >&2; exit 1; }
+          fi
+      - name: Restore source checkpoint
+        if: ${{ inputs.source_type != 'fresh' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_TYPE: ${{ inputs.source_type }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          META=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID")
+          if [[ "$SOURCE_TYPE" == "method_b" ]]; then
+            EXPECTED_PATH=".github/workflows/method-b-training.yml"
+            ARTIFACT="paida2-method-b-checkpoint"
+          else
+            EXPECTED_PATH=".github/workflows/direct-answer-quality-training.yml"
+            ARTIFACT="paida2-answer-quality-checkpoint"
+          fi
+          echo "$META" | jq -e --arg p "$EXPECTED_PATH" '.path == $p and .event == "workflow_dispatch" and (.conclusion == "success" or .conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")' >/dev/null
+          mkdir -p "$RUNNER_TEMP/source-checkpoint"
+          gh run download "$SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT" --dir "$RUNNER_TEMP/source-checkpoint"
+          test -s "$RUNNER_TEMP/source-checkpoint/method-b-checkpoint.joblib"
+          echo "SOURCE_CHECKPOINT=$RUNNER_TEMP/source-checkpoint/method-b-checkpoint.joblib" >> "$GITHUB_ENV"
+      - name: Start multilingual E5
+        run: |
+          set -euo pipefail
+          export HF_HOME="$RUNNER_TEMP/huggingface-cache"
+          mkdir -p "$HF_HOME"
+          docker run -d --name paida2-answer-quality-e5 -p 8081:80 -v "$HF_HOME:/data" ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 --model-id intfloat/multilingual-e5-small --max-client-batch-size 32
+          for _ in $(seq 1 120); do
+            curl -fsS "$PAIDA_EMBEDDING_URL/health" >/dev/null && exit 0
+            sleep 5
+          done
+          docker logs paida2-answer-quality-e5 || true
+          exit 1
+      - name: Train using answer correctness labels
+        env:
+          EPOCHS: ${{ inputs.epochs }}
+          SEED: ${{ inputs.seed }}
+          TARGET_PRECISION: ${{ inputs.target_precision }}
+          POSITIVE_WEIGHT: ${{ inputs.positive_weight }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts report
+          args=(--dataset queries/direct-answer.jsonl --embedding-url "$PAIDA_EMBEDDING_URL" --checkpoint-out artifacts/method-b-checkpoint.joblib --report-dir report --epochs "$EPOCHS" --seed "$SEED" --target-precision "$TARGET_PRECISION" --positive-weight "$POSITIVE_WEIGHT" --source-run-id "$SOURCE_RUN_ID")
+          if [[ -n "${SOURCE_CHECKPOINT:-}" ]]; then args+=(--checkpoint-in "$SOURCE_CHECKPOINT"); fi
+          python experiments/method-b/train_answer_quality.py "${args[@]}" 2>&1 | tee report/console.log
+      - name: Upload reusable checkpoint
+        if: ${{ always() && hashFiles('artifacts/method-b-checkpoint.joblib') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-answer-quality-checkpoint
+          path: artifacts/method-b-checkpoint.joblib
+          if-no-files-found: error
+          retention-days: 90
+      - name: Upload report
+        if: ${{ always() && hashFiles('report/answer-quality-report.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-answer-quality-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: report/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Stop E5
+        if: always()
+        run: docker rm -f paida2-answer-quality-e5 >/dev/null 2>&1 || true
