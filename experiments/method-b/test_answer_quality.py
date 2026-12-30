@@ -40,6 +40,28 @@ class AnswerQualityTests(unittest.TestCase):
         self.assertEqual(state["completed_batches_in_epoch"], 8)
         self.assertEqual(state["data_sha256"], "abc")
 
+    def test_resume_cursor_only_restores_matching_plan_and_dataset(self):
+        old = {
+            "training_plan_sha256": t.TRAINING_PLAN,
+            "data_sha256": "same-data",
+            "completed_epochs": 3,
+            "epoch_in_progress": 3,
+            "completed_batches_in_epoch": 8
+        }
+        self.assertEqual(t.checkpoint_resume_cursor(old, "same-data"), (3, 3, 8, True))
+        with self.assertRaises(ValueError):
+            t.checkpoint_resume_cursor(old, "different-data")
+
+    def test_incompatible_checkpoint_is_warm_start_not_cursor_resume(self):
+        old = {
+            "training_plan_sha256": "older-training-plan",
+            "data_sha256": "older-data",
+            "completed_epochs": 9,
+            "epoch_in_progress": 9,
+            "completed_batches_in_epoch": 5
+        }
+        self.assertEqual(t.checkpoint_resume_cursor(old, "new-data"), (0, 0, 0, False))
+
     def test_rejects_malformed_rows(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/"bad.jsonl"
