@@ -122,16 +122,25 @@ jobs:
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
           echo "Selected snapshot: $snapshot_id ($scope)"
 
-      - name: Pull E5 image in background
+      - name: Cache Python packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-direct-answer-pip-${{ hashFiles('experiments/method-b/direct_answer_proxy.py') }}
+          restore-keys: |
+            ${{ runner.os }}-direct-answer-pip-
+
+      - name: Install shared inference dependencies and pull E5 image concurrently
         run: |
           set -euo pipefail
           docker pull ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 > "$RUNNER_TEMP/paida2-e5-pull.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/paida2-e5-pull.pid"
+          pull_pid=$!
+          python -m pip install --disable-pip-version-check numpy scikit-learn joblib requests
+          wait "$pull_pid" || { cat "$RUNNER_TEMP/paida2-e5-pull.log"; exit 1; }
 
       - name: Start E5 embedding service
         run: |
           set -euo pipefail
-          wait "$(cat "$RUNNER_TEMP/paida2-e5-pull.pid")" || { cat "$RUNNER_TEMP/paida2-e5-pull.log"; exit 1; }
           mkdir -p "$RUNNER_TEMP/paida2-direct-answer/embedding-cache"
           docker run -d --name paida2-direct-answer-e5 -p 8081:80 \
             -v "$RUNNER_TEMP/paida2-direct-answer/embedding-cache:/data" \
@@ -143,19 +152,6 @@ jobs:
           done
           echo "E5 embedding service did not become healthy." >&2
           exit 1
-
-      - name: Cache Python packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-direct-answer-pip-${{ hashFiles('experiments/method-b/direct_answer_proxy.py') }}
-          restore-keys: |
-            ${{ runner.os }}-direct-answer-pip-
-
-      - name: Install shared inference dependencies
-        run: |
-          set -euo pipefail
-          python -m pip install --disable-pip-version-check numpy scikit-learn joblib requests
 
       - name: Start shared E5 embedding cache
         run: |
