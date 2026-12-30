@@ -13,7 +13,7 @@ from sklearn.metrics import confusion_matrix, precision_score, recall_score
 MODEL = "intfloat/multilingual-e5-small"
 DIM = 384
 VERSION = 4
-TRAINING_PLAN = "multi-document-answer-quality-v3"
+TRAINING_PLAN = "multi-document-answer-quality-v4"
 BATCH_SIZE = 256
 CHECKPOINT_EVERY_BATCHES = 8
 
