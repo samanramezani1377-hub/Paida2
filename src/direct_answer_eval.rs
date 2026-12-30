@@ -152,6 +152,7 @@ async fn evaluate_fixed(embedding_url: &str, cases: &[DirectAnswerCase]) -> Resu
             .map(AnswerPage::from)
             .collect::<Vec<_>>();
         let candidates = answer_candidate_texts(&case.query, &pages);
+        let candidate_count = candidates.len();
         let scores =
             answer_semantic_scores(&client, embedding_url, &case.query, &candidates).await?;
         let semantic = candidates
@@ -164,7 +165,7 @@ async fn evaluate_fixed(embedding_url: &str, cases: &[DirectAnswerCase]) -> Resu
             answer,
             pages.len(),
             pages.len(),
-            candidates.len(),
+            candidate_count,
             started.elapsed().as_millis(),
         ));
     }
