@@ -140,6 +140,13 @@ def validate_legacy_evaluation_checkpoint(st,legacy_data_sha,legacy_fingerprints
  if current_content_fingerprints != legacy_content_fingerprints:
   raise ValueError("new dataset content differs from the legacy dataset; only split-field changes are allowed")
 
+def completed_checkpoint_epochs(st):
+ """Return valid completed epochs for a fitted checkpoint, or None if missing/invalid."""
+ value=st.get("completed_epochs")
+ if isinstance(value,bool) or not isinstance(value,int) or value < 1:
+  return None
+ return value
+
 def write_report(report_dir,report):
  out=Path(report_dir);out.mkdir(parents=True,exist_ok=True)
  (out/"method-b-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
@@ -188,6 +195,7 @@ def main():
  plan=hashlib.sha256(json.dumps({"data_sha":data_sha,"seed":a.seed,"replay_fraction":a.replay_fraction},sort_keys=True).encode()).hexdigest()
  cache={};base_trained=set();new=set();resumed=False;same_run=False;completed_epochs=0;fitted=False
  training_updates=0;epochs_this_run=0;starting_checkpoint_phase=None;resume_kind="fresh_training"
+ source_checkpoint_completed_epochs=None;checkpoint_epoch_metadata_incomplete=False
  clf=SGDClassifier(loss="log_loss",alpha=.0001,random_state=a.seed,average=True);rng=np.random.default_rng(a.seed);deployment_threshold=None
  if a.evaluate_only and not a.checkpoint_in:raise ValueError("--evaluate-only requires --checkpoint-in")
  if a.checkpoint_in:
@@ -203,6 +211,11 @@ def main():
   fitted=bool(st.get("fitted",hasattr(clf,"classes_")));resumed=True
   starting_checkpoint_phase=st.get("phase")
   resume_kind=("interrupted_run_resume" if st.get("phase") in ("embedding","training","paused") else "warm_start_from_completed_checkpoint")
+  if starting_checkpoint_phase=="complete" and fitted:
+   source_checkpoint_completed_epochs=completed_checkpoint_epochs(st)
+   checkpoint_epoch_metadata_incomplete=source_checkpoint_completed_epochs is None
+   if checkpoint_epoch_metadata_incomplete:
+    resume_kind="warm_start_from_completed_checkpoint_with_incomplete_epoch_metadata"
   if a.evaluate_only:
    if not a.legacy_dataset:validate_evaluation_checkpoint(st,data_sha,fps)
    same_run=True
@@ -211,8 +224,6 @@ def main():
    if st.get("rng_state"):rng.bit_generator.state=st["rng_state"]
   else:
    base_trained=set(st.get("trained",[]))
- if starting_checkpoint_phase=="complete" and fitted and completed_epochs==0:
-  resume_kind="warm_start_from_completed_checkpoint_with_incomplete_epoch_metadata"
  new=new if same_run else ({str(q["query_id"]) for q in groups["train"]}-base_trained)
  if a.evaluate_only:new=set()
  fresh=[] if a.evaluate_only else [x for x in pairs["train"] if str(x[0]["query_id"]) in new]
@@ -280,7 +291,7 @@ def main():
   "label_sources":dict(Counter(c.get("label_source","unknown") for q in qs for c in q["candidates"] if c.get("label") in (0,1))),
   "new_training_queries":len(new),"new_training_pairs":len(fresh),"replay_pairs":len(replay),
   "completed_epochs":completed_epochs,"target_epochs":a.epochs,"training_epochs_this_run":epochs_this_run,"training_updates_this_run":training_updates,"threshold":cut,"e5_cosine_threshold":base_cut,
-  "target_precision":a.target_precision,"resumed":resumed,"resume_kind":resume_kind,"starting_checkpoint_phase":starting_checkpoint_phase,"checkpoint_epoch_metadata_incomplete":resume_kind=="warm_start_from_completed_checkpoint_with_incomplete_epoch_metadata","continued_interrupted_run":same_run,
+  "target_precision":a.target_precision,"resumed":resumed,"resume_kind":resume_kind,"starting_checkpoint_phase":starting_checkpoint_phase,"source_checkpoint_completed_epochs":source_checkpoint_completed_epochs,"checkpoint_epoch_metadata_incomplete":checkpoint_epoch_metadata_incomplete,"continued_interrupted_run":same_run,
   "dataset_sha256":data_sha,"evaluation_mode":"legacy_checkpoint_split_only" if a.legacy_dataset else ("checkpoint_only" if a.evaluate_only else "train_or_resume"),
   "legacy_source_dataset_sha256":legacy_data_sha,
   "source_checkpoint_sha256":hashlib.sha256(Path(a.checkpoint_in).read_bytes()).hexdigest() if a.checkpoint_in else None,

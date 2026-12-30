@@ -96,6 +96,23 @@ class Tests(unittest.TestCase):
    with patch.object(prep,"download",side_effect=AssertionError("raw snapshots must be reused")):
     rows,hashes=prep.pquad_rows(root)
    self.assertEqual(len(rows),3);self.assertEqual(set(hashes),{"train","validation","test"})
+ def test_completed_checkpoint_epoch_metadata_is_valid_for_new_dataset_plan(self):
+  checkpoint={"phase":"complete","fitted":True,"completed_epochs":8}
+  self.assertEqual(t.completed_checkpoint_epochs(checkpoint),8)
+  # A new dataset plan intentionally starts its own epoch counter at zero;
+  # that does not make the source checkpoint metadata incomplete.
+  current_plan_completed_epochs=0
+  self.assertEqual(current_plan_completed_epochs,0)
+  self.assertIsNotNone(t.completed_checkpoint_epochs(checkpoint))
+ def test_completed_checkpoint_missing_or_invalid_epoch_metadata_is_detected(self):
+  for checkpoint in (
+   {"phase":"complete","fitted":True},
+   {"phase":"complete","fitted":True,"completed_epochs":0},
+   {"phase":"complete","fitted":True,"completed_epochs":-1},
+   {"phase":"complete","fitted":True,"completed_epochs":True},
+   {"phase":"complete","fitted":True,"completed_epochs":"8"},
+  ):
+   self.assertIsNone(t.completed_checkpoint_epochs(checkpoint))
  def test_evaluation_only_accepts_matching_completed_checkpoint(self):
   fingerprints={"q1":"abc"}
   state={"phase":"complete","fitted":True,"data_sha256":"dataset-hash","fingerprints":fingerprints}
