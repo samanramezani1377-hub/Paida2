@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       skip_training:
-        description: "Skip fitting and evaluate an existing completed checkpoint; resume_run_id is required"
+        description: "Skip fitting and evaluate an existing completed checkpoint; enter its run ID below"
         required: true
         default: false
         type: boolean
@@ -24,9 +24,9 @@ on:
         default: "experiments/method-b/data/seed.jsonl"
         type: string
       resume_run_id:
-        description: "Previous Method B run with a checkpoint artifact (success, cancel, timeout, or failure)"
-        required: false
-        default: ""
+        description: "Enter the numeric GitHub Actions run ID to resume/evaluate; use 0 for a fresh run"
+        required: true
+        default: "0"
         type: string
       epochs:
         description: "Total target epochs; resumes continue up to this total"
@@ -115,8 +115,12 @@ jobs:
           DATASET_SOURCE: ${{ inputs.dataset_source }}
         run: |
           set -euo pipefail
-          if [[ -z "$RESUME_RUN_ID" ]]; then
-            echo "skip_training requires resume_run_id pointing to a completed Method B run." >&2
+          if [[ -z "$RESUME_RUN_ID" || "$RESUME_RUN_ID" == "0" ]]; then
+            echo "skip_training/legacy_split_eval requires a real resume_run_id; replace the default 0 with the source run ID." >&2
+            exit 1
+          fi
+          if [[ ! "$RESUME_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "resume_run_id must contain only digits." >&2
             exit 1
           fi
           if [[ "$LEGACY_SPLIT_EVAL" == "true" && "$DATASET_SOURCE" != "public" ]]; then
@@ -128,7 +132,7 @@ jobs:
             exit 1
           fi
       - name: Restore previous checkpoint
-        if: ${{ inputs.resume_run_id != '' }}
+        if: ${{ inputs.resume_run_id != '' && inputs.resume_run_id != '0' }}
         env:
           GH_TOKEN: ${{ github.token }}
           RESUME_RUN_ID: ${{ inputs.resume_run_id }}
@@ -266,8 +270,8 @@ jobs:
           x=json.load(open("report/method-b-report.json",encoding="utf-8"))["metadata"]
           print(f"- Status: **{x.get('status','unknown')}**")
           print(f"- Completed epochs: {x.get('completed_epochs',x.get('target_epochs','n/a'))}/{x.get('target_epochs','n/a')}")
-          print(f"- Dataset SHA-256: \`{x.get('dataset_sha256','n/a')}\`")
-          print(f"- Checkpoint: \`paida2-method-b-checkpoint\`")
+          print(f"- Dataset SHA-256: `{x.get('dataset_sha256','n/a')}`")
+          print(f"- Checkpoint: `paida2-method-b-checkpoint`")
           PY
             else
               echo "- No training report was produced; inspect the failed/cancelled step logs."
