@@ -654,7 +654,9 @@ impl SearchIndex {
         let mut inputs = Vec::with_capacity(candidates.len() + 1);
         inputs.push(format!("query: {}", query.trim()));
         inputs.extend(candidates.iter().map(|text| format!("passage: {text}")));
-        let vectors = self.embed_batch_with_limit(&inputs, "", false, MAX_ANSWER_EMBED_BATCH).await?;
+        let vectors = self
+            .embed_batch_with_limit(&inputs, "", false, MAX_ANSWER_EMBED_BATCH)
+            .await?;
         let query_vector = vectors
             .first()
             .context("embedding service returned no query vector")?;
