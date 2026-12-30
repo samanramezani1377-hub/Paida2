@@ -56,9 +56,9 @@ def threshold(y,s,target):
 def evaluate(rows,y,s,t):
  pred=(s>=t).astype(int);tn,fp,fn,tp=confusion_matrix(y,pred,labels=[0,1]).ravel();cases={}
  for e,p in zip(rows,pred):
-  c=cases.setdefault(e["case_id"],{"answerable":e["answerable"],"pred":False});c["pred"]|=bool(p)
+  c=cases.setdefault(e["case_id"],{"answerable":e["answerable"],"pred_answer":False,"pred_any":False});c["pred_any"]|=bool(p);c["pred_answer"]|=bool(e["label"] and p)
  aa=[c for c in cases.values() if c["answerable"]];ua=[c for c in cases.values() if not c["answerable"]]
- missed=sum(not c["pred"] for c in aa);false=sum(c["pred"] for c in ua)
+ missed=sum(not c["pred_answer"] for c in aa);false=sum(c["pred_any"] for c in ua)
  return {"candidate_examples":len(rows),"candidate_precision":float(precision_score(y,pred,zero_division=0)),"candidate_recall":float(recall_score(y,pred,zero_division=0)),"tn":int(tn),"fp":int(fp),"fn":int(fn),"tp":int(tp),"answerable_cases":len(aa),"unanswerable_cases":len(ua),"false_abstention_cases":missed,"false_answer_cases":false,"false_abstention_rate":missed/len(aa) if aa else 0.,"false_answer_rate":false/len(ua) if ua else 0.}
 def dump(s,p):
  p=Path(p);p.parent.mkdir(parents=True,exist_ok=True);tmp=p.with_suffix(p.suffix+".tmp");joblib.dump(s,tmp,compress=3)
