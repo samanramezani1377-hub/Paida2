@@ -187,7 +187,7 @@ def main():
  plan=hashlib.sha256(json.dumps({"data_sha":data_sha,"seed":a.seed,"replay_fraction":a.replay_fraction},sort_keys=True).encode()).hexdigest()
  cache={};base_trained=set();new=set();resumed=False;same_run=False;completed_epochs=0;fitted=False
  training_updates=0;epochs_this_run=0;starting_checkpoint_phase=None;resume_kind="fresh_training"
- clf=SGDClassifier(loss="log_loss",alpha=.0001,random_state=a.seed,average=True);rng=np.random.default_rng(a.seed)
+ clf=SGDClassifier(loss="log_loss",alpha=.0001,random_state=a.seed,average=True);rng=np.random.default_rng(a.seed);deployment_threshold=None
  if a.evaluate_only and not a.checkpoint_in:raise ValueError("--evaluate-only requires --checkpoint-in")
  if a.checkpoint_in:
   st=joblib.load(a.checkpoint_in)
@@ -198,7 +198,7 @@ def main():
    if not set(st["fingerprints"]).issubset(fps):raise ValueError("old query removed")
    for k,v in st["fingerprints"].items():
     if fps[k]!=v:raise ValueError("old query changed: "+k)
-  clf=st["classifier"];cache=st["cache"];base_trained=set(st.get("base_trained",st.get("trained",[])))
+  clf=st["classifier"];cache=st["cache"];base_trained=set(st.get("base_trained",st.get("trained",[])));deployment_threshold=st.get("deployment_threshold")
   fitted=bool(st.get("fitted",hasattr(clf,"classes_")));resumed=True
   starting_checkpoint_phase=st.get("phase")
   resume_kind=("interrupted_run_resume" if st.get("phase") in ("embedding","training","paused") else "warm_start_from_completed_checkpoint")
@@ -231,7 +231,7 @@ def main():
   return {"version":VERSION,"model":MODEL,"seed":a.seed,"classifier":clf,"cache":cache,"trained":sorted(trained),
    "base_trained":sorted(base_trained),"pending_new":sorted(new),"fingerprints":fps,"data_sha256":data_sha,
    "training_plan_sha256":plan,"phase":phase,"status":status,"completed_epochs":completed_epochs,
-   "target_epochs":a.epochs,"rng_state":rng.bit_generator.state,"fitted":fitted}
+   "target_epochs":a.epochs,"rng_state":rng.bit_generator.state,"fitted":fitted,"deployment_threshold":deployment_threshold}
  def checkpoint(phase,status):
   atomic_checkpoint(a.checkpoint_out,state(phase,status))
  maybe_checkpoint(a.evaluate_only,checkpoint,"embedding","running")
@@ -271,6 +271,7 @@ def main():
  for s in groups:
   ex,ey,meta=features(pairs[s],cache);ev[s]=(ey,meta,clf.predict_proba(ex)[:,1],ex[:,-1])
  cut=choose(ev["validation"][0],ev["validation"][2],a.target_precision)
+ deployment_threshold=cut
  base_cut=choose(ev["validation"][0],ev["validation"][3],a.target_precision)
  report={"metadata":{"status":"complete","complete":True,"model":MODEL,"embedding_dimension":DIM,
   "classifier_parameters":int(clf.coef_.size+clf.intercept_.size),"feature_dimension":1537,
