@@ -63,12 +63,14 @@ jobs:
           python -m py_compile experiments/method-b/prepare_answer_quality_data.py experiments/method-b/train_answer_quality.py experiments/method-b/test_answer_quality.py experiments/method-b/test_prepare_answer_quality_data.py
           cd experiments/method-b
           python -m unittest -v test_answer_quality test_prepare_answer_quality_data
-      - name: Validate source selection
+      - name: Validate source selection and numeric inputs
         env:
           SOURCE_TYPE: ${{ inputs.source_type }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          SEED: ${{ inputs.seed }}
         run: |
           set -euo pipefail
+          [[ "$SEED" =~ ^[0-9]+$ ]] || { echo "Seed must be a non-negative integer" >&2; exit 1; }
           if [[ "$SOURCE_TYPE" == "fresh" ]]; then
             [[ "$SOURCE_RUN_ID" == "0" ]] || { echo "fresh requires run ID 0" >&2; exit 1; }
           else
