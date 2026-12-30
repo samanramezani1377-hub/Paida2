@@ -18,12 +18,15 @@ def load_examples(path):
   q=json.loads(line)
   if not q.get("id") or not q.get("query") or not isinstance(q.get("pages"),list):raise ValueError(f"invalid case line {no}")
   if q.get("answerable") and not (q.get("accepted_answers") or q.get("expected_facts")):raise ValueError("answerable case lacks references: "+q["id"])
+  qterms=set(norm(q["query"]).split())-{"چی","چیست","چیه","چه","کجا","کجاست","کی","چند","چگونه","چطور","کیست","کدام","چقدر","چرا","آیا","نام","اسم","را","از","به","در","و","یا","با","برای","این","آن","یک","است","هست"}
   seen=set()
   for p in q["pages"]:
    if not p.get("url","").startswith(("http://","https://")):continue
    for s in split_sentences((p.get("description","")+"\n"+p.get("body","")).strip()):
     k=norm(s)
-    if not 18<=len(s)<=360 or len(k.split())<4 or k in seen:continue
+    terms=set(k.split())
+    if not 18<=len(s)<=360 or len(terms)<4 or k in seen or not (qterms & terms):continue
+    if s.startswith(("در این مقاله","در ادامه","برای اطلاعات بیشتر","روی لینک","کلیک کنید","این صفحه")):continue
     seen.add(k);positive=bool(q.get("answerable")) and answer_match(s,q.get("accepted_answers",[]),q.get("expected_facts",[]))
     out.append({"case_id":q["id"],"query":q["query"],"text":s,"label":int(positive),"answerable":bool(q.get("answerable"))})
  if not out or {e["label"] for e in out}!={0,1}:raise ValueError("both answer-bearing positive and negative sentences are required")
@@ -92,6 +95,6 @@ def main():
  cut=threshold(y[ix["validation"]],clf.predict_proba(x[ix["validation"]])[:,1],z.target_precision)
  rep={s:evaluate([selected[i] for i in ix[s]],y[ix[s]],clf.predict_proba(x[ix[s]])[:,1],cut) for s in ("validation","test")}
  st=joblib.load(z.checkpoint_out);st.update(phase="complete",status="complete",deployment_threshold=cut,completed_epochs=prev+z.epochs,target_epochs=prev+z.epochs);dump(st,z.checkpoint_out)
- m={"status":"complete","model":MODEL,"embedding_dimension":384,"feature_dimension":1537,"classifier_parameters":int(clf.coef_.size+clf.intercept_.size),"source_checkpoint_run_id":z.source_run_id or None,"training_examples":len(tr),"positive_examples":int((ty==1).sum()),"negative_examples":int((ty==0).sum()),"additional_epochs":z.epochs,"completed_epochs_total":prev+z.epochs,"threshold":cut,"validation_precision":rep["validation"]["candidate_precision"],"validation_recall":rep["validation"]["candidate_recall"],"test_precision":rep["test"]["candidate_precision"],"test_recall":rep["test"]["candidate_recall"],"false_abstention_rate":rep["test"]["false_abstention_rate"],"false_answer_rate":rep["test"]["false_answer_rate"],"positive_weight":z.positive_weight,"dataset_sha256":st["data_sha256"]}
+ m={"status":"complete","model":MODEL,"embedding_dimension":384,"feature_dimension":1537,"classifier_parameters":int(clf.coef_.size+clf.intercept_.size),"source_checkpoint_run_id":z.source_run_id if z.source_run_id not in ("","0") else None,"training_examples":len(tr),"positive_examples":int((ty==1).sum()),"negative_examples":int((ty==0).sum()),"additional_epochs":z.epochs,"completed_epochs_total":prev+z.epochs,"threshold":cut,"validation_precision":rep["validation"]["candidate_precision"],"validation_recall":rep["validation"]["candidate_recall"],"test_precision":rep["test"]["candidate_precision"],"test_recall":rep["test"]["candidate_recall"],"false_abstention_rate":rep["test"]["false_abstention_rate"],"false_answer_rate":rep["test"]["false_answer_rate"],"positive_weight":z.positive_weight,"dataset_sha256":st["data_sha256"]}
  report={"metadata":m,"splits":rep};d=Path(z.report_dir);d.mkdir(parents=True,exist_ok=True);(d/"answer-quality-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8");(d/"answer-quality-summary.md").write_text("# Answer quality training\n\n"+json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8");print(json.dumps(report,ensure_ascii=False,indent=2))
 if __name__=="__main__":main()
