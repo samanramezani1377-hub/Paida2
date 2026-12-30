@@ -20,8 +20,18 @@ def _doc_id(text):
     return "fineweb2-" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:24]
 
 
+def _query_id(shared_id, query):
+    """Return a stable ID for one distinct query within a source shared_id."""
+    identity = (shared_id + "\\0" + query).encode("utf-8")
+    return "fineweb2-ir-fa-" + hashlib.sha256(identity).hexdigest()[:32]
+
+
 def convert_triplet_rows(rows, max_triplets=DEFAULT_MAX_TRIPLETS):
-    """Group a bounded stream of triplets by shared query ID."""
+    """Group a bounded stream by shared_id and exact query text.
+
+    Some source rows reuse shared_id across different query strings. Those
+    are distinct training queries and must never be merged or rejected.
+    """
     if max_triplets < 1:
         raise ValueError("max_triplets must be positive")
     grouped = {}
@@ -34,10 +44,11 @@ def convert_triplet_rows(rows, max_triplets=DEFAULT_MAX_TRIPLETS):
         negative = str(item.get("neg", "")).strip()
         if not shared_id or not query or not positive or not negative:
             raise ValueError("FineWeb2-IR triplet is missing shared_id/query/pos/neg")
-        row = grouped.get(shared_id)
+        group_key = (shared_id, query)
+        row = grouped.get(group_key)
         if row is None:
             row = {
-                "query_id": f"fineweb2-ir-fa-{shared_id}",
+                "query_id": _query_id(shared_id, query),
                 "query": query,
                 "split": "train",
                 "source": {
@@ -51,9 +62,7 @@ def convert_triplet_rows(rows, max_triplets=DEFAULT_MAX_TRIPLETS):
                 },
                 "candidates": [],
             }
-            grouped[shared_id] = row
-        elif row["query"] != query:
-            raise ValueError("one shared_id maps to multiple query strings")
+            grouped[group_key] = row
         by_doc = {candidate["doc_id"]: candidate for candidate in row["candidates"]}
         for text, label in ((positive, 1), (negative, 0)):
             doc_id = _doc_id(text)
