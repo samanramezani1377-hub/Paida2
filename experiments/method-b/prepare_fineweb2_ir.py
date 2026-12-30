@@ -13,15 +13,14 @@ DATASET_ID = "hotchpotch/bekko-embedding-v1-unsupervised"
 DATASET_CONFIG = "hotchpotch-fineweb2-ir__fas_Arab__qd__triplet"
 DATASET_REVISION = "cf5666e070284cb8e46ac5edfffcaf3ca123b848"
 SOURCE_URL = "https://huggingface.co/datasets/" + DATASET_ID
-DEFAULT_MAX_QUERIES = 25000
-DEFAULT_MAX_NEGATIVES = 2
+DEFAULT_MAX_TRIPLETS = 25000
 
 
 def _doc_id(text):
     return "fineweb2-" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:24]
 
 
-def convert_triplet_rows(rows, max_triplets=DEFAULT_MAX_QUERIES):
+def convert_triplet_rows(rows, max_triplets=DEFAULT_MAX_TRIPLETS):
     """Convert a bounded stream of triplet rows; each row becomes one training query."""
     if max_triplets < 1:
         raise ValueError("max_triplets must be positive")
@@ -76,7 +75,6 @@ def main():
     parser.add_argument("--base-dataset", required=True, help="prepared MIRACL + PQuAD JSONL")
     parser.add_argument("--output", required=True)
     parser.add_argument("--max-triplets", type=int, default=DEFAULT_MAX_QUERIES)
-    parser.add_argument("--max-negatives", type=int, default=DEFAULT_MAX_NEGATIVES)
     args = parser.parse_args()
     base_path, output_path = Path(args.base_dataset), Path(args.output)
     manifest_path = output_path.with_suffix(output_path.suffix + ".manifest.json")
