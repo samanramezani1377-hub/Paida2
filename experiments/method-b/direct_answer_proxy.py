@@ -2,9 +2,9 @@
 """Drop-in E5 /embed proxy that substitutes Method B probabilities for query-passage pairs.
 
 Non-pair embedding requests are forwarded unchanged to the original E5 service.
-For pair scoring, the probability is encoded as a cosine-equivalent vector so the
-existing Rust Direct Answer scoring, thresholds, candidate rules and tests remain
-unchanged.
+For pair scoring, probabilities are encoded on a reversible cosine-compatible
+scale. The Rust Direct Answer path decodes them and applies the checkpoint's
+validation-calibrated probability threshold for Method B only.
 """
 import argparse
 import json
