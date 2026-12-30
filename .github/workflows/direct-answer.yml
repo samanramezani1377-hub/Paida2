@@ -58,10 +58,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_SNAPSHOT_ID: ${{ inputs.snapshot_id }}
-          EVALUATION_CUTOFF: ${{ github.run_started_at }}
         run: |
           set -euo pipefail
-          all=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | jq -s --arg cutoff "$EVALUATION_CUTOFF" '[.[].artifacts[]? | select(.created_at <= $cutoff)]')
+          cutoff=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          all=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | jq -s --arg cutoff "$cutoff" '[.[].artifacts[]? | select(.created_at <= $cutoff)]')
           if [[ -n "$REQUESTED_SNAPSHOT_ID" ]]; then
             complete=$(jq -c --arg n "paida2-main-search-index-$REQUESTED_SNAPSHOT_ID" '[.[]|select(.expired==false and .name==$n and .size_in_bytes>0)]|sort_by(.created_at)|last // empty' <<<"$all")
             resumable=$(jq -c --arg p "paida2-main-index-checkpoint-$REQUESTED_SNAPSHOT_ID-" '[.[]|select(.expired==false and (.name|startswith($p)) and .size_in_bytes>0)]|sort_by(.created_at)|last // empty' <<<"$all")
