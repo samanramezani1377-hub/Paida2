@@ -1,5 +1,8 @@
 import random
 import unittest
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 
 import prepare_answer_quality_data as builder
 
@@ -38,6 +41,35 @@ class DistractorSamplingTests(unittest.TestCase):
     def test_rejects_non_positive_sample_size(self):
         with self.assertRaises(ValueError):
             builder.sample_distractors([], {"question": "q", "doc_id": "d", "answerable": False, "answer": ""}, random.Random(1), 0)
+
+    def test_build_keeps_every_bundle_between_five_and_thirteen_candidates(self):
+        splits = {}
+        for split in builder.SPLITS:
+            rows = []
+            for index in range(18):
+                sentences = [f"جمله شماره {n} درباره موضوع علمی متفاوت برای سند {index}" for n in range(10)]
+                answerable = index < 14
+                if answerable:
+                    sentences[4] += f" و پاسخ ویژه {index}"
+                rows.append({
+                    "question": f"این سؤال درباره سند شماره {index} چیست؟",
+                    "context": ". ".join(sentences) + ".",
+                    "model_answer": f"پاسخ ویژه {index}" if answerable else "",
+                    "is_answerable": answerable
+                })
+            splits[split] = rows
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "bundles.jsonl"
+            with patch.object(builder, "load_dataset", return_value=splits):
+                builder.build(output, seed=20261229)
+            grouped = {}
+            for line in output.read_text(encoding="utf-8").splitlines():
+                row = __import__("json").loads(line)
+                grouped.setdefault((row["split"], row["case_id"]), []).append(row)
+            self.assertTrue(grouped)
+            for bundle in grouped.values():
+                self.assertGreaterEqual(len(bundle), builder.MIN_CANDIDATES)
+                self.assertLessEqual(len(bundle), builder.MAX_CANDIDATES)
 
 
 if __name__ == "__main__":
