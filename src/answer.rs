@@ -196,7 +196,7 @@ pub fn extract_direct_answer_scored(
     let method_b_threshold = std::env::var("PAIDA_METHOD_B_THRESHOLD")
         .ok()
         .and_then(|value| value.parse::<f32>().ok())
-        .filter(|value| value.is_finite() && (0.0..=1.0).contains(value));
+        .filter(|value| value.is_finite() && (0.0..=1.000001).contains(value));
     let mut candidates = Vec::new();
     for (rank, page) in pages.iter().take(MAX_PAGES).enumerate() {
         if !is_http_url(&page.url) {
