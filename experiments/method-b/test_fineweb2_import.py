@@ -23,6 +23,29 @@ class FineWeb2ImportTests(unittest.TestCase):
         ], max_queries=1)
         self.assertEqual([row["query_id"] for row in rows], ["fineweb2-ir-fa-1"])
 
+    def test_rejects_noncontiguous_shared_ids(self):
+        with self.assertRaises(ValueError):
+            convert_triplet_rows([
+                {"shared_id": 1, "query": "q1", "pos": "p1", "neg": "n1"},
+                {"shared_id": 2, "query": "q2", "pos": "p2", "neg": "n2"},
+                {"shared_id": 1, "query": "q1", "pos": "p1", "neg": "n3"},
+            ], max_queries=3)
+
+    def test_synthetic_labels_are_train_only(self):
+        base = {
+            "query_id": "q1", "query": "query", "candidates": [
+                {"doc_id": "p", "text": "positive", "label": 1, "label_source": "synthetic"},
+                {"doc_id": "n", "text": "negative", "label": 0, "label_source": "synthetic"},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "train.jsonl"
+            path.write_text(json.dumps({**base, "split": "train"}) + "\n", encoding="utf-8")
+            self.assertEqual(len(load(path)), 1)
+            path.write_text(json.dumps({**base, "split": "validation"}) + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "synthetic labels are allowed only"):
+                load(path)
+
     def test_rejects_missing_triplet_fields(self):
         with self.assertRaises(ValueError):
             convert_triplet_rows([{"shared_id": 1, "query": "q", "pos": "p"}])
