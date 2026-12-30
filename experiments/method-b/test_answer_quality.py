@@ -25,6 +25,21 @@ class AnswerQualityTests(unittest.TestCase):
         self.assertEqual(result["answerable_groups"],1)
         self.assertEqual(result["unanswerable_groups"],2)
 
+    def test_epoch_batches_are_deterministic_and_resume_by_cursor(self):
+        full = list(t.epoch_batches(23, 17, 4, batch_size=5))
+        resumed = list(t.epoch_batches(23, 17, 4, batch_size=5))[2:]
+        self.assertEqual([x.tolist() for x in full[2:]], [x.tolist() for x in resumed])
+        self.assertEqual(sum(len(batch) for batch in full), 23)
+        self.assertEqual(len(set(int(i) for batch in full for i in batch)), 23)
+
+    def test_checkpoint_state_records_mid_epoch_cursor(self):
+        classifier = t.SGDClassifier(loss="log_loss")
+        state = t.checkpoint_state(classifier, "abc", 17, "", 2, 6, 2, 8, "prepared")
+        self.assertEqual(state["completed_epochs"], 2)
+        self.assertEqual(state["epoch_in_progress"], 2)
+        self.assertEqual(state["completed_batches_in_epoch"], 8)
+        self.assertEqual(state["data_sha256"], "abc")
+
     def test_rejects_malformed_rows(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/"bad.jsonl"
