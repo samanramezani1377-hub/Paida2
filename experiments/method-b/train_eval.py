@@ -33,7 +33,8 @@ def load(path):
   for c in q["candidates"]:
    if not c.get("doc_id") or not str(c.get("text","")).strip():raise ValueError("candidate missing id/text")
    if c.get("label") not in (None,0,1):raise ValueError("label must be null/0/1")
-   if c.get("label") is not None and c.get("label_source") not in ("gold","human","synthetic"):raise ValueError("unsupported label source")\n   if c.get("label_source")=="synthetic" and q.get("split")!="train":raise ValueError("synthetic labels are allowed only in the training split")
+   if c.get("label") is not None and c.get("label_source") not in ("gold","human","synthetic"):raise ValueError("unsupported label source")
+   if c.get("label_source")=="synthetic" and q.get("split")!="train":raise ValueError("synthetic labels are allowed only in the training split")
    if c.get("label")==1 and c.get("label_source")=="human" and not c.get("evidence_spans"):raise ValueError("human positive requires evidence")
   rows.append(q)
  if not rows or len({str(q["query_id"]) for q in rows})!=len(rows):raise ValueError("empty or duplicate queries")
