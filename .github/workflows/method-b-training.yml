@@ -192,7 +192,7 @@ jobs:
           python experiments/method-b/prepare_fineweb2_ir.py \
             --base-dataset "$METHOD_B_DATA_DIR/public-combined.jsonl" \
             --output "$METHOD_B_DATA_DIR/fineweb2-combined.jsonl" \
-            --max-triplets "$MAX_TRIPLETS" \
+            --max-triplets "$MAX_TRIPLETS" 
           test -s "$METHOD_B_DATA_DIR/fineweb2-combined.jsonl"
           test -s "$METHOD_B_DATA_DIR/fineweb2-combined.jsonl.manifest.json"
           echo "DATASET_PATH=$METHOD_B_DATA_DIR/fineweb2-combined.jsonl" >> "$GITHUB_ENV"
