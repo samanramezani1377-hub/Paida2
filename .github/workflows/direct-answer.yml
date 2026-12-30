@@ -254,7 +254,8 @@ jobs:
           : "${METHOD_B_SOURCE_RUN_ATTEMPT:=}"
           : "${METHOD_B_CHECKPOINT_SHA256:=}"
           target/release/paida direct-answer-eval             --dataset queries/direct-answer.jsonl             --mode "$EVALUATION_MODE"             --vespa-url "$PAIDA_VESPA_URL"             --embedding-url "$PAIDA_EMBEDDING_URL"             --data-dir "$RUNNER_TEMP/paida2-direct-answer"             --output report/direct-answer-metrics.json             | tee report/direct-answer-console.json
-          python3 - "$SNAPSHOT_ID" "$EVALUATION_SCOPE" "$EVALUATION_MODE" "$MODEL_VARIANT" "$METHOD_B_SOURCE_RUN_ID" "$METHOD_B_SOURCE_RUN_ATTEMPT" "$METHOD_B_CHECKPOINT_SHA256" <<'PY'
+          DATASET_SHA256=$(sha256sum queries/direct-answer.jsonl | cut -c1-64)
+          python3 - "$SNAPSHOT_ID" "$EVALUATION_SCOPE" "$EVALUATION_MODE" "$MODEL_VARIANT" "$METHOD_B_SOURCE_RUN_ID" "$METHOD_B_SOURCE_RUN_ATTEMPT" "$METHOD_B_CHECKPOINT_SHA256" "$DATASET_SHA256" <<'PY'
           import json,sys
           p="report/direct-answer-metrics.json"
           data=json.load(open(p,encoding="utf-8"))
@@ -264,6 +265,8 @@ jobs:
                 "method_b_source_run_id":sys.argv[5] or None,
                 "method_b_source_run_attempt":sys.argv[6] or None,
                 "method_b_checkpoint_sha256":sys.argv[7] or None,
+                "dataset_sha256":sys.argv[8],
+                "score_backend":"E5 cosine" if sys.argv[4]=="baseline-e5" else "Method B probability mapped to existing Direct Answer score scale",
                 "answer_generation":"extractive; production Rust implementation; no LLM"}
           json.dump({"metadata":meta,"tracks":data},open(p,"w",encoding="utf-8"),ensure_ascii=False,indent=2)
           with open("report/direct-answer-summary.md","w",encoding="utf-8") as f:
