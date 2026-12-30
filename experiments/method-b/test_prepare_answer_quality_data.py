@@ -5,6 +5,8 @@ import prepare_answer_quality_data as builder
 
 
 class DistractorSamplingTests(unittest.TestCase):
+    def test_default_distractor_sample_size_is_64(self):
+        self.assertEqual(builder.DISTRACTOR_SAMPLE_SIZE, 64)
     def test_sampling_is_bounded_and_excludes_own_document_and_answer_leaks(self):
         pool = [
             {"text": f"متن عمومی شماره {index} درباره موضوع متفاوت", "doc_id": f"doc-{index}"}
