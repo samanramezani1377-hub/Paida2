@@ -595,6 +595,22 @@ impl Engine {
 /// Preserve Vespa order while preferring distinct domains. Exact URL and
 /// normalized-body duplicates are removed before any passage embedding work.
 /// Shared production Direct Answer path used by HTTP serving and offline evaluation.
+/// Count the retrieved and answer-eligible material before semantic scoring.
+pub fn answer_candidate_diagnostics(query: &str, hits: &[SearchHit]) -> (usize, usize) {
+    let selected = select_answer_pages(hits);
+    let pages = selected
+        .iter()
+        .map(|hit| AnswerPage {
+            url: hit.url.clone(),
+            title: hit.title.clone(),
+            description: hit.description.clone(),
+            body: hit.answer_body.clone(),
+        })
+        .collect::<Vec<_>>();
+    let candidates = answer_candidate_texts(query, &pages);
+    (selected.len(), candidates.len())
+}
+
 pub async fn answer_from_hits_with_index(
     index: &SearchIndex,
     query: &str,
