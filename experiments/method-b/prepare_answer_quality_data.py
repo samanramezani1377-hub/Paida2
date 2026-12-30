@@ -5,19 +5,25 @@ import random
 import re
 from collections import Counter
 from pathlib import Path
+
 from datasets import load_dataset
 
 DATASET_ID = "safora/PersianSciQA-Extractive"
 DATASET_REVISION = "8941eee"
 SPLITS = ("train", "validation", "test")
 OMIT_EVIDENCE_RATE = 0.35
+# Bound the per-question negative search independently of corpus size.
+DISTRACTOR_SAMPLE_SIZE = 256
+
 
 def norm(value):
     table = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹يك", "01234567890123456789یک")
     return " ".join(re.findall(r"[\w]+", str(value).translate(table).lower().replace("\u200c", " "), flags=re.UNICODE))
 
+
 def split_sentences(text):
     return [s.strip() for s in re.split(r"(?<=[.!?؟؛])\s+|[\r\n]+", text) if s.strip()]
+
 
 def chunks(context):
     sentences = split_sentences(context)
@@ -38,12 +44,44 @@ def chunks(context):
             result.append(value)
     return result
 
+
 def contains_answer(text, answer):
     a, t = norm(answer), norm(text)
     return bool(a and (" " + a + " ") in (" " + t + " "))
 
+
 def stable_id(*parts):
     return hashlib.sha256("|".join(map(str, parts)).encode("utf-8")).hexdigest()[:20]
+
+
+def sample_distractors(pool, item, rng, sample_size=DISTRACTOR_SAMPLE_SIZE):
+    """Inspect at most sample_size passages, then prefer low query-overlap negatives."""
+    if sample_size < 1:
+        raise ValueError("sample_size must be positive")
+    query_terms = set(norm(item["question"]).split())
+    eligible = []
+    # The full passage pool is built once per split. Per question, only a bounded
+    # random subset is examined; this avoids the previous O(questions * passages)
+    # scan and full distractor sort.
+    for other in pool:
+        if other["doc_id"] == item["doc_id"]:
+            continue
+        for passage in other["chunks"]:
+            eligible.append((passage, other["doc_id"]))
+    if not eligible:
+        return [], 0
+    sampled = rng.sample(eligible, min(sample_size, len(eligible)))
+    scored = []
+    for passage, doc_id in sampled:
+        if item["answerable"] and contains_answer(passage, item["answer"]):
+            continue
+        overlap = len(query_terms & set(norm(passage).split()))
+        scored.append((overlap, passage, doc_id))
+    # Shuffle first to randomize ties while retaining deterministic seeded output.
+    rng.shuffle(scored)
+    scored.sort(key=lambda value: value[0])
+    return scored, len(sampled)
+
 
 def build(output, seed):
     ds = load_dataset(DATASET_ID, revision=DATASET_REVISION)
@@ -69,6 +107,12 @@ def build(output, seed):
                     "context": context, "doc_id": doc_id, "chunks": pieces}
             source_rows.append(item)
             pool.append(item)
+
+        # Flatten once; sampling this compact pool is bounded per question.
+        passage_pool = [
+            {"text": passage, "doc_id": item["doc_id"]}
+            for item in pool for passage in item["chunks"]
+        ]
         for item in source_rows:
             positives = [p for p in item["chunks"] if item["answerable"] and contains_answer(p, item["answer"])]
             if item["answerable"] and not positives:
@@ -79,20 +123,19 @@ def build(output, seed):
             visible_positive = [] if hide_evidence else positives
             candidates = [{"text": p, "label": 1, "doc_id": item["doc_id"], "kind": "answer_evidence"} for p in visible_positive]
             candidates.extend({"text": p, "label": 0, "doc_id": item["doc_id"], "kind": "same_document_near_miss"} for p in negatives)
-            query_terms = set(norm(item["question"]).split())
-            distractors = []
-            for other in pool:
-                if other["doc_id"] == item["doc_id"]:
-                    continue
-                for passage in other["chunks"]:
-                    if item["answerable"] and contains_answer(passage, item["answer"]):
-                        continue
-                    overlap = len(query_terms & set(norm(passage).split()))
-                    distractors.append((overlap, passage, other["doc_id"]))
-            rng.shuffle(distractors)
-            # Near-miss negatives come from the same source context; external distractors are kept low-overlap to reduce accidental answer leakage.\n            distractors.sort(key=lambda value: (value[0], rng.random()))
+
+            # Filter this question's own document and answer leakage while scoring
+            # only a bounded random sample of the corpus passage pool.
+            other_pool = [entry for entry in passage_pool if entry["doc_id"] != item["doc_id"]]
+            sampled, inspected = sample_distractors(
+                [{"doc_id": item["doc_id"], "chunks": []}] +
+                [{"doc_id": doc_id, "chunks": [passage]} for passage, doc_id in
+                 [(entry["text"], entry["doc_id"]) for entry in other_pool]],
+                item, rng
+            )
+            stats[split + "_distractor_passages_inspected"] += inspected
             desired = rng.randint(5, 13)
-            for _, passage, doc_id in distractors:
+            for _, passage, doc_id in sampled:
                 if len(candidates) >= desired:
                     break
                 candidates.append({"text": passage, "label": 0, "doc_id": doc_id, "kind": "retrieval_distractor"})
@@ -115,6 +158,7 @@ def build(output, seed):
             stats[split + ("_answerable_groups" if group_answerable else "_unanswerable_groups")] += 1
             if hide_evidence:
                 stats[split + "_synthetic_missing_evidence_groups"] += 1
+
     if not output_rows:
         raise ValueError("No candidates generated; check source schema and answer-span matching")
     for split in SPLITS:
@@ -129,6 +173,7 @@ def build(output, seed):
     manifest = {
         "dataset_id": DATASET_ID, "dataset_revision": DATASET_REVISION,
         "license": "CC-BY-SA-4.0", "seed": seed, "omit_evidence_rate": OMIT_EVIDENCE_RATE,
+        "distractor_sample_size": DISTRACTOR_SAMPLE_SIZE,
         "candidate_rows": len(output_rows), "stats": dict(stats),
         "splits": {split: {
             "candidate_rows": sum(1 for row in output_rows if row["split"] == split),
@@ -138,10 +183,11 @@ def build(output, seed):
             "unanswerable_groups": stats[split + "_unanswerable_groups"],
             "synthetic_missing_evidence_groups": stats[split + "_synthetic_missing_evidence_groups"]
         } for split in SPLITS},
-        "construction": "Multi-document question bundles; answer-bearing chunks are hidden in a deterministic random subset of answerable questions."
+        "construction": "Multi-document bundles with deterministic bounded distractor sampling; answer evidence is hidden for a seeded random subset."
     }
     out.with_suffix(out.suffix + ".manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(manifest, ensure_ascii=False, indent=2))
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
