@@ -283,6 +283,28 @@ jobs:
           compression-level: 6
           retention-days: 90
 
+  compare:
+    name: Compare baseline and Method B reports
+    if: always()
+    needs: evaluate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download both evaluation reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p comparison/input comparison/output
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern "paida2-direct-answer-report-*" --dir comparison/input || true
+          python3 tools/compare_direct_answer_reports.py --reports comparison/input --output comparison/output
+      - name: Upload side-by-side comparison
+        if: always() && hashFiles('comparison/output/direct-answer-comparison.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-direct-answer-comparison-${{ github.run_id }}-${{ github.run_attempt }}
+          path: comparison/output/
+          if-no-files-found: error
+          retention-days: 90
       - name: Stop temporary inference services
         if: always()
         run: |
