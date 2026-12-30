@@ -386,7 +386,10 @@ fn summarize(track: &'static str, results: Vec<CaseResult>) -> TrackReport {
         retrieved_hits_total: results.iter().map(|row| row.retrieved_hits).sum(),
         selected_pages_total: results.iter().map(|row| row.selected_pages).sum(),
         candidate_sentences_total: results.iter().map(|row| row.candidate_sentences).sum(),
-        zero_candidate_cases: results.iter().filter(|row| row.candidate_sentences == 0).count(),
+        zero_candidate_cases: results
+            .iter()
+            .filter(|row| row.candidate_sentences == 0)
+            .count(),
         results,
     }
 }
