@@ -221,7 +221,7 @@ jobs:
           done
           docker logs paida2-method-b-e5 || true
           echo "E5 did not become healthy" >&2; exit 1
-      - name: Train and evaluate with graceful checkpointing
+      - name: Evaluate checkpoint or train with graceful checkpointing
         env:
           EPOCHS: ${{ inputs.epochs }}
           SEED: ${{ inputs.seed }}
@@ -233,7 +233,12 @@ jobs:
           mkdir -p artifacts report
           args=(--dataset "$DATASET_PATH" --embedding-url "$PAIDA_EMBEDDING_URL" --checkpoint-out artifacts/method-b-checkpoint.joblib --report-dir report --epochs "$EPOCHS" --seed "$SEED" --target-precision "$TARGET_PRECISION" --time-budget-seconds 9000 --checkpoint-every-batches 500)
           if [[ -n "${METHOD_B_CHECKPOINT_IN:-}" ]]; then args+=(--checkpoint-in "$METHOD_B_CHECKPOINT_IN"); fi
-          if [[ "$SKIP_TRAINING" == "true" ]]; then args+=(--evaluate-only); fi
+          if [[ "$SKIP_TRAINING" == "true" ]]; then
+            echo "Execution mode: EVALUATION ONLY — classifier fitting is disabled."
+            args+=(--evaluate-only)
+          else
+            echo "Execution mode: TRAINING/RESUME — classifier fitting is enabled."
+          fi
           if [[ "$LEGACY_SPLIT_EVAL" == "true" ]]; then
             LEGACY_DATASET_PATH="$RUNNER_TEMP/method-b-legacy-data/public-combined.jsonl"
             test -s "$LEGACY_DATASET_PATH"
