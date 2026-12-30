@@ -170,7 +170,7 @@ async fn answer_semantic_scores(
     inputs.push(format!("query: {}", query.trim()));
     inputs.extend(candidates.iter().map(|text| format!("passage: {text}")));
     let mut vectors = Vec::<Vec<f32>>::with_capacity(inputs.len());
-    for batch in inputs.chunks(32) {
+    for batch in inputs.chunks(64) {
         let value: serde_json::Value = client
             .post(format!("{}/embed", embedding_url.trim_end_matches('/')))
             .json(&serde_json::json!({"inputs": batch, "truncate": true}))
