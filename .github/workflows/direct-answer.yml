@@ -17,6 +17,17 @@ on:
         required: false
         default: ""
         type: string
+      checkpoint_source:
+        description: "Scorer checkpoint family"
+        required: true
+        default: method_b
+        type: choice
+        options: [method_b, answer_quality]
+      checkpoint_run_id:
+        description: "Optional exact training run ID; 0 selects newest usable checkpoint of chosen family"
+        required: true
+        default: "0"
+        type: string
 
 permissions:
   actions: read
@@ -170,44 +181,53 @@ jobs:
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
           echo "Selected snapshot: $snapshot_id ($scope)"
 
-      - name: Restore latest valid Method B checkpoint
+      - name: Restore selected answer scorer checkpoint
         env:
           GH_TOKEN: ${{ github.token }}
+          CHECKPOINT_SOURCE: ${{ inputs.checkpoint_source }}
+          CHECKPOINT_RUN_ID: ${{ inputs.checkpoint_run_id }}
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/paida2-method-b-source"
-          artifacts=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | jq -s '[.[].artifacts[]? | select(.name=="paida2-method-b-checkpoint" and .expired==false and .size_in_bytes>0)] | sort_by(.created_at) | reverse')
+          if [[ "$CHECKPOINT_SOURCE" == "answer_quality" ]]; then
+            artifact_name="paida2-answer-quality-checkpoint"
+            expected_path=".github/workflows/direct-answer-quality-training.yml"
+          else
+            artifact_name="paida2-method-b-checkpoint"
+            expected_path=".github/workflows/method-b-training.yml"
+          fi
+          if [[ "$CHECKPOINT_RUN_ID" != "0" && ! "$CHECKPOINT_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "checkpoint_run_id must be 0 or a numeric run ID." >&2; exit 1
+          fi
+          if [[ "$CHECKPOINT_RUN_ID" == "0" ]]; then
+            artifacts=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | jq -s --arg n "$artifact_name" '[.[].artifacts[]? | select(.name==$n and .expired==false and .size_in_bytes>0)] | sort_by(.created_at) | reverse')
+          else
+            artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CHECKPOINT_RUN_ID/artifacts" | jq -c --arg n "$artifact_name" '[.artifacts[]? | select(.name==$n and .expired==false and .size_in_bytes>0)] | sort_by(.created_at) | reverse')
+          fi
           selected=""
           while IFS= read -r artifact; do
             [[ -n "$artifact" ]] || continue
             run_id=$(jq -r '.workflow_run.id' <<<"$artifact")
             [[ "$run_id" =~ ^[0-9]+$ ]] || continue
             run_meta=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")
-            if [[ "$(jq -r '.path' <<<"$run_meta")" != ".github/workflows/method-b-training.yml" || "$(jq -r '.head_branch' <<<"$run_meta")" != "main" ]]; then
-              continue
-            fi
+            if [[ "$(jq -r '.path' <<<"$run_meta")" != "$expected_path" || "$(jq -r '.head_branch' <<<"$run_meta")" != "main" ]]; then continue; fi
             attempt=$(jq -r '.run_attempt' <<<"$run_meta")
-            checkpoint_dir="$RUNNER_TEMP/paida2-method-b-source/$run_id-$attempt"
+            checkpoint_dir="$RUNNER_TEMP/paida2-selected-checkpoint/$run_id-$attempt"
             mkdir -p "$checkpoint_dir"
-            if ! gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name paida2-method-b-checkpoint --dir "$checkpoint_dir" >/dev/null 2>&1; then
-              continue
-            fi
+            if ! gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$artifact_name" --dir "$checkpoint_dir" >/dev/null 2>&1; then continue; fi
             checkpoint="$checkpoint_dir/method-b-checkpoint.joblib"
             if ! python - "$checkpoint" <<'PY'
           import joblib,sys
           s=joblib.load(sys.argv[1])
-          assert s.get("version")==3
+          assert s.get("version")==3 and s.get("fitted") is True
           assert s.get("phase") in ("complete","paused","training","embedding")
-          assert s.get("fitted") is True
           assert s.get("model")=="intfloat/multilingual-e5-small"
           c=s.get("classifier")
           assert getattr(c,"coef_",None) is not None and c.coef_.shape[1]==1537
+          assert s.get("deployment_threshold") is not None
           PY
-            then
-              continue
-            fi
+            then continue; fi
             selected="$checkpoint"
-            echo "Selected latest usable Method B checkpoint from run $run_id attempt $attempt"
+            echo "Selected $CHECKPOINT_SOURCE checkpoint from run $run_id attempt $attempt"
             echo "METHOD_B_SOURCE_RUN_ID=$run_id" >> "$GITHUB_ENV"
             echo "METHOD_B_SOURCE_RUN_ATTEMPT=$attempt" >> "$GITHUB_ENV"
             echo "METHOD_B_CHECKPOINT_SHA256=$(sha256sum "$selected" | cut -d' ' -f1)" >> "$GITHUB_ENV"
@@ -224,26 +244,13 @@ jobs:
             break
           done < <(jq -c '.[]' <<<"$artifacts")
           if [[ -z "$selected" ]]; then
-            echo "No usable fitted Method B checkpoint artifact was found." >&2
-            exit 1
+            echo "No usable $CHECKPOINT_SOURCE checkpoint found for run ID $CHECKPOINT_RUN_ID." >&2; exit 1
           fi
           echo "METHOD_B_CHECKPOINT=$selected" >> "$GITHUB_ENV"
           threshold=$(python - "$selected" <<'PY'
-          import hashlib,joblib,sys
-          path=sys.argv[1]
-          state=joblib.load(path)
-          value=state.get("deployment_threshold")
-          if value is None:
-              # Compatibility is deliberately restricted to the exact previously
-              # verified checkpoint whose validation report recorded this threshold.
-              digest=hashlib.sha256(open(path,"rb").read()).hexdigest()
-              if digest!="1bff81ec52852601cbfb8bbfc7ba43847d40a054f569f53937545bd25867ecf2":
-                  raise SystemExit("Checkpoint has no persisted Method B threshold; retrain Method B before evaluating this checkpoint.")
-              value=0.6051267385482788
-              print("::warning::Using the recorded validation threshold for the exact legacy checkpoint.", file=sys.stderr, flush=True)
-          value=float(value)
-          if not 0.0 <= value <= 1.000001:
-              raise SystemExit("Invalid Method B deployment threshold")
+          import joblib,sys
+          value=float(joblib.load(sys.argv[1]).get("deployment_threshold"))
+          if not 0.0 <= value <= 1.000001: raise SystemExit("Invalid scorer deployment threshold")
           print(value)
           PY
           )
