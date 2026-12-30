@@ -305,11 +305,11 @@ jobs:
           json.dump({"metadata":meta,"tracks":raw},open(sys.argv[2],"w",encoding="utf-8"),ensure_ascii=False,indent=2)
           with open(sys.argv[2].replace("direct-answer-metrics.json","direct-answer-summary.md"),"w",encoding="utf-8") as f:
             f.write("# Direct Answer Evaluation\n\n")
-            f.write(f"- Snapshot: `{sys.argv[3]}`\\n- Scope: `{sys.argv[4]}`\\n- Mode: `{sys.argv[5]}`\\n")
+            f.write(f"- Snapshot: `{sys.argv[3]}`\n- Scope: `{sys.argv[4]}`\n- Mode: `{sys.argv[5]}`\n")
             for name,track in raw.items():
-              f.write(f"\\n## {name}\\n\\n")
+              f.write(f"\n## {name}\n\n")
               for key in ("cases","answer_coverage","answer_accuracy","abstention_precision","false_answer_rate","mean_latency_ms"):
-                f.write(f"- {key}: {track.get(key)}\\n")
+                f.write(f"- {key}: {track.get(key)}\n")
           PY
           }
 
