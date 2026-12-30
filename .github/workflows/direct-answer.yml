@@ -126,7 +126,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
-          key: ${{ runner.os }}-direct-answer-pip-${{ hashFiles('experiments/method-b/direct_answer_proxy.py') }}
+          key: ${{ runner.os }}-direct-answer-pip-${{ hashFiles('experiments/method-b/direct_answer_proxy.py', 'experiments/method-b/shared_embedding_cache.py') }}
           restore-keys: |
             ${{ runner.os }}-direct-answer-pip-
 
@@ -157,7 +157,7 @@ jobs:
         run: |
           set -euo pipefail
           python experiments/method-b/shared_embedding_cache.py \
-            --upstream "$PAIDA_E5_CACHE_URL" \
+            --upstream http://127.0.0.1:8081 \
             --listen 127.0.0.1:8083 \
             --max-entries 20000 \
             > "$RUNNER_TEMP/paida2-e5-cache.log" 2>&1 &
@@ -234,7 +234,7 @@ jobs:
           set -euo pipefail
           python experiments/method-b/direct_answer_proxy.py \
             --checkpoint "$METHOD_B_CHECKPOINT" \
-            --upstream http://127.0.0.1:8081 \
+            --upstream "$PAIDA_E5_CACHE_URL" \
             --listen 127.0.0.1:8082 \
             > "$RUNNER_TEMP/paida2-method-b-proxy.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/paida2-method-b-proxy.pid"
@@ -261,17 +261,6 @@ jobs:
             -v "$RUNNER_TEMP/paida2-direct-answer/vespa-var:/opt/vespa/var" \
             vespaengine/vespa:8.763.13
 
-      - name: Wait for Vespa while evaluator build completes
-        if: inputs.mode != 'fixed'
-        run: |
-          set -euo pipefail
-          for attempt in $(seq 1 180); do
-            if curl -fsS "$PAIDA_VESPA_URL/state/v1/health" >/dev/null; then exit 0; fi
-            sleep 10
-          done
-          docker logs paida2-direct-answer-vespa || true
-          echo "Vespa did not become healthy." >&2
-          exit 1
       - name: Validate Method B scorer and comparison helper syntax
         run: |
           set -euo pipefail
@@ -288,6 +277,18 @@ jobs:
           rustup toolchain install 1.94.0 --profile minimal
           rustup default 1.94.0
           cargo build --release --locked --bin paida
+
+      - name: Wait for Vespa while evaluator build completes
+        if: inputs.mode != 'fixed'
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 180); do
+            if curl -fsS "$PAIDA_VESPA_URL/state/v1/health" >/dev/null; then exit 0; fi
+            sleep 10
+          done
+          docker logs paida2-direct-answer-vespa || true
+          echo "Vespa did not become healthy." >&2
+          exit 1
 
       - name: Run unchanged Direct Answer evaluations concurrently
         env:
