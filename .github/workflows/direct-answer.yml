@@ -49,6 +49,54 @@ jobs:
           echo "SNAPSHOT_STORE=$RUNNER_TEMP/paida2-direct-answer" >> "$GITHUB_ENV"
           df -h /
 
+      - name: Cache Python packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-direct-answer-pip-${{ hashFiles('experiments/method-b/direct_answer_proxy.py', 'experiments/method-b/shared_embedding_cache.py') }}
+          restore-keys: |
+            ${{ runner.os }}-direct-answer-pip-
+
+      - name: Install shared inference dependencies and pull E5 image concurrently
+        run: |
+          set -euo pipefail
+          docker pull ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 > "$RUNNER_TEMP/paida2-e5-pull.log" 2>&1 &
+          pull_pid=$!
+          python -m pip install --disable-pip-version-check numpy scikit-learn joblib requests
+          wait "$pull_pid" || { cat "$RUNNER_TEMP/paida2-e5-pull.log"; exit 1; }
+
+      - name: Start E5 embedding service
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/paida2-direct-answer/embedding-cache"
+          docker run -d --name paida2-direct-answer-e5 -p 8081:80 \
+            -v "$RUNNER_TEMP/paida2-direct-answer/embedding-cache:/data" \
+            ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
+            --model-id intfloat/multilingual-e5-small --max-client-batch-size 64
+          for attempt in $(seq 1 180); do
+            if curl -fsS "$PAIDA_EMBEDDING_URL/health" >/dev/null; then exit 0; fi
+            sleep 10
+          done
+          echo "E5 embedding service did not become healthy." >&2
+          exit 1
+
+      - name: Start shared E5 embedding cache
+        run: |
+          set -euo pipefail
+          python experiments/method-b/shared_embedding_cache.py \
+            --upstream http://127.0.0.1:8081 \
+            --listen 127.0.0.1:8083 \
+            --max-entries 20000 \
+            > "$RUNNER_TEMP/paida2-e5-cache.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/paida2-e5-cache.pid"
+          for attempt in $(seq 1 60); do
+            if curl -fsS "$PAIDA_E5_CACHE_URL/health" >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/paida2-e5-cache.log" || true
+          echo "Shared E5 embedding cache did not become healthy." >&2
+          exit 1
+
       - name: Select newest complete index, falling back to newest resumable checkpoint
         if: inputs.mode != 'fixed'
         id: snapshot
@@ -121,54 +169,6 @@ jobs:
           echo "id=$snapshot_id" >> "$GITHUB_OUTPUT"
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
           echo "Selected snapshot: $snapshot_id ($scope)"
-
-      - name: Cache Python packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-direct-answer-pip-${{ hashFiles('experiments/method-b/direct_answer_proxy.py', 'experiments/method-b/shared_embedding_cache.py') }}
-          restore-keys: |
-            ${{ runner.os }}-direct-answer-pip-
-
-      - name: Install shared inference dependencies and pull E5 image concurrently
-        run: |
-          set -euo pipefail
-          docker pull ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 > "$RUNNER_TEMP/paida2-e5-pull.log" 2>&1 &
-          pull_pid=$!
-          python -m pip install --disable-pip-version-check numpy scikit-learn joblib requests
-          wait "$pull_pid" || { cat "$RUNNER_TEMP/paida2-e5-pull.log"; exit 1; }
-
-      - name: Start E5 embedding service
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/paida2-direct-answer/embedding-cache"
-          docker run -d --name paida2-direct-answer-e5 -p 8081:80 \
-            -v "$RUNNER_TEMP/paida2-direct-answer/embedding-cache:/data" \
-            ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
-            --model-id intfloat/multilingual-e5-small --max-client-batch-size 64
-          for attempt in $(seq 1 180); do
-            if curl -fsS "$PAIDA_EMBEDDING_URL/health" >/dev/null; then exit 0; fi
-            sleep 10
-          done
-          echo "E5 embedding service did not become healthy." >&2
-          exit 1
-
-      - name: Start shared E5 embedding cache
-        run: |
-          set -euo pipefail
-          python experiments/method-b/shared_embedding_cache.py \
-            --upstream http://127.0.0.1:8081 \
-            --listen 127.0.0.1:8083 \
-            --max-entries 20000 \
-            > "$RUNNER_TEMP/paida2-e5-cache.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/paida2-e5-cache.pid"
-          for attempt in $(seq 1 60); do
-            if curl -fsS "$PAIDA_E5_CACHE_URL/health" >/dev/null; then exit 0; fi
-            sleep 2
-          done
-          cat "$RUNNER_TEMP/paida2-e5-cache.log" || true
-          echo "Shared E5 embedding cache did not become healthy." >&2
-          exit 1
 
       - name: Restore latest valid Method B checkpoint
         env:
