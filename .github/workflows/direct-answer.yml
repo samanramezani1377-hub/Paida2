@@ -229,13 +229,18 @@ jobs:
           fi
           echo "METHOD_B_CHECKPOINT=$selected" >> "$GITHUB_ENV"
           threshold=$(python - "$selected" <<'PY'
-          import joblib,sys
-          value=joblib.load(sys.argv[1]).get("deployment_threshold")
+          import hashlib,joblib,sys
+          path=sys.argv[1]
+          state=joblib.load(path)
+          value=state.get("deployment_threshold")
           if value is None:
-              # Compatibility for the last pre-migration checkpoint. Its matching
-              # validation report recorded this exact calibrated threshold.
+              # Compatibility is deliberately restricted to the exact previously
+              # verified checkpoint whose validation report recorded this threshold.
+              digest=hashlib.sha256(open(path,"rb").read()).hexdigest()
+              if digest!="1bff81ec52852601cbfb8bbfc7ba43847d40a054f569f53937545bd25867ecf2":
+                  raise SystemExit("Checkpoint has no persisted Method B threshold; retrain Method B before evaluating this checkpoint.")
               value=0.6051267385482788
-              print("::warning::Legacy checkpoint has no persisted threshold; using its recorded validation threshold 0.6051267385482788.", flush=True)
+              print("::warning::Using the recorded validation threshold for the exact legacy checkpoint.", flush=True)
           value=float(value)
           if not 0.0 <= value <= 1.000001:
               raise SystemExit("Invalid Method B deployment threshold")
