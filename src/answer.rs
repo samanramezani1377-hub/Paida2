@@ -190,6 +190,13 @@ pub fn extract_direct_answer_scored(
     if !(2..=MAX_QUERY_TERMS).contains(&q.len()) {
         return None;
     }
+    // Method B exposes its calibrated probability through the cosine-compatible
+    // embedding adapter. When configured, use that probability threshold directly;
+    // keep the legacy E5 score gates unchanged when the variable is absent.
+    let method_b_threshold = std::env::var("PAIDA_METHOD_B_THRESHOLD")
+        .ok()
+        .and_then(|value| value.parse::<f32>().ok())
+        .filter(|value| value.is_finite() && (0.0..=1.0).contains(value));
     let mut candidates = Vec::new();
     for (rank, page) in pages.iter().take(MAX_PAGES).enumerate() {
         if !is_http_url(&page.url) {
@@ -210,20 +217,35 @@ pub fn extract_direct_answer_scored(
             let matched = q.iter().filter(|t| set.contains(*t)).count();
             let coverage = matched as f32 / q.len() as f32;
             let sem = semantic.get(&sentence).copied();
-            // A strong E5 match may recover a paraphrase with only one shared
-            // query term, but semantic similarity alone never qualifies evidence.
-            if matched == 0 || (matched < 2 && sem.unwrap_or(0.0) < 0.78) {
+            let method_b_probability = sem
+                .map(|cos| ((cos - 0.45) / 0.45).clamp(0.0, 1.0));
+            // A strong semantic match may recover a paraphrase with only one
+            // shared query term, but semantic similarity alone never qualifies evidence.
+            if matched == 0 {
                 continue;
             }
-            if coverage < MIN_COVERAGE && sem.unwrap_or(0.0) < 0.78 {
-                continue;
-            }
-            // E5 cosine is normalized to [0,1]; lexical coverage remains a signal.
-            let score = if let Some(cos) = sem {
-                0.45 * coverage + 0.55 * ((cos - 0.45) / 0.45).clamp(0.0, 1.0)
+            if let Some(threshold) = method_b_threshold {
+                if method_b_probability.unwrap_or(0.0) < threshold || matched < 2 {
+                    continue;
+                }
             } else {
-                coverage
-            } + 0.015 / (rank as f32 + 1.0);
+                if matched < 2 && sem.unwrap_or(0.0) < 0.78 {
+                    continue;
+                }
+                if coverage < MIN_COVERAGE && sem.unwrap_or(0.0) < 0.78 {
+                    continue;
+                }
+            }
+            // Method B ranks by its calibrated probability. E5 retains its
+            // established lexical/semantic blend and rank tie-breaker.
+            let score = if method_b_threshold.is_some() {
+                method_b_probability.unwrap_or(0.0)
+            } else if let Some(cos) = sem {
+                0.45 * coverage + 0.55 * ((cos - 0.45) / 0.45).clamp(0.0, 1.0)
+                    + 0.015 / (rank as f32 + 1.0)
+            } else {
+                coverage + 0.015 / (rank as f32 + 1.0)
+            };
             candidates.push(Candidate {
                 key: terms.join(" "),
                 text: sentence,
@@ -241,7 +263,7 @@ pub fn extract_direct_answer_scored(
     }
     candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
     let best = candidates.first()?.clone();
-    if best.score < MIN_SCORE {
+    if method_b_threshold.is_none() && best.score < MIN_SCORE {
         return None;
     }
     if candidates
