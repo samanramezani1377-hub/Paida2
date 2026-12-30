@@ -23,6 +23,12 @@ on:
         required: true
         default: "experiments/method-b/data/seed.jsonl"
         type: string
+      fineweb2_max_triplets:
+        description: "Maximum Persian FineWeb2-IR training triplet rows to stream (training only)"
+        required: true
+        default: "25000"
+        type: choice
+        options: ["10000", "25000", "50000", "100000"]
       resume_run_id:
         description: "Source run ID; for training resume keep skip_training=false and legacy_split_eval=false; use 0 for a fresh run"
         required: true
@@ -186,8 +192,7 @@ jobs:
           python experiments/method-b/prepare_fineweb2_ir.py \
             --base-dataset "$METHOD_B_DATA_DIR/public-combined.jsonl" \
             --output "$METHOD_B_DATA_DIR/fineweb2-combined.jsonl" \
-            --max-queries "$MAX_QUERIES" \
-            --max-negatives 2
+            --max-triplets "$MAX_TRIPLETS" \
           test -s "$METHOD_B_DATA_DIR/fineweb2-combined.jsonl"
           test -s "$METHOD_B_DATA_DIR/fineweb2-combined.jsonl.manifest.json"
           echo "DATASET_PATH=$METHOD_B_DATA_DIR/fineweb2-combined.jsonl" >> "$GITHUB_ENV"
