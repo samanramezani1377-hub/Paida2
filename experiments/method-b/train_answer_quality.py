@@ -12,7 +12,11 @@ from sklearn.metrics import confusion_matrix, precision_score, recall_score
 
 MODEL = "intfloat/multilingual-e5-small"
 DIM = 384
-VERSION = 3
+VERSION = 4
+TRAINING_PLAN = "multi-document-answer-quality-v3"
+BATCH_SIZE = 256
+CHECKPOINT_EVERY_BATCHES = 8
+
 
 def load_examples(path):
     rows = []
@@ -30,6 +34,7 @@ def load_examples(path):
         raise ValueError("empty multi-document dataset")
     return rows
 
+
 def embed(texts, url):
     vectors = []
     for start in range(0, len(texts), 32):
@@ -46,6 +51,7 @@ def embed(texts, url):
             vectors.append(vector)
     return vectors
 
+
 def features(rows, vector_map):
     x = np.empty((len(rows), 1537), dtype=np.float32)
     y = np.asarray([row["label"] for row in rows], dtype=np.int64)
@@ -60,6 +66,7 @@ def features(rows, vector_map):
         x[index, -1] = float(query_vector @ passage_vector / (qnorm * pnorm)) if qnorm and pnorm else 0.0
     return x, y
 
+
 def choose_threshold(y, scores, target):
     options = []
     for cutoff in sorted(set([0.0, 1.000001] + scores.tolist())):
@@ -69,6 +76,7 @@ def choose_threshold(y, scores, target):
         if predicted.sum() and precision >= target:
             options.append((recall, precision, float(cutoff)))
     return max(options)[2] if options else 1.000001
+
 
 def evaluate(rows, y, scores, cutoff):
     predicted = (scores >= cutoff).astype(int)
@@ -100,6 +108,7 @@ def evaluate(rows, y, scores, cutoff):
         "false_answer_rate": false_answers / len(unanswerable) if unanswerable else None
     }
 
+
 def dump(state, path):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -108,6 +117,23 @@ def dump(state, path):
     with temporary.open("rb+") as handle:
         os.fsync(handle.fileno())
     os.replace(temporary, path)
+
+
+def checkpoint_state(classifier, dataset_hash, seed, source_run_id, completed_epochs,
+                     target_epochs, epoch_in_progress, completed_batches, status):
+    return {
+        "version": VERSION, "model": MODEL, "seed": seed, "classifier": classifier,
+        "cache": {}, "trained": [], "base_trained": [], "pending_new": [], "fingerprints": {},
+        "data_sha256": dataset_hash, "training_plan_sha256": TRAINING_PLAN,
+        "phase": "training", "status": status, "completed_epochs": completed_epochs,
+        "target_epochs": target_epochs, "epoch_in_progress": epoch_in_progress,
+        "completed_batches_in_epoch": completed_batches, "batch_size": BATCH_SIZE,
+        "checkpoint_every_batches": CHECKPOINT_EVERY_BATCHES, "fitted": hasattr(classifier, "classes_"),
+        "rng_state": None, "deployment_threshold": None,
+        "training_objective": "multi-document answer-bearing evidence correctness",
+        "source_run_id": source_run_id
+    }
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -138,22 +164,48 @@ def main():
     if len({row["case_id"] for row in groups["train"] if row["label"] == 1}) < 2:
         raise ValueError("need at least two positive training query groups")
 
+    dataset_hash = hashlib.sha256(Path(args.dataset).read_bytes()).hexdigest()
+    old = joblib.load(args.checkpoint_in) if args.checkpoint_in else None
+    if old:
+        if old.get("version") not in (3, VERSION) or old.get("model") != MODEL or old.get("seed") != args.seed:
+            raise ValueError("checkpoint version/model/seed mismatch")
+        classifier = old["classifier"]
+        if not hasattr(classifier, "partial_fit") or (
+            hasattr(classifier, "classes_") and classifier.coef_.shape[1] != 1537
+        ):
+            raise ValueError("source is not a compatible 1537-feature checkpoint")
+        # A partial checkpoint from this training plan must resume against exactly
+        # the same generated dataset. Older Method B checkpoints remain valid warm starts.
+        if old.get("training_plan_sha256") == TRAINING_PLAN and old.get("data_sha256") != dataset_hash:
+            raise ValueError("resume dataset hash mismatch; use the matching dataset artifact")
+        previous_epochs = int(old.get("completed_epochs", 0) or 0)
+        epoch_in_progress = int(old.get("epoch_in_progress", previous_epochs) or 0)
+        completed_batches = int(old.get("completed_batches_in_epoch", 0) or 0)
+    else:
+        classifier = SGDClassifier(loss="log_loss", alpha=0.0001, random_state=args.seed, average=True)
+        previous_epochs = 0
+        epoch_in_progress = 0
+        completed_batches = 0
+
+    target_epochs = previous_epochs + args.epochs
+    # Publish a valid bootstrap/carry-forward checkpoint before embedding starts.
+    # This preserves the fresh initial state or restored source if the job is cancelled
+    # during the expensive E5 embedding phase.
+    initial = checkpoint_state(
+        classifier, dataset_hash, args.seed, args.source_run_id, previous_epochs,
+        target_epochs, epoch_in_progress, completed_batches,
+        "running" if hasattr(classifier, "classes_") else "prepared"
+    )
+    if old:
+        initial["deployment_threshold"] = old.get("deployment_threshold")
+    dump(initial, args.checkpoint_out)
+
     selected = groups["train"] + groups["validation"] + groups["test"]
     unique_texts = list(dict.fromkeys(value for row in selected for value in ("query: " + row["query"], "passage: " + row["text"])))
     embedded = embed(unique_texts, args.embedding_url)
     vector_map = dict(zip(unique_texts, embedded))
     x, y = features(selected, vector_map)
     indices = {split: np.asarray([i for i, row in enumerate(selected) if row["split"] == split]) for split in groups}
-
-    old = joblib.load(args.checkpoint_in) if args.checkpoint_in else None
-    if old:
-        if old.get("version") != VERSION or old.get("model") != MODEL or old.get("seed") != args.seed:
-            raise ValueError("checkpoint version/model/seed mismatch")
-        classifier = old["classifier"]
-        if not hasattr(classifier, "classes_") or classifier.coef_.shape[1] != 1537 or not hasattr(classifier, "partial_fit"):
-            raise ValueError("source is not a fitted compatible 1537-feature checkpoint")
-    else:
-        classifier = SGDClassifier(loss="log_loss", alpha=0.0001, random_state=args.seed, average=True)
 
     train_indices = indices["train"]
     train_y = y[train_indices]
@@ -162,24 +214,46 @@ def main():
         len(train_y) / (2 * counts[int(label)]) * (args.positive_weight if label else 1.0)
         for label in train_y
     ])
-    previous_epochs = int((old or {}).get("completed_epochs", 0) or 0)
-    dataset_hash = hashlib.sha256(Path(args.dataset).read_bytes()).hexdigest()
+    batch_count = (len(train_indices) + BATCH_SIZE - 1) // BATCH_SIZE
 
-    for epoch in range(args.epochs):
-        classifier.partial_fit(
-            x[train_indices], train_y,
-            classes=np.asarray([0, 1]) if not hasattr(classifier, "classes_") else None,
-            sample_weight=sample_weights
-        )
-        dump({
-            "version": VERSION, "model": MODEL, "seed": args.seed, "classifier": classifier,
-            "cache": {}, "trained": [], "base_trained": [], "pending_new": [], "fingerprints": {},
-            "data_sha256": dataset_hash, "training_plan_sha256": "multi-document-answer-quality-v2",
-            "phase": "training", "status": "running", "completed_epochs": previous_epochs + epoch + 1,
-            "target_epochs": previous_epochs + args.epochs, "rng_state": None, "fitted": True,
-            "deployment_threshold": None, "training_objective": "multi-document answer-bearing evidence correctness",
-            "source_run_id": args.source_run_id
-        }, args.checkpoint_out)
+    while previous_epochs < target_epochs:
+        epoch_index = epoch_in_progress
+        permutation = np.random.default_rng(args.seed + epoch_index).permutation(len(train_indices))
+        start_batch = completed_batches
+        if start_batch > batch_count:
+            raise ValueError("checkpoint batch cursor exceeds the current epoch size")
+        for batch_number in range(start_batch, batch_count):
+            local = permutation[batch_number * BATCH_SIZE:(batch_number + 1) * BATCH_SIZE]
+            batch_indices = train_indices[local]
+            classifier.partial_fit(
+                x[batch_indices], y[batch_indices],
+                classes=np.asarray([0, 1]) if not hasattr(classifier, "classes_") else None,
+                sample_weight=sample_weights[local]
+            )
+            completed_batches = batch_number + 1
+            should_checkpoint = (
+                completed_batches % CHECKPOINT_EVERY_BATCHES == 0 or completed_batches == batch_count
+            )
+            if should_checkpoint:
+                state = checkpoint_state(
+                    classifier, dataset_hash, args.seed, args.source_run_id, previous_epochs,
+                    target_epochs, epoch_index, completed_batches, "running"
+                )
+                dump(state, args.checkpoint_out)
+                print(json.dumps({
+                    "event": "checkpoint_saved", "completed_epochs": previous_epochs,
+                    "epoch_in_progress": epoch_index + 1, "completed_batches_in_epoch": completed_batches,
+                    "total_batches_in_epoch": batch_count
+                }), flush=True)
+
+        previous_epochs += 1
+        epoch_in_progress = previous_epochs
+        completed_batches = 0
+        dump(checkpoint_state(
+            classifier, dataset_hash, args.seed, args.source_run_id, previous_epochs,
+            target_epochs, epoch_in_progress, completed_batches, "running"
+        ), args.checkpoint_out)
+        print(json.dumps({"event": "epoch_complete", "completed_epochs": previous_epochs}), flush=True)
 
     validation_indices = indices["validation"]
     cutoff = choose_threshold(y[validation_indices], classifier.predict_proba(x[validation_indices])[:, 1], args.target_precision)
@@ -190,7 +264,8 @@ def main():
     state = joblib.load(args.checkpoint_out)
     state.update(
         phase="complete", status="complete", deployment_threshold=cutoff,
-        completed_epochs=previous_epochs + args.epochs, target_epochs=previous_epochs + args.epochs
+        completed_epochs=previous_epochs, target_epochs=target_epochs,
+        epoch_in_progress=previous_epochs, completed_batches_in_epoch=0
     )
     dump(state, args.checkpoint_out)
 
@@ -201,7 +276,8 @@ def main():
         "training_candidates": len(train_indices),
         "training_query_groups": len({row["case_id"] for row in groups["train"]}),
         "positive_candidates": int((train_y == 1).sum()), "negative_candidates": int((train_y == 0).sum()),
-        "additional_epochs": args.epochs, "completed_epochs_total": previous_epochs + args.epochs,
+        "additional_epochs": args.epochs, "completed_epochs_total": previous_epochs,
+        "batch_size": BATCH_SIZE, "checkpoint_every_batches": CHECKPOINT_EVERY_BATCHES,
         "threshold": cutoff, "target_precision": args.target_precision, "positive_weight": args.positive_weight,
         "dataset_sha256": dataset_hash,
         "candidate_counts": {split: len(groups[split]) for split in groups},
@@ -216,6 +292,7 @@ def main():
         encoding="utf-8"
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
+
 
 if __name__ == "__main__":
     main()
