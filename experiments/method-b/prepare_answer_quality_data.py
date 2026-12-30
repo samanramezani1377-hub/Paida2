@@ -54,29 +54,23 @@ def stable_id(*parts):
     return hashlib.sha256("|".join(map(str, parts)).encode("utf-8")).hexdigest()[:20]
 
 
-def sample_distractors(pool, item, rng, sample_size=DISTRACTOR_SAMPLE_SIZE):
-    """Inspect at most sample_size passages, then prefer low query-overlap negatives."""
+def sample_distractors(passage_pool, item, rng, sample_size=DISTRACTOR_SAMPLE_SIZE):
+    """Inspect at most sample_size randomly selected corpus passages."""
     if sample_size < 1:
         raise ValueError("sample_size must be positive")
-    query_terms = set(norm(item["question"]).split())
-    eligible = []
-    # The full passage pool is built once per split. Per question, only a bounded
-    # random subset is examined; this avoids the previous O(questions * passages)
-    # scan and full distractor sort.
-    for other in pool:
-        if other["doc_id"] == item["doc_id"]:
-            continue
-        for passage in other["chunks"]:
-            eligible.append((passage, other["doc_id"]))
-    if not eligible:
+    if not passage_pool:
         return [], 0
-    sampled = rng.sample(eligible, min(sample_size, len(eligible)))
+    sampled = rng.sample(passage_pool, min(sample_size, len(passage_pool)))
+    query_terms = set(norm(item["question"]).split())
     scored = []
-    for passage, doc_id in sampled:
+    for entry in sampled:
+        if entry["doc_id"] == item["doc_id"]:
+            continue
+        passage = entry["text"]
         if item["answerable"] and contains_answer(passage, item["answer"]):
             continue
         overlap = len(query_terms & set(norm(passage).split()))
-        scored.append((overlap, passage, doc_id))
+        scored.append((overlap, passage, entry["doc_id"]))
     # Shuffle first to randomize ties while retaining deterministic seeded output.
     rng.shuffle(scored)
     scored.sort(key=lambda value: value[0])
@@ -124,15 +118,8 @@ def build(output, seed):
             candidates = [{"text": p, "label": 1, "doc_id": item["doc_id"], "kind": "answer_evidence"} for p in visible_positive]
             candidates.extend({"text": p, "label": 0, "doc_id": item["doc_id"], "kind": "same_document_near_miss"} for p in negatives)
 
-            # Filter this question's own document and answer leakage while scoring
-            # only a bounded random sample of the corpus passage pool.
-            other_pool = [entry for entry in passage_pool if entry["doc_id"] != item["doc_id"]]
-            sampled, inspected = sample_distractors(
-                [{"doc_id": item["doc_id"], "chunks": []}] +
-                [{"doc_id": doc_id, "chunks": [passage]} for passage, doc_id in
-                 [(entry["text"], entry["doc_id"]) for entry in other_pool]],
-                item, rng
-            )
+            # Only a fixed-size random subset of the prebuilt corpus pool is inspected.
+            sampled, inspected = sample_distractors(passage_pool, item, rng)
             stats[split + "_distractor_passages_inspected"] += inspected
             desired = rng.randint(5, 13)
             for _, passage, doc_id in sampled:
