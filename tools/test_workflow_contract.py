@@ -219,7 +219,7 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         evaluator = (ROOT / "src/direct_answer_eval.rs").read_text(encoding="utf-8")
         self.assertIn("if: inputs.mode != 'fixed'", workflow)
         self.assertIn("Start E5 embedding service", workflow)
-        self.assertIn("Restore persistent Vespa data and start Vespa", workflow)
+        self.assertIn("Restore persistent Vespa data and launch Vespa", workflow)
         self.assertIn("serde_json::to_value(evaluate_fixed(embedding_url, &cases).await?)?", evaluator)
         self.assertNotIn("evaluate_fixed(&index", evaluator)
         self.assertIn("answer_semantic_scores(&client, embedding_url", evaluator)
