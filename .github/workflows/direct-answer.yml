@@ -139,7 +139,7 @@ jobs:
       - name: Restore latest completed Method B checkpoint
         if: matrix.model == 'method-b'
         env:
-          GH_TOKEN: \${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/paida2-method-b-source"
@@ -238,9 +238,6 @@ jobs:
       - name: Run unchanged Direct Answer evaluation tracks
         env:
           MODEL_VARIANT: ${{ matrix.model }}
-          METHOD_B_SOURCE_RUN_ID: ${{ env.METHOD_B_SOURCE_RUN_ID }}
-          METHOD_B_SOURCE_RUN_ATTEMPT: ${{ env.METHOD_B_SOURCE_RUN_ATTEMPT }}
-          METHOD_B_CHECKPOINT_SHA256: ${{ env.METHOD_B_CHECKPOINT_SHA256 }}
           EVALUATION_MODE: ${{ inputs.mode }}
           SNAPSHOT_ID: ${{ steps.verify.outputs.id || 'not_applicable' }}
           EVALUATION_SCOPE: ${{ steps.verify.outputs.scope || 'fixed_evidence_only' }}
