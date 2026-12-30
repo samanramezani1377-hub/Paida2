@@ -34,6 +34,7 @@ jobs:
     env:
       PAIDA_VESPA_URL: http://127.0.0.1:8080
       PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
+      PAIDA_E5_CACHE_URL: http://127.0.0.1:8083
     steps:
       - name: Checkout Paida2
         uses: actions/checkout@v4
@@ -121,11 +122,21 @@ jobs:
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
           echo "Selected snapshot: $snapshot_id ($scope)"
 
+      - name: Pull E5 image in background
+        run: |
+          set -euo pipefail
+          docker pull ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 > "$RUNNER_TEMP/paida2-e5-pull.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/paida2-e5-pull.pid"
+
       - name: Start E5 embedding service
         run: |
           set -euo pipefail
+          wait "$(cat "$RUNNER_TEMP/paida2-e5-pull.pid")" || { cat "$RUNNER_TEMP/paida2-e5-pull.log"; exit 1; }
           mkdir -p "$RUNNER_TEMP/paida2-direct-answer/embedding-cache"
-          docker run -d --name paida2-direct-answer-e5 -p 8081:80             -v "$RUNNER_TEMP/paida2-direct-answer/embedding-cache:/data"             ghcr.io/huggingface/text-embeddings-inference:cpu-1.10             --model-id intfloat/multilingual-e5-small --max-client-batch-size 32
+          docker run -d --name paida2-direct-answer-e5 -p 8081:80 \
+            -v "$RUNNER_TEMP/paida2-direct-answer/embedding-cache:/data" \
+            ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
+            --model-id intfloat/multilingual-e5-small --max-client-batch-size 64
           for attempt in $(seq 1 180); do
             if curl -fsS "$PAIDA_EMBEDDING_URL/health" >/dev/null; then exit 0; fi
             sleep 10
@@ -145,6 +156,23 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --disable-pip-version-check numpy scikit-learn joblib requests
+
+      - name: Start shared E5 embedding cache
+        run: |
+          set -euo pipefail
+          python experiments/method-b/shared_embedding_cache.py \
+            --upstream "$PAIDA_E5_CACHE_URL" \
+            --listen 127.0.0.1:8083 \
+            --max-entries 20000 \
+            > "$RUNNER_TEMP/paida2-e5-cache.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/paida2-e5-cache.pid"
+          for attempt in $(seq 1 60); do
+            if curl -fsS "$PAIDA_E5_CACHE_URL/health" >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/paida2-e5-cache.log" || true
+          echo "Shared E5 embedding cache did not become healthy." >&2
+          exit 1
 
       - name: Restore latest valid Method B checkpoint
         env:
@@ -216,7 +244,6 @@ jobs:
           echo $! > "$RUNNER_TEMP/paida2-method-b-proxy.pid"
           for attempt in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8082/health >/dev/null; then
-              echo "PAIDA_EMBEDDING_URL=http://127.0.0.1:8082" >> "$GITHUB_ENV"
               exit 0
             fi
             sleep 2
@@ -225,7 +252,7 @@ jobs:
           echo "Method B scorer proxy did not become healthy." >&2
           exit 1
 
-      - name: Restore persistent Vespa data and start Vespa
+      - name: Restore persistent Vespa data and launch Vespa
         if: inputs.mode != 'fixed'
         run: |
           set -euo pipefail
@@ -233,17 +260,26 @@ jobs:
           mkdir -p "$RUNNER_TEMP/paida2-direct-answer/vespa-var"
           tar --zstd -xf "$path/vespa-index.tar.zst" -C "$RUNNER_TEMP/paida2-direct-answer/vespa-var"
           sudo chown -R 1000:1000 "$RUNNER_TEMP/paida2-direct-answer/vespa-var"
-          docker run -d --name paida2-direct-answer-vespa --hostname vespa --privileged             --ulimit nofile=65535:65535 -p 8080:8080 -p 19071:19071             -v "$RUNNER_TEMP/paida2-direct-answer/vespa-var:/opt/vespa/var"             vespaengine/vespa:8.763.13
+          docker run -d --name paida2-direct-answer-vespa --hostname vespa --privileged \
+            --ulimit nofile=65535:65535 -p 8080:8080 -p 19071:19071 \
+            -v "$RUNNER_TEMP/paida2-direct-answer/vespa-var:/opt/vespa/var" \
+            vespaengine/vespa:8.763.13
+
+      - name: Wait for Vespa while evaluator build completes
+        if: inputs.mode != 'fixed'
+        run: |
+          set -euo pipefail
           for attempt in $(seq 1 180); do
             if curl -fsS "$PAIDA_VESPA_URL/state/v1/health" >/dev/null; then exit 0; fi
             sleep 10
           done
+          docker logs paida2-direct-answer-vespa || true
           echo "Vespa did not become healthy." >&2
           exit 1
       - name: Validate Method B scorer and comparison helper syntax
         run: |
           set -euo pipefail
-          python3 -m py_compile experiments/method-b/direct_answer_proxy.py tools/compare_direct_answer_reports.py
+          python3 -m py_compile experiments/method-b/direct_answer_proxy.py experiments/method-b/shared_embedding_cache.py tools/compare_direct_answer_reports.py
 
       - name: Cache Rust build dependencies
         uses: Swatinem/rust-cache@v2
@@ -314,7 +350,7 @@ jobs:
           }
 
           set +e
-          run_track baseline-e5 "$PAIDA_EMBEDDING_URL" &
+          run_track baseline-e5 "$PAIDA_E5_CACHE_URL" &
           baseline_pid=$!
           run_track method-b http://127.0.0.1:8082 &
           method_b_pid=$!
@@ -323,6 +359,7 @@ jobs:
           set -e
 
           echo "Baseline E5 exit code: $baseline_status"
+          curl -fsS "$PAIDA_E5_CACHE_URL/stats" || true
           echo "Method B exit code: $method_b_status"
           if [[ "$baseline_status" -ne 0 || "$method_b_status" -ne 0 ]]; then
             echo "One or both evaluation tracks failed; preserving any report that was produced." >&2
@@ -346,6 +383,7 @@ jobs:
         run: |
           docker rm -f paida2-direct-answer-e5 paida2-direct-answer-vespa >/dev/null 2>&1 || true
           if [[ -f "$RUNNER_TEMP/paida2-method-b-proxy.pid" ]]; then kill "$(cat "$RUNNER_TEMP/paida2-method-b-proxy.pid")" 2>/dev/null || true; fi
+          if [[ -f "$RUNNER_TEMP/paida2-e5-cache.pid" ]]; then kill "$(cat "$RUNNER_TEMP/paida2-e5-cache.pid")" 2>/dev/null || true; fi
 
   compare:
     name: Compare baseline and Method B reports
