@@ -1,6 +1,10 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from prepare_fineweb2_ir import convert_triplet_rows
+from train_eval import load
 
 
 class FineWeb2ImportTests(unittest.TestCase):
@@ -9,27 +13,20 @@ class FineWeb2ImportTests(unittest.TestCase):
             {"shared_id": 7, "query": "پایتخت ایران", "pos": "تهران پایتخت ایران است", "neg": "اصفهان شهری تاریخی است"},
             {"shared_id": 7, "query": "پایتخت ایران", "pos": "تهران پایتخت ایران است", "neg": "شیراز شهری تاریخی است"},
             {"shared_id": 8, "query": "آب و هوا", "pos": "پیش‌بینی هوا", "neg": "دستور پخت غذا"},
-        ], max_queries=2, max_negatives=1)
+        ], max_triplets=2)
         self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[0]["split"], "train")
+        self.assertTrue(all(row["split"] == "train" for row in rows))
+        self.assertEqual(rows[0]["query_id"], "fineweb2-ir-fa-7-0")
         self.assertEqual({c["label_source"] for c in rows[0]["candidates"]}, {"synthetic"})
-        self.assertEqual(sum(c["label"] == 1 for c in rows[0]["candidates"]), 1)
-        self.assertEqual(sum(c["label"] == 0 for c in rows[0]["candidates"]), 1)
+        self.assertEqual([c["label"] for c in rows[0]["candidates"]], [1, 0])
 
-    def test_stops_at_query_limit_without_scanning_next_query(self):
+    def test_stops_at_triplet_limit(self):
         rows = convert_triplet_rows([
             {"shared_id": 1, "query": "q1", "pos": "p1", "neg": "n1"},
             {"shared_id": 2, "query": "q2", "pos": "p2", "neg": "n2"},
-        ], max_queries=1)
-        self.assertEqual([row["query_id"] for row in rows], ["fineweb2-ir-fa-1"])
-
-    def test_rejects_noncontiguous_shared_ids(self):
-        with self.assertRaises(ValueError):
-            convert_triplet_rows([
-                {"shared_id": 1, "query": "q1", "pos": "p1", "neg": "n1"},
-                {"shared_id": 2, "query": "q2", "pos": "p2", "neg": "n2"},
-                {"shared_id": 1, "query": "q1", "pos": "p1", "neg": "n3"},
-            ], max_queries=3)
+        ], max_triplets=1)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["query_id"], "fineweb2-ir-fa-1-0")
 
     def test_synthetic_labels_are_train_only(self):
         base = {
@@ -39,7 +36,7 @@ class FineWeb2ImportTests(unittest.TestCase):
             ],
         }
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "train.jsonl"
+            path = Path(tmp) / "dataset.jsonl"
             path.write_text(json.dumps({**base, "split": "train"}) + "\n", encoding="utf-8")
             self.assertEqual(len(load(path)), 1)
             path.write_text(json.dumps({**base, "split": "validation"}) + "\n", encoding="utf-8")
