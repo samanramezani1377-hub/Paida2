@@ -60,6 +60,12 @@ def embedding_pairs(pairs,train_pairs,evaluate_only):
  if evaluate_only:return pairs["validation"]+pairs["test"]
  return train_pairs+pairs["validation"]+pairs["test"]
 
+def maybe_checkpoint(evaluate_only,checkpoint_fn,phase,status):
+ # Evaluation is read-only: never replace a reusable training checkpoint with
+ # evaluation metadata (which would reset epoch/resume bookkeeping).
+ if not evaluate_only:
+  checkpoint_fn(phase,status)
+
 def features(pairs,cache):
  X=np.empty((len(pairs),4*DIM+1),dtype=np.float32);y=np.empty(len(pairs),dtype=np.int64);meta=[]
  for i,(q,c) in enumerate(pairs):
@@ -180,6 +186,7 @@ def main():
   raise ValueError("--evaluate-only requires --checkpoint-in")
  plan=hashlib.sha256(json.dumps({"data_sha":data_sha,"seed":a.seed,"replay_fraction":a.replay_fraction},sort_keys=True).encode()).hexdigest()
  cache={};base_trained=set();new=set();resumed=False;same_run=False;completed_epochs=0;fitted=False
+ training_updates=0;epochs_this_run=0;starting_checkpoint_phase=None;resume_kind="fresh_training"
  clf=SGDClassifier(loss="log_loss",alpha=.0001,random_state=a.seed,average=True);rng=np.random.default_rng(a.seed)
  if a.evaluate_only and not a.checkpoint_in:raise ValueError("--evaluate-only requires --checkpoint-in")
  if a.checkpoint_in:
@@ -193,6 +200,8 @@ def main():
     if fps[k]!=v:raise ValueError("old query changed: "+k)
   clf=st["classifier"];cache=st["cache"];base_trained=set(st.get("base_trained",st.get("trained",[])))
   fitted=bool(st.get("fitted",hasattr(clf,"classes_")));resumed=True
+  starting_checkpoint_phase=st.get("phase")
+  resume_kind=("interrupted_run_resume" if st.get("phase") in ("embedding","training","paused") else "warm_start_from_completed_checkpoint")
   if a.evaluate_only:
    if not a.legacy_dataset:validate_evaluation_checkpoint(st,data_sha,fps)
    same_run=True
@@ -211,8 +220,9 @@ def main():
   replay=prev[:max(1,int(len(prev)*a.replay_fraction))] if prev else []
  train=fresh+replay
  if a.evaluate_only:train=[]
- if not train and not (same_run and fitted):raise ValueError("no new training queries; refusing no-op resume")
  if same_run and completed_epochs>=a.epochs:train=[]
+ if not a.evaluate_only and not train:
+  raise ValueError("resume would perform no training: no eligible fresh/replay pairs or target epochs already reached; increase epochs or provide new training queries")
  def state(phase,status):
   trained=base_trained if phase!="complete" else base_trained|new
   return {"version":VERSION,"model":MODEL,"seed":a.seed,"classifier":clf,"cache":cache,"trained":sorted(trained),
@@ -221,21 +231,21 @@ def main():
    "target_epochs":a.epochs,"rng_state":rng.bit_generator.state,"fitted":fitted}
  def checkpoint(phase,status):
   atomic_checkpoint(a.checkpoint_out,state(phase,status))
- checkpoint("embedding","running")
+ maybe_checkpoint(a.evaluate_only,checkpoint,"embedding","running")
  if a.evaluate_only and train:
   raise AssertionError("evaluation-only mode must never prepare classifier training pairs")
  allp=embedding_pairs(pairs,train,a.evaluate_only)
  print("Execution mode: EVALUATION ONLY (checkpoint inference; classifier fitting disabled)" if a.evaluate_only else "Execution mode: TRAINING/RESUME (classifier fitting enabled)",flush=True)
  print(f"Embedding pairs selected: {len(allp)}; classifier training pairs selected: {len(train)}",flush=True)
  def on_batch(index,total):
-  if index%a.checkpoint_every_batches==0 or index==total:checkpoint("embedding","running")
+  if index%a.checkpoint_every_batches==0 or index==total:maybe_checkpoint(a.evaluate_only,checkpoint,"embedding","running")
   if budget_expired():
-   checkpoint("paused","paused")
+   maybe_checkpoint(a.evaluate_only,checkpoint,"paused","paused")
    raise PauseTraining()
  try:
   embed([t for q,c in allp for t in ("query: "+q["query"],"passage: "+c["text"])],a.embedding_url,cache,on_batch)
   if budget_expired():
-   checkpoint("paused","paused");raise PauseTraining()
+   maybe_checkpoint(a.evaluate_only,checkpoint,"paused","paused");raise PauseTraining()
   X=y=None
   if train:
    X,y,_=features(train,cache);cnt=Counter(y.tolist())
@@ -243,15 +253,15 @@ def main():
    w=np.asarray([len(y)/(2*cnt[int(v)]) for v in y])
    for ep in range(completed_epochs,a.epochs):
     if budget_expired():
-     checkpoint("paused","paused");raise PauseTraining()
+     maybe_checkpoint(a.evaluate_only,checkpoint,"paused","paused");raise PauseTraining()
     clf.partial_fit(X,y,classes=np.array([0,1]) if not fitted else None,sample_weight=w)
-    fitted=True;completed_epochs=ep+1
-    checkpoint("training","running")
+    fitted=True;completed_epochs=ep+1;epochs_this_run+=1;training_updates+=1
+    maybe_checkpoint(a.evaluate_only,checkpoint,"training","running")
     if budget_expired():
-     checkpoint("paused","paused");raise PauseTraining()
+     maybe_checkpoint(a.evaluate_only,checkpoint,"paused","paused");raise PauseTraining()
  except PauseTraining:
   checkpoint("paused","paused")
-  report={"metadata":{"status":"paused","complete":False,"pause_reason":STOP_REASON or "requested","completed_epochs":completed_epochs,"target_epochs":a.epochs,"resumed":resumed,"dataset_sha256":data_sha,"checkpoint_path":str(a.checkpoint_out),"message":"Resume this run using its checkpoint artifact; completed epochs and embedding cache are preserved."}}
+  report={"metadata":{"status":"paused","complete":False,"pause_reason":STOP_REASON or "requested","completed_epochs":completed_epochs,"target_epochs":a.epochs,"training_epochs_this_run":epochs_this_run,"training_updates_this_run":training_updates,"training_performed":training_updates>0,"resumed":resumed,"resume_kind":resume_kind,"starting_checkpoint_phase":starting_checkpoint_phase,"dataset_sha256":data_sha,"checkpoint_path":str(a.checkpoint_out),"message":"Resume this run using its checkpoint artifact; completed epochs and embedding cache are preserved."}}
   write_report(a.report_dir,report);print(json.dumps(report,ensure_ascii=False,indent=2));return 0
  if not fitted:raise ValueError("classifier has no completed training epoch")
  ev={}
@@ -264,12 +274,12 @@ def main():
   "queries":{s:len(groups[s]) for s in groups},"judged_pairs":{s:len(pairs[s]) for s in groups},
   "label_sources":dict(Counter(c.get("label_source","unknown") for q in qs for c in q["candidates"] if c.get("label") in (0,1))),
   "new_training_queries":len(new),"new_training_pairs":len(fresh),"replay_pairs":len(replay),
-  "completed_epochs":completed_epochs,"target_epochs":a.epochs,"threshold":cut,"e5_cosine_threshold":base_cut,
-  "target_precision":a.target_precision,"resumed":resumed,"continued_interrupted_run":same_run,
+  "completed_epochs":completed_epochs,"target_epochs":a.epochs,"training_epochs_this_run":epochs_this_run,"training_updates_this_run":training_updates,"threshold":cut,"e5_cosine_threshold":base_cut,
+  "target_precision":a.target_precision,"resumed":resumed,"resume_kind":resume_kind,"starting_checkpoint_phase":starting_checkpoint_phase,"continued_interrupted_run":same_run,
   "dataset_sha256":data_sha,"evaluation_mode":"legacy_checkpoint_split_only" if a.legacy_dataset else ("checkpoint_only" if a.evaluate_only else "train_or_resume"),
   "legacy_source_dataset_sha256":legacy_data_sha,
   "source_checkpoint_sha256":hashlib.sha256(Path(a.checkpoint_in).read_bytes()).hexdigest() if a.checkpoint_in else None,
-  "training_performed":not a.evaluate_only,
+  "training_performed":training_updates>0,
   "warning":"MIRACL judgments and PQuAD annotations are dataset-provided labels; unjudged passages are excluded. Legacy evaluation permits split-field changes only after exact provenance and content checks."}}
  for s in ev:
   ey,meta,sc,cos=ev[s]
@@ -296,7 +306,7 @@ def main():
     accepted_base=[any(v>=base_cut for v in byq_base.get(qid,[])) for qid in pquad_unanswerable]
     item["e5_cosine_baseline"]["unanswerable_false_accept_rate"]=float(np.mean(accepted_base)) if accepted_base else None
    report[s]["by_dataset"][dataset_name]=item
- checkpoint("complete","complete")
+ maybe_checkpoint(a.evaluate_only,checkpoint,"complete","complete")
  write_report(a.report_dir,report)
  print(json.dumps(report,ensure_ascii=False,indent=2))
  return 0
