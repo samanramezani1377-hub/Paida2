@@ -17,7 +17,7 @@ on:
         required: true
         default: "public"
         type: choice
-        options: ["public", "custom"]
+        options: ["public", "public_fineweb2", "custom"]
       dataset_path:
         description: "Custom canonical JSONL (used only when dataset_source=custom)"
         required: true
@@ -168,7 +168,7 @@ jobs:
           fi
       - name: Prepare official Persian MIRACL and PQuAD datasets
         id: prepare_public
-        if: ${{ inputs.dataset_source == 'public' }}
+        if: ${{ inputs.dataset_source == 'public' || inputs.dataset_source == 'public_fineweb2' }}
         run: |
           set -euo pipefail
           mkdir -p "$METHOD_B_DATA_DIR"
@@ -177,6 +177,20 @@ jobs:
           test -s "$METHOD_B_DATA_DIR/dataset-manifest.json"
           echo "DATASET_PATH=$METHOD_B_DATA_DIR/public-combined.jsonl" >> "$GITHUB_ENV"
           echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Add FineWeb2-IR Persian training data
+        if: ${{ inputs.dataset_source == 'public_fineweb2' }}
+        env:
+          MAX_QUERIES: ${{ inputs.fineweb2_max_queries }}
+        run: |
+          set -euo pipefail
+          python experiments/method-b/prepare_fineweb2_ir.py \
+            --base-dataset "$METHOD_B_DATA_DIR/public-combined.jsonl" \
+            --output "$METHOD_B_DATA_DIR/fineweb2-combined.jsonl" \
+            --max-queries "$MAX_QUERIES" \
+            --max-negatives 2
+          test -s "$METHOD_B_DATA_DIR/fineweb2-combined.jsonl"
+          test -s "$METHOD_B_DATA_DIR/fineweb2-combined.jsonl.manifest.json"
+          echo "DATASET_PATH=$METHOD_B_DATA_DIR/fineweb2-combined.jsonl" >> "$GITHUB_ENV"
       - name: Select custom dataset
         if: ${{ inputs.dataset_source == 'custom' }}
         env:
@@ -203,7 +217,7 @@ jobs:
           print(json.dumps({"queries":len(rows),"label_counts":{k:dict(v) for k,v in counts.items()}},ensure_ascii=False))
           PY
       - name: Upload public dataset stage checkpoint
-        if: ${{ always() && inputs.dataset_source == 'public' }}
+        if: ${{ always() && (inputs.dataset_source == 'public' || inputs.dataset_source == 'public_fineweb2') }}
         uses: actions/upload-artifact@v4
         with:
           name: paida2-method-b-data-${{ github.run_id }}-${{ github.run_attempt }}
