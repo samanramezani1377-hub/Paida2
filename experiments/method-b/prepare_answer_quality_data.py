@@ -1,0 +1,149 @@
+import argparse
+import hashlib
+import json
+import random
+import re
+from collections import Counter
+from pathlib import Path
+from datasets import load_dataset
+
+DATASET_ID = "safora/PersianSciQA-Extractive"
+DATASET_REVISION = "8941eee"
+SPLITS = ("train", "validation", "test")
+OMIT_EVIDENCE_RATE = 0.35
+
+def norm(value):
+    table = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹يك", "01234567890123456789یک")
+    return " ".join(re.findall(r"[\w]+", str(value).translate(table).lower().replace("\u200c", " "), flags=re.UNICODE))
+
+def split_sentences(text):
+    return [s.strip() for s in re.split(r"(?<=[.!?؟؛])\s+|[\r\n]+", text) if s.strip()]
+
+def chunks(context):
+    sentences = split_sentences(context)
+    values = []
+    for size in (2, 3):
+        for start in range(0, len(sentences), size):
+            text = " ".join(sentences[start:start + size]).strip()
+            if 25 <= len(text) <= 650:
+                values.append(text)
+    seen = set()
+    result = []
+    for value in values:
+        key = norm(value)
+        if key and key not in seen:
+            seen.add(key)
+            result.append(value)
+    return result
+
+def contains_answer(text, answer):
+    a, t = norm(answer), norm(text)
+    return bool(a and len(a) >= 2 and (" " + a + " ") in (" " + t + " "))
+
+def stable_id(*parts):
+    return hashlib.sha256("|".join(map(str, parts)).encode("utf-8")).hexdigest()[:20]
+
+def build(output, seed):
+    ds = load_dataset(DATASET_ID, revision=DATASET_REVISION)
+    if not set(SPLITS).issubset(ds.keys()):
+        raise ValueError("PersianSciQA dataset must expose train, validation and test splits")
+    rng = random.Random(seed)
+    output_rows = []
+    stats = Counter()
+    for split in SPLITS:
+        source_rows = []
+        pool = []
+        for row in ds[split]:
+            question = str(row.get("question", "")).strip()
+            context = str(row.get("context", "")).strip()
+            answer = str(row.get("model_answer", "")).strip()
+            answerable = bool(row.get("is_answerable", False))
+            pieces = chunks(context)
+            if not question or not pieces:
+                stats[split + "_invalid_source_rows"] += 1
+                continue
+            doc_id = stable_id(DATASET_ID, norm(context))
+            item = {"question": question, "answer": answer, "answerable": answerable,
+                    "context": context, "doc_id": doc_id, "chunks": pieces}
+            source_rows.append(item)
+            pool.append(item)
+        for item in source_rows:
+            positives = [p for p in item["chunks"] if item["answerable"] and contains_answer(p, item["answer"])]
+            if item["answerable"] and not positives:
+                stats[split + "_answer_not_verifiable_skipped"] += 1
+                continue
+            negatives = [p for p in item["chunks"] if p not in positives]
+            hide_evidence = bool(positives and rng.random() < OMIT_EVIDENCE_RATE)
+            visible_positive = [] if hide_evidence else positives
+            candidates = [{"text": p, "label": 1, "doc_id": item["doc_id"], "kind": "answer_evidence"} for p in visible_positive]
+            candidates.extend({"text": p, "label": 0, "doc_id": item["doc_id"], "kind": "same_document_near_miss"} for p in negatives)
+            query_terms = set(norm(item["question"]).split())
+            distractors = []
+            for other in pool:
+                if other["doc_id"] == item["doc_id"]:
+                    continue
+                for passage in other["chunks"]:
+                    if item["answerable"] and contains_answer(passage, item["answer"]):
+                        continue
+                    overlap = len(query_terms & set(norm(passage).split()))
+                    distractors.append((overlap, passage, other["doc_id"]))
+            rng.shuffle(distractors)
+            distractors.sort(key=lambda value: value[0], reverse=True)
+            desired = rng.randint(5, 13)
+            for _, passage, doc_id in distractors:
+                if len(candidates) >= desired:
+                    break
+                candidates.append({"text": passage, "label": 0, "doc_id": doc_id, "kind": "retrieval_distractor"})
+            if hide_evidence:
+                candidates = [candidate for candidate in candidates if candidate["label"] == 0]
+            if len(candidates) < 3:
+                stats[split + "_small_bundle_skipped"] += 1
+                continue
+            rng.shuffle(candidates)
+            case_id = stable_id(DATASET_ID, split, item["doc_id"], norm(item["question"]))
+            group_answerable = any(candidate["label"] == 1 for candidate in candidates)
+            for index, candidate in enumerate(candidates):
+                output_rows.append({
+                    "case_id": case_id, "query": item["question"], "text": candidate["text"],
+                    "label": int(candidate["label"]), "answerable": group_answerable, "split": split,
+                    "dataset": DATASET_ID, "source_doc_id": candidate["doc_id"],
+                    "candidate_kind": candidate["kind"], "candidate_index": index
+                })
+                stats[split + "_" + candidate["kind"]] += 1
+            stats[split + ("_answerable_groups" if group_answerable else "_unanswerable_groups")] += 1
+            if hide_evidence:
+                stats[split + "_synthetic_missing_evidence_groups"] += 1
+    if not output_rows:
+        raise ValueError("No candidates generated; check source schema and answer-span matching")
+    for split in SPLITS:
+        labels = {row["label"] for row in output_rows if row["split"] == split}
+        if labels != {0, 1}:
+            raise ValueError(split + " must contain both positive and negative candidates")
+    out = Path(output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("w", encoding="utf-8") as handle:
+        for row in output_rows:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    manifest = {
+        "dataset_id": DATASET_ID, "dataset_revision": DATASET_REVISION,
+        "license": "CC-BY-SA-4.0", "seed": seed, "omit_evidence_rate": OMIT_EVIDENCE_RATE,
+        "candidate_rows": len(output_rows), "stats": dict(stats),
+        "splits": {split: {
+            "candidate_rows": sum(1 for row in output_rows if row["split"] == split),
+            "positive": sum(1 for row in output_rows if row["split"] == split and row["label"] == 1),
+            "negative": sum(1 for row in output_rows if row["split"] == split and row["label"] == 0),
+            "answerable_groups": stats[split + "_answerable_groups"],
+            "unanswerable_groups": stats[split + "_unanswerable_groups"],
+            "synthetic_missing_evidence_groups": stats[split + "_synthetic_missing_evidence_groups"]
+        } for split in SPLITS},
+        "construction": "Multi-document question bundles; answer-bearing chunks are hidden in a deterministic random subset of answerable questions."
+    }
+    out.with_suffix(out.suffix + ".manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps(manifest, ensure_ascii=False, indent=2))
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--seed", type=int, default=20261229)
+    args = parser.parse_args()
+    build(args.output, args.seed)
