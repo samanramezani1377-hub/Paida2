@@ -60,9 +60,9 @@ jobs:
           set -euo pipefail
           python -m pip install --upgrade pip
           python -m pip install -r experiments/method-b/requirements.txt
-          python -m py_compile experiments/method-b/prepare_answer_quality_data.py experiments/method-b/train_answer_quality.py experiments/method-b/test_answer_quality.py
+          python -m py_compile experiments/method-b/prepare_answer_quality_data.py experiments/method-b/train_answer_quality.py experiments/method-b/test_answer_quality.py experiments/method-b/test_prepare_answer_quality_data.py
           cd experiments/method-b
-          python -m unittest -v test_answer_quality
+          python -m unittest -v test_answer_quality test_prepare_answer_quality_data
       - name: Validate source selection
         env:
           SOURCE_TYPE: ${{ inputs.source_type }}
