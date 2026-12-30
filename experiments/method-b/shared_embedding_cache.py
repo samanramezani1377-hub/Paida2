@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import os
 import threading
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
