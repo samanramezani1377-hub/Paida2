@@ -119,6 +119,15 @@ def dump(state, path):
     os.replace(temporary, path)
 
 
+def epoch_batches(size, seed, epoch_index, batch_size=BATCH_SIZE):
+    """Yield deterministic local row-index batches, reproducible after resume."""
+    if size < 1 or batch_size < 1:
+        raise ValueError("size and batch_size must be positive")
+    permutation = np.random.default_rng(seed + epoch_index).permutation(size)
+    for start in range(0, size, batch_size):
+        yield permutation[start:start + batch_size]
+
+
 def checkpoint_state(classifier, dataset_hash, seed, source_run_id, completed_epochs,
                      target_epochs, epoch_in_progress, completed_batches, status):
     return {
@@ -218,12 +227,12 @@ def main():
 
     while previous_epochs < target_epochs:
         epoch_index = epoch_in_progress
-        permutation = np.random.default_rng(args.seed + epoch_index).permutation(len(train_indices))
         start_batch = completed_batches
         if start_batch > batch_count:
             raise ValueError("checkpoint batch cursor exceeds the current epoch size")
-        for batch_number in range(start_batch, batch_count):
-            local = permutation[batch_number * BATCH_SIZE:(batch_number + 1) * BATCH_SIZE]
+        for batch_number, local in enumerate(epoch_batches(len(train_indices), args.seed, epoch_index)):
+            if batch_number < start_batch:
+                continue
             batch_indices = train_indices[local]
             classifier.partial_fit(
                 x[batch_indices], y[batch_indices],
