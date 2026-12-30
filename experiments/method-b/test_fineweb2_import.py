@@ -15,11 +15,36 @@ class FineWeb2ImportTests(unittest.TestCase):
             {"shared_id": 8, "query": "آب و هوا", "pos": "پیش‌بینی هوا", "neg": "دستور پخت غذا"},
         ], max_triplets=3)
         self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[0]["query_id"], "fineweb2-ir-fa-7")
+        self.assertTrue(rows[0]["query_id"].startswith("fineweb2-ir-fa-"))
         self.assertEqual(rows[0]["split"], "train")
         self.assertEqual({c["label_source"] for c in rows[0]["candidates"]}, {"synthetic"})
         self.assertEqual(sum(c["label"] == 1 for c in rows[0]["candidates"]), 1)
         self.assertEqual(sum(c["label"] == 0 for c in rows[0]["candidates"]), 2)
+
+
+    def test_same_shared_id_with_different_queries_stays_separate(self):
+        rows = convert_triplet_rows([
+            {"shared_id": "shared-1", "query": "پایتخت ایران", "pos": "تهران", "neg": "اصفهان"},
+            {"shared_id": "shared-1", "query": "جمعیت ایران", "pos": "جمعیت کشور", "neg": "آب و هوا"},
+            {"shared_id": "shared-1", "query": "پایتخت ایران", "pos": "تهران پایتخت است", "neg": "شیراز"},
+        ], max_triplets=3)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual({row["query"] for row in rows}, {"پایتخت ایران", "جمعیت ایران"})
+        by_query = {row["query"]: row for row in rows}
+        self.assertEqual(len(by_query["پایتخت ایران"]["candidates"]), 4)
+        self.assertEqual(len(by_query["جمعیت ایران"]["candidates"]), 2)
+        self.assertNotEqual(
+            by_query["پایتخت ایران"]["query_id"],
+            by_query["جمعیت ایران"]["query_id"],
+        )
+        repeated = convert_triplet_rows([
+            {"shared_id": "shared-1", "query": "پایتخت ایران", "pos": "تهران", "neg": "اصفهان"},
+            {"shared_id": "shared-1", "query": "جمعیت ایران", "pos": "جمعیت کشور", "neg": "آب و هوا"},
+        ], max_triplets=2)
+        self.assertEqual(
+            {row["query"]: row["query_id"] for row in rows},
+            {row["query"]: row["query_id"] for row in repeated},
+        )
 
     def test_caps_triplet_rows_before_grouping(self):
         rows = convert_triplet_rows([
