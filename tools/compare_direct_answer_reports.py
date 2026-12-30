@@ -36,10 +36,17 @@ def main():
     else:
         baseline_meta = reports["baseline-e5"]["metadata"]
         method_meta = reports["method-b"]["metadata"]
+        comparable = all(
+            baseline_meta.get(key) == method_meta.get(key)
+            for key in ("snapshot_id", "evaluation_scope", "mode", "dataset_sha256")
+        )
+        comparison["comparable"] = comparable
+        if not comparable:
+            lines.append("The two reports do not share identical snapshot, mode, scope, and dataset SHA-256; metric comparison is suppressed.")
         common_tracks = sorted(
             set(reports["baseline-e5"].get("tracks", {}))
             & set(reports["method-b"].get("tracks", {}))
-        )
+        ) if comparable else []
         for track in common_tracks:
             comparison["tracks"][track] = {}
             lines.extend([
