@@ -260,7 +260,7 @@ def main():
     if budget_expired():
      maybe_checkpoint(a.evaluate_only,checkpoint,"paused","paused");raise PauseTraining()
  except PauseTraining:
-  checkpoint("paused","paused")
+  maybe_checkpoint(a.evaluate_only,checkpoint,"paused","paused")
   report={"metadata":{"status":"paused","complete":False,"pause_reason":STOP_REASON or "requested","completed_epochs":completed_epochs,"target_epochs":a.epochs,"training_epochs_this_run":epochs_this_run,"training_updates_this_run":training_updates,"training_performed":training_updates>0,"resumed":resumed,"resume_kind":resume_kind,"starting_checkpoint_phase":starting_checkpoint_phase,"dataset_sha256":data_sha,"checkpoint_path":str(a.checkpoint_out),"message":"Resume this run using its checkpoint artifact; completed epochs and embedding cache are preserved."}}
   write_report(a.report_dir,report);print(json.dumps(report,ensure_ascii=False,indent=2));return 0
  if not fitted:raise ValueError("classifier has no completed training epoch")
