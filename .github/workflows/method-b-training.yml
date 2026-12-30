@@ -180,7 +180,7 @@ jobs:
       - name: Add FineWeb2-IR Persian training data
         if: ${{ inputs.dataset_source == 'public_fineweb2' }}
         env:
-          MAX_QUERIES: ${{ inputs.fineweb2_max_queries }}
+          MAX_TRIPLETS: ${{ inputs.fineweb2_max_triplets }}
         run: |
           set -euo pipefail
           python experiments/method-b/prepare_fineweb2_ir.py \
