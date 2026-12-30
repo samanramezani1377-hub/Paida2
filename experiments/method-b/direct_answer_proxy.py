@@ -88,6 +88,11 @@ class Scorer:
             probabilities = self.classifier.predict_proba(X)[:, 1]
             encoded = np.clip(0.45 + 0.45 * probabilities, -1.0, 1.0)
             output = []
+            if has_query:
+                # The Rust evaluator expects one vector for the query followed by one per passage.
+                query_basis = np.zeros(DIM, dtype=np.float32)
+                query_basis[0] = 1.0
+                output.append(query_basis.tolist())
             for cosine in encoded:
                 vector = np.zeros(DIM, dtype=np.float32)
                 vector[0] = cosine
