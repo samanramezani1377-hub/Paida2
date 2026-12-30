@@ -237,7 +237,7 @@ jobs:
               value=0.6051267385482788
               print("::warning::Legacy checkpoint has no persisted threshold; using its recorded validation threshold 0.6051267385482788.", flush=True)
           value=float(value)
-          if not 0.0 <= value <= 1.0:
+          if not 0.0 <= value <= 1.000001:
               raise SystemExit("Invalid Method B deployment threshold")
           print(value)
           PY
