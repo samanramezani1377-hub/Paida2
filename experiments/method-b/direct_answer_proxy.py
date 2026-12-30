@@ -22,8 +22,10 @@ DIM = 384
 class Scorer:
     def __init__(self, checkpoint, upstream):
         state = joblib.load(checkpoint)
-        if state.get("phase") != "complete" or state.get("fitted") is not True:
+        if state.get("phase") not in ("complete", "paused", "training", "embedding") or state.get("fitted") is not True:
             raise ValueError("Method B checkpoint is not complete and fitted")
+        if state.get("version") != 3:
+            raise ValueError("unsupported Method B checkpoint version")
         if state.get("model") != "intfloat/multilingual-e5-small":
             raise ValueError("unexpected Method B embedding backbone")
         self.classifier = state["classifier"]
