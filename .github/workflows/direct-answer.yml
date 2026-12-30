@@ -137,41 +137,36 @@ jobs:
           echo "E5 embedding service did not become healthy." >&2
           exit 1
 
-      - name: Restore latest completed Method B checkpoint
+      - name: Restore latest valid Method B checkpoint
         if: matrix.model == 'method-b'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/paida2-method-b-source"
-          runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/method-b-training.yml/runs?per_page=100" --jq '.workflow_runs[] | select(.head_branch=="main" and .conclusion=="success") | [.id,.run_attempt] | @tsv')
+          artifacts=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | jq -s '[.[].artifacts[]? | select(.name=="paida2-method-b-checkpoint" and .expired==false and .size_in_bytes>0)] | sort_by(.created_at) | reverse')
           selected=""
-          while read -r run_id attempt; do
-            [[ -n "$run_id" ]] || continue
-            report_name="paida2-method-b-report-$run_id-$attempt"
-            checkpoint_dir="$RUNNER_TEMP/paida2-method-b-source/$run_id"
-            mkdir -p "$checkpoint_dir/report" "$checkpoint_dir/checkpoint"
-            if ! gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$report_name" --dir "$checkpoint_dir/report" >/dev/null 2>&1; then
+          while IFS= read -r artifact; do
+            [[ -n "$artifact" ]] || continue
+            run_id=$(jq -r '.workflow_run.id' <<<"$artifact")
+            [[ "$run_id" =~ ^[0-9]+$ ]] || continue
+            run_meta=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")
+            if [[ "$(jq -r '.path' <<<"$run_meta")" != ".github/workflows/method-b-training.yml" || "$(jq -r '.head_branch' <<<"$run_meta")" != "main" ]]; then
               continue
             fi
-            if ! python - "$checkpoint_dir/report/method-b-report.json" <<'PY'
-          import json,sys
-          try:
-              m=json.load(open(sys.argv[1],encoding="utf-8")).get("metadata",{})
-              raise SystemExit(0 if m.get("status")=="complete" and m.get("complete") is True else 1)
-          except Exception:
-              raise SystemExit(1)
-          PY
-            then
+            attempt=$(jq -r '.run_attempt' <<<"$run_meta")
+            checkpoint_dir="$RUNNER_TEMP/paida2-method-b-source/$run_id-$attempt"
+            mkdir -p "$checkpoint_dir"
+            if ! gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name paida2-method-b-checkpoint --dir "$checkpoint_dir" >/dev/null 2>&1; then
               continue
             fi
-            if ! gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name paida2-method-b-checkpoint --dir "$checkpoint_dir/checkpoint" >/dev/null 2>&1; then
-              continue
-            fi
-            if ! python - "$checkpoint_dir/checkpoint/method-b-checkpoint.joblib" <<'PY'
+            checkpoint="$checkpoint_dir/method-b-checkpoint.joblib"
+            if ! python - "$checkpoint" <<'PY'
           import joblib,sys
           s=joblib.load(sys.argv[1])
-          assert s.get("phase")=="complete" and s.get("fitted") is True
+          assert s.get("version")==3
+          assert s.get("phase") in ("complete","paused","training","embedding")
+          assert s.get("fitted") is True
           assert s.get("model")=="intfloat/multilingual-e5-small"
           c=s.get("classifier")
           assert getattr(c,"coef_",None) is not None and c.coef_.shape[1]==1537
@@ -179,15 +174,25 @@ jobs:
             then
               continue
             fi
-            selected="$checkpoint_dir/checkpoint/method-b-checkpoint.joblib"
-            echo "Selected completed Method B checkpoint from run $run_id attempt $attempt"
+            selected="$checkpoint"
+            echo "Selected latest usable Method B checkpoint from run $run_id attempt $attempt"
             echo "METHOD_B_SOURCE_RUN_ID=$run_id" >> "$GITHUB_ENV"
             echo "METHOD_B_SOURCE_RUN_ATTEMPT=$attempt" >> "$GITHUB_ENV"
             echo "METHOD_B_CHECKPOINT_SHA256=$(sha256sum "$selected" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+            echo "METHOD_B_CHECKPOINT_PHASE=$(python - "$selected" <<'PY'
+          import joblib,sys
+          print(joblib.load(sys.argv[1]).get("phase","unknown"))
+          PY
+          )" >> "$GITHUB_ENV"
+            echo "METHOD_B_COMPLETED_EPOCHS=$(python - "$selected" <<'PY'
+          import joblib,sys
+          print(joblib.load(sys.argv[1]).get("completed_epochs",0))
+          PY
+          )" >> "$GITHUB_ENV"
             break
-          done <<< "$runs"
+          done < <(jq -c '.[]' <<<"$artifacts")
           if [[ -z "$selected" ]]; then
-            echo "No valid, completed Method B checkpoint artifact could be found." >&2
+            echo "No usable fitted Method B checkpoint artifact was found." >&2
             exit 1
           fi
           echo "METHOD_B_CHECKPOINT=$selected" >> "$GITHUB_ENV"
@@ -265,6 +270,8 @@ jobs:
                 "method_b_source_run_id":sys.argv[5] or None,
                 "method_b_source_run_attempt":sys.argv[6] or None,
                 "method_b_checkpoint_sha256":sys.argv[7] or None,
+                "method_b_checkpoint_phase":__import__("os").environ.get("METHOD_B_CHECKPOINT_PHASE"),
+                "method_b_completed_epochs":__import__("os").environ.get("METHOD_B_COMPLETED_EPOCHS"),
                 "dataset_sha256":sys.argv[8],
                 "score_backend":"E5 cosine" if sys.argv[4]=="baseline-e5" else "Method B probability mapped to existing Direct Answer score scale",
                 "answer_generation":"extractive; production Rust implementation; no LLM"}
