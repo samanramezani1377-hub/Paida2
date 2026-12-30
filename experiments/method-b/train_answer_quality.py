@@ -46,11 +46,12 @@ def embed(texts, url):
             vectors.append(vector)
     return vectors
 
-def features(rows, vectors):
+def features(rows, vector_map):
     x = np.empty((len(rows), 1537), dtype=np.float32)
     y = np.asarray([row["label"] for row in rows], dtype=np.int64)
-    for index in range(len(rows)):
-        query_vector, passage_vector = vectors[2 * index], vectors[2 * index + 1]
+    for index, row in enumerate(rows):
+        query_vector = vector_map["query: " + row["query"]]
+        passage_vector = vector_map["passage: " + row["text"]]
         qnorm, pnorm = np.linalg.norm(query_vector), np.linalg.norm(passage_vector)
         x[index, :384] = query_vector
         x[index, 384:768] = passage_vector
@@ -138,11 +139,10 @@ def main():
         raise ValueError("need at least two positive training query groups")
 
     selected = groups["train"] + groups["validation"] + groups["test"]
-    vectors = embed(
-        [value for row in selected for value in ("query: " + row["query"], "passage: " + row["text"])],
-        args.embedding_url
-    )
-    x, y = features(selected, vectors)
+    unique_texts = list(dict.fromkeys(value for row in selected for value in ("query: " + row["query"], "passage: " + row["text"])))
+    embedded = embed(unique_texts, args.embedding_url)
+    vector_map = dict(zip(unique_texts, embedded))
+    x, y = features(selected, vector_map)
     indices = {split: np.asarray([i for i, row in enumerate(selected) if row["split"] == split]) for split in groups}
 
     old = joblib.load(args.checkpoint_in) if args.checkpoint_in else None
