@@ -313,7 +313,15 @@ def main():
     validation_weights = build_group_cost_weights(
         groups["validation"], args.false_abstention_cost,
         args.wrong_answer_cost, args.positive_weight)
-    fit_kwargs = {"init_model": previous_state["classifier"].booster_} if previous_state else {}
+    if previous_state:
+        if (previous_state.get("training_plan") != TRAINING_PLAN or
+                previous_state.get("model") != MODEL or
+                previous_state.get("feature_dimension") != FEATURE_DIM or
+                not callable(getattr(previous_state.get("classifier"), "predict_proba", None))):
+            raise ValueError("persistent checkpoint is incompatible with the current training plan")
+        fit_kwargs = {"init_model": previous_state["classifier"].booster_}
+    else:
+        fit_kwargs = {}
     classifier.fit(
         x[train_indices], train_y, sample_weight=sample_weights,
         eval_set=[(x[indices["validation"]], y[indices["validation"]])],
