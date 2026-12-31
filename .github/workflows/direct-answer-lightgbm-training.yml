@@ -114,7 +114,22 @@ jobs:
             mkdir -p "$RUNNER_TEMP/lightgbm-checkpoint"
             latest_artifact=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select((.name == "paida2-direct-answer-lightgbm-checkpoint-v3" or .name == "paida2-direct-answer-lightgbm-checkpoint") and (.expired | not)) | [.created_at, .workflow_run.id, .name] | @tsv' | sort -r | head -n1)
             if [[ -n "$latest_artifact" ]]; then
-              IFS=
+              IFS="$(printf '\\t')" read -r created_at latest_run artifact_name <<< "$latest_artifact"
+              echo "Restoring $artifact_name from run $latest_run ($created_at)"
+              gh run download "$latest_run" --repo "$GITHUB_REPOSITORY" --name "$artifact_name" --dir "$RUNNER_TEMP/lightgbm-checkpoint"
+            fi
+          fi
+          if [[ -s "$checkpoint" ]]; then
+            echo "INIT_CHECKPOINT=$checkpoint" >> "$GITHUB_ENV"
+          fi
+      - name: Require a checkpoint when resume is enabled
+        if: ${{ inputs.resume_from_checkpoint }}
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/lightgbm-checkpoint/lightgbm-answer-quality-checkpoint.joblib" || {
+            echo "Resume was requested but no persistent LightGBM checkpoint was restored; refusing to train from scratch." >&2
+            exit 1
+          }
       - name: Build the same deterministic multi-document Direct Answer dataset
         env:
           SEED: ${{ inputs.seed }}
