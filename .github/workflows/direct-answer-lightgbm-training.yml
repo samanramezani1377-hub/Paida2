@@ -94,9 +94,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/lightgbm-checkpoint
-          key: paida2-direct-answer-lightgbm-checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          key: paida2-direct-answer-lightgbm-checkpoint-v3-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            paida2-direct-answer-lightgbm-checkpoint-
+            paida2-direct-answer-lightgbm-checkpoint-v3-
       - name: Restore latest checkpoint artifact if cache is unavailable
         if: ${{ always() }}
         env:
@@ -106,7 +106,7 @@ jobs:
           checkpoint="$RUNNER_TEMP/lightgbm-checkpoint/lightgbm-answer-quality-checkpoint.joblib"
           if [[ ! -s "$checkpoint" ]]; then
             mkdir -p "$RUNNER_TEMP/lightgbm-checkpoint"
-            latest_run=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.name == "paida2-direct-answer-lightgbm-checkpoint" and (.expired | not)) | [.created_at, .workflow_run.id] | @tsv' | sort -r | head -n1 | cut -f2)
+            latest_run=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.name == "paida2-direct-answer-lightgbm-checkpoint-v3" and (.expired | not)) | [.created_at, .workflow_run.id] | @tsv' | sort -r | head -n1 | cut -f2)
             if [[ -n "$latest_run" ]]; then
               gh run download "$latest_run" --repo "$GITHUB_REPOSITORY" --name paida2-direct-answer-lightgbm-checkpoint --dir "$RUNNER_TEMP/lightgbm-checkpoint"
             fi
@@ -197,7 +197,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/lightgbm-checkpoint
-          key: paida2-direct-answer-lightgbm-checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          key: paida2-direct-answer-lightgbm-checkpoint-v3-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Upload LightGBM checkpoint
         if: ${{ always() && hashFiles('artifacts/lightgbm-answer-quality-checkpoint.joblib') != '' }}
         uses: actions/upload-artifact@v4
