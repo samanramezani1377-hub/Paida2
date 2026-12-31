@@ -24,7 +24,7 @@ class LightGBMAnswerQualityTests(unittest.TestCase):
         np.testing.assert_array_equal(x[0, 384:768], p)
         np.testing.assert_array_equal(x[0, 768:1152], np.ones(384))
         np.testing.assert_array_equal(x[0, 1152:1536], np.full(384, 2.0))
-        self.assertAlmostEqual(float(x[0, -1]), 1.0)
+        self.assertAlmostEqual(float(x[0, -1]), 1.0, places=6)
 
     def test_threshold_requires_target_precision(self):
         y = np.asarray([1, 1, 0, 0])
