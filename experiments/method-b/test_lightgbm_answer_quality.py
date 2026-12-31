@@ -34,6 +34,22 @@ class LightGBMAnswerQualityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "training rows only"):
             t.select_unseen_bootstrap_rows(base, invalid, "sha-v3", hashes)
 
+    def test_multiple_bootstrap_versions_are_each_added_once(self):
+        base = [self.row("base", 0, False)]
+        first = [self.row("curated-v1", 1, True)]
+        second = [self.row("curated-v2", 1, True)]
+        rows, hashes, added_first = t.select_unseen_bootstrap_rows(base, first, "sha-v1", [])
+        rows, hashes, added_second = t.select_unseen_bootstrap_rows(rows, second, "sha-v2", hashes)
+        self.assertEqual(added_first + added_second, 2)
+        self.assertEqual(len(rows), 3)
+        rows_again, hashes_again, added_again = t.select_unseen_bootstrap_rows(
+            base, first, "sha-v1", hashes)
+        rows_again, hashes_again, added_again_v2 = t.select_unseen_bootstrap_rows(
+            rows_again, second, "sha-v2", hashes_again)
+        self.assertEqual(added_again + added_again_v2, 0)
+        self.assertEqual(len(rows_again), 1)
+        self.assertEqual(hashes_again, ["sha-v1", "sha-v2"])
+
     def test_feature_layout_is_frozen_e5_pair_features(self):
         q = np.ones(384, dtype=np.float32)
         p = np.full(384, 2.0, dtype=np.float32)
