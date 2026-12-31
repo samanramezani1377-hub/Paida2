@@ -83,7 +83,7 @@ jobs:
             tools/import_paida_snapshot.py tools/create_judge_reader.py tools/verify_judge_reader.py \
             tools/build_main_search_index.py tools/build_host_pagerank.py tools/create_search_index_reader.py tools/verify_search_index_reader.py \
             tools/verify_resumable_checkpoint.py tools/verify_human_search_checkpoint.py tools/benchmark_embedding_workers.py \
-            tools/embedding_cache.py tools/backfill_embedding_cache.py
+            tools/embedding_cache.py tools/backfill_embedding_cache.py tools/repair_vespa_lexical_frequency.py
 
       - name: Verify PageRank PostgreSQL integration prerequisites
         run: |

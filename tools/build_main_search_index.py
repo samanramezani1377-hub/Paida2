@@ -32,11 +32,9 @@ from embedding_cache import EmbeddingCache, input_hash
 from judge_text import index_stem_text, surface_text
 
 DIMENSION = 384
-INDEX_BUILD_FINGERPRINT = "paida2-main-v5-e5-small-384-adaptive-feed-host-pagerank-judge-ablation-vespa-8.763.13"
-COMPATIBLE_FINGERPRINTS = {
-    INDEX_BUILD_FINGERPRINT,
-    "paida2-main-v4-e5-small-384-host-pagerank-judge-ablation-vespa-8.763.13",
-}
+INDEX_BUILD_FINGERPRINT = "paida2-main-v6-e5-small-384-tf-preserving-adaptive-feed-host-pagerank-vespa-8.763.13"
+# Old v4/v5 checkpoints must first pass through the dedicated lexical-repair workflow.
+COMPATIBLE_FINGERPRINTS = {INDEX_BUILD_FINGERPRINT}
 
 _SHUTDOWN_REQUESTED = False
 

@@ -135,49 +135,45 @@ def query_terms(text: str) -> list[str]:
 
 
 def index_stem_text(text: str) -> str:
-    """Canonical stems and compound parts, excluding separately boosted surfaces."""
+    """Canonical stems and compound parts, preserving source occurrences."""
     result = []
-    seen = set()
     for word in _words(text):
         stem = _stem(word)
-        if stem and stem not in seen:
-            seen.add(stem)
+        if stem:
             result.append(stem)
         if ZWNJ in word:
             for part in word.split(ZWNJ):
-                if not part or part in PREFIXES or part in SUFFIXES or part in seen:
+                if not part or part in PREFIXES or part in SUFFIXES or part == stem:
                     continue
-                seen.add(part)
                 result.append(part)
     return " ".join(result)
 
 
 def surface_text(text: str) -> str:
-    """Surface forms that differ from their canonical stem; ranked at 1.5x."""
+    """Surface forms that differ from their canonical stem; preserve frequency."""
     result = []
-    seen = set()
     for word in _words(text):
         joined = word.replace(ZWNJ, "")
-        if joined and joined != _stem(word) and joined not in seen:
-            seen.add(joined)
+        if joined and joined != _stem(word):
             result.append(joined)
     return " ".join(result)
 
 
 def index_text(text: str) -> str:
+    """Expanded index stream; variants are unique per token, not per document."""
     result: list[str] = []
-    seen: set[str] = set()
     for word in _words(text):
         joined = word.replace(ZWNJ, "")
-        for term in (joined, _stem(word)):
-            if term and term not in seen:
-                seen.add(term)
-                result.append(term)
+        stem = _stem(word)
+        if joined:
+            result.append(joined)
+        if stem and stem != joined:
+            result.append(stem)
         if ZWNJ in word:
             for part in word.split(ZWNJ):
                 if not part or part in PREFIXES or part in SUFFIXES:
                     continue
-                if part not in seen:
-                    seen.add(part)
-                    result.append(part)
+                if part == joined or part == stem:
+                    continue
+                result.append(part)
     return " ".join(result)

@@ -136,6 +136,13 @@ class MainSearchIndexSignalTests(unittest.TestCase):
         self.assertEqual(index_stem_text("کاربران کتاب‌ها"), "کاربر کتاب")
         self.assertEqual(surface_text("کاربران کتاب‌ها"), "کاربران کتابها")
 
+    def test_repeated_terms_preserve_bm25_term_frequency(self):
+        self.assertEqual(index_stem_text("کتاب کتاب کتاب"), "کتاب کتاب کتاب")
+        self.assertEqual(surface_text("کتاب‌ها کتاب‌ها کتاب‌ها"), "کتابها کتابها کتابها")
+        self.assertEqual(index_text("کتاب‌ها کتاب‌ها"), "کتابها کتاب کتابها کتاب")
+        self.assertEqual(index_stem_text("دست‌دوم دست‌دوم"),
+                         "دستدوم دست دوم دستدوم دست دوم")
+
     def test_cached_analyzer_matches_uncached_rules(self):
         sample = "".join(chr(c) for c in range(0x3000)) + " می‌روم کتاب ها كاربران ۱۴۰۴ ـ"
         self.assertEqual(

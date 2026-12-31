@@ -3,8 +3,6 @@
 //! The analyzer preserves the surface spelling, adds only high-confidence
 //! singular/compound variants to the index, and applies the same stems to queries.
 
-use std::collections::HashSet;
-
 const ZWNJ: char = '\u{200c}';
 const PREFIXES: [&str; 2] = ["می", "نمی"];
 const SUFFIXES: [&str; 5] = ["ها", "های", "هایی", "تر", "ترین"];
@@ -209,39 +207,30 @@ pub fn query_terms(input: &str) -> Vec<String> {
         .collect()
 }
 
-/// Canonical stems and compound parts, excluding separately boosted surface forms.
+/// Canonical stems and compound parts. Preserve each source occurrence for BM25.
 pub fn index_stem_text(input: &str) -> String {
     let mut output = Vec::new();
-    let mut seen = HashSet::new();
     for word in words(input) {
         let stem = stem_word(&word);
-        if !stem.is_empty() && seen.insert(stem.clone()) {
-            output.push(stem);
-        }
+        if !stem.is_empty() { output.push(stem.clone()); }
         if word.contains(ZWNJ) {
             for part in word.split(ZWNJ) {
-                if part.is_empty() || PREFIXES.contains(&part) || SUFFIXES.contains(&part) {
+                if part.is_empty() || PREFIXES.contains(&part) || SUFFIXES.contains(&part) || part == stem {
                     continue;
                 }
-                let part = part.to_owned();
-                if seen.insert(part.clone()) {
-                    output.push(part);
-                }
+                output.push(part.to_owned());
             }
         }
     }
     output.join(" ")
 }
 
-/// Surface forms that differ from their canonical stem; ranked at 1.5x.
+/// Surface forms that differ from their canonical stem; preserve term frequency.
 pub fn surface_text(input: &str) -> String {
     let mut output = Vec::new();
-    let mut seen = HashSet::new();
     for word in words(input) {
         let joined = word.replace(ZWNJ, "");
-        if !joined.is_empty() && joined != stem_word(&word) && seen.insert(joined.clone()) {
-            output.push(joined);
-        }
+        if !joined.is_empty() && joined != stem_word(&word) { output.push(joined); }
     }
     output.join(" ")
 }
@@ -262,28 +251,19 @@ pub fn compound_parts(input: &str) -> Vec<(String, Vec<String>)> {
     output
 }
 
-/// Expanded text for the inverted index. Surface forms are retained, then a
-/// conservative stem and compound parts are added. Duplicate variants are removed.
+/// Expanded index stream. Deduplicate generated variants within a token only.
 pub fn index_text(input: &str) -> String {
     let mut output = Vec::new();
-    let mut seen = HashSet::new();
     for word in words(input) {
         let joined = word.replace(ZWNJ, "");
         let stem = stem_word(&word);
-        for term in [joined.clone(), stem] {
-            if !term.is_empty() && seen.insert(term.clone()) {
-                output.push(term);
-            }
-        }
+        if !joined.is_empty() { output.push(joined.clone()); }
+        if !stem.is_empty() && stem != joined { output.push(stem.clone()); }
         if word.contains(ZWNJ) {
             for part in word.split(ZWNJ) {
-                if part.is_empty() || PREFIXES.contains(&part) || SUFFIXES.contains(&part) {
-                    continue;
-                }
-                let part = part.to_owned();
-                if seen.insert(part.clone()) {
-                    output.push(part);
-                }
+                if part.is_empty() || PREFIXES.contains(&part) || SUFFIXES.contains(&part)
+                    || part == joined || part == stem { continue; }
+                output.push(part.to_owned());
             }
         }
     }
@@ -352,10 +332,16 @@ mod tests {
     #[test]
     fn index_contains_surface_stem_and_compound_parts() {
         let indexed = index_text("کاربران دست‌دوم");
-        assert!(indexed.split_whitespace().any(|w| w == "کاربران"));
-        assert!(indexed.split_whitespace().any(|w| w == "کاربر"));
-        assert!(indexed.split_whitespace().any(|w| w == "دستدوم"));
-        assert!(indexed.split_whitespace().any(|w| w == "دست"));
-        assert!(indexed.split_whitespace().any(|w| w == "دوم"));
+        for term in ["کاربران", "کاربر", "دستدوم", "دست", "دوم"] {
+            assert!(indexed.split_whitespace().any(|w| w == term));
+        }
+    }
+
+    #[test]
+    fn repeated_terms_preserve_bm25_frequency() {
+        assert_eq!(index_stem_text("کتاب کتاب کتاب"), "کتاب کتاب کتاب");
+        assert_eq!(surface_text("کتاب‌ها کتاب‌ها کتاب‌ها"), "کتابها کتابها کتابها");
+        assert_eq!(index_text("کتاب‌ها کتاب‌ها"), "کتابها کتاب کتابها کتاب");
+        assert_eq!(index_stem_text("دست‌دوم دست‌دوم"), "دستدوم دست دوم دستدوم دست دوم");
     }
 }

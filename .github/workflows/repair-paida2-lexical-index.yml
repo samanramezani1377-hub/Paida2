@@ -1,0 +1,170 @@
+name: Paida2 One-time Lexical Index Repair
+run-name: Paida2 Lexical Frequency Repair
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_repair:
+        description: Confirm that the selected existing Paida2 Vespa index will be updated in place and a repaired checkpoint artifact published
+        required: true
+        default: false
+        type: boolean
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: paida2-main-search-index
+  cancel-in-progress: false
+jobs:
+  repair:
+    if: inputs.confirm_repair == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      PAIDA_DATABASE_URL: postgresql://paida:paida_snapshot_temp_only@127.0.0.1:5432/paida2_search_index
+      PGPASSWORD: paida_snapshot_temp_only
+      PAIDA_VESPA_URL: http://127.0.0.1:8080
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select the latest immutable Paida2 source dataset
+        id: database
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_RUN_ID: ""
+        run: bash -e .github/scripts/search-index/step-01.sh
+      - name: Download and verify the immutable source dataset
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.database.outputs.name }}
+          run-id: ${{ steps.database.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/snapshot
+      - name: Verify source dataset identity and checksum
+        id: source-verify
+        run: bash -e .github/scripts/search-index/step-02.sh
+      - name: Restore the exact source snapshot database
+        run: |
+          set -euo pipefail
+          python3 -m pip install "psycopg[binary]==3.2.*" "zstandard>=0.23,<1" "requests>=2.31,<3" "pyvespa[feed]==1.2.13"
+          bash -e .github/scripts/search-index/step-04.sh
+          bash -e .github/scripts/search-index/step-05.sh
+          bash -e .github/scripts/search-index/step-06.sh
+      - name: Verify the imported source snapshot
+        id: snapshot
+        run: bash -e .github/scripts/search-index/step-07.sh
+      - name: Select the latest matching Vespa index checkpoint
+        id: index-artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+        run: bash -e .github/scripts/search-index/step-08.sh
+      - name: Require an existing checkpoint for the same source snapshot
+        run: |
+          set -euo pipefail
+          [[ -n "${{ steps.index-artifact.outputs.name }}" ]] || {
+            echo "No non-expired Vespa index checkpoint matches this source snapshot; refusing to build or modify an unrelated index." >&2
+            exit 1
+          }
+      - name: Download the exact matching index checkpoint
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.index-artifact.outputs.name }}
+          run-id: ${{ steps.index-artifact.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/paida2-checkpoint-restore
+      - name: Restore and verify the index checkpoint
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          CHECKPOINT_KIND: ${{ steps.index-artifact.outputs.kind }}
+          SOURCE_ARTIFACT_NAME: ${{ steps.database.outputs.name }}
+          SOURCE_ARTIFACT_ID: ${{ steps.database.outputs.artifact_id }}
+          SOURCE_SHA256: ${{ steps.source-verify.outputs.sha256 }}
+        run: bash -e .github/scripts/search-index/step-09.sh
+      - name: Verify restored index state belongs to this snapshot
+        run: |
+          set -euo pipefail
+          python3 - "${{ steps.snapshot.outputs.id }}" "$RUNNER_TEMP/index-state.json" <<'PY'
+          import json,sys
+          state=json.load(open(sys.argv[2],encoding="utf-8"))
+          assert state.get("snapshot_id")==sys.argv[1], "index/source snapshot mismatch"
+          assert state.get("build_fingerprint") in {
+            "paida2-main-v5-e5-small-384-adaptive-feed-host-pagerank-judge-ablation-vespa-8.763.13",
+            "paida2-main-v4-e5-small-384-host-pagerank-judge-ablation-vespa-8.763.13",
+            "paida2-main-v6-e5-small-384-tf-preserving-adaptive-feed-host-pagerank-vespa-8.763.13",
+          }, "unsupported index builder fingerprint"
+          assert int(state.get("pages_processed",0)) > 0
+          print("Checkpoint validated:", {k:state.get(k) for k in ("snapshot_id","build_fingerprint","pages_processed","images_processed","videos_processed")})
+          PY
+      - name: Start Vespa with the restored index data
+        run: |
+          set -euo pipefail
+          var="$RUNNER_TEMP/paida2-main-index/vespa-var"
+          test -d "$var"
+          sudo chown -R 1000:1000 "$var"
+          docker run -d --name paida2-main-vespa --hostname vespa --privileged \
+            --ulimit nofile=65535:65535 -p 8080:8080 -p 19071:19071 \
+            -v "$var:/opt/vespa/var" vespaengine/vespa:8.763.13
+          for attempt in $(seq 1 180); do
+            if curl -fsS --max-time 5 http://127.0.0.1:19071/state/v1/health >/dev/null; then
+              echo "Vespa configserver is healthy."
+              exit 0
+            fi
+            sleep 5
+          done
+          docker logs --tail 200 paida2-main-vespa || true
+          exit 1
+      - name: Deploy the matching Vespa application
+        run: bash -e .github/scripts/search-index/step-14.sh
+      - name: Repair lexical fields without re-embedding or replacing vectors
+        run: |
+          set -euo pipefail
+          python3 -m py_compile tools/repair_vespa_lexical_frequency.py
+          python3 tools/repair_vespa_lexical_frequency.py \
+            --database-url "$PAIDA_DATABASE_URL" \
+            --vespa-url "$PAIDA_VESPA_URL" \
+            --state-file "$RUNNER_TEMP/index-state.json" \
+            --batch-size 256 --workers 24
+      - name: Stop Vespa and package the repaired resumable checkpoint
+        run: |
+          set -euo pipefail
+          docker stop --time 180 paida2-main-vespa
+          sudo tar --numeric-owner --zstd -cf "$RUNNER_TEMP/index-checkpoint.tar.zst" \
+            -C "$RUNNER_TEMP" paida2-main-index/vespa-var index-state.json
+          sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/index-checkpoint.tar.zst"
+          (cd "$RUNNER_TEMP" && sha256sum index-checkpoint.tar.zst > index-checkpoint.tar.zst.sha256)
+          tar --zstd -tf "$RUNNER_TEMP/index-checkpoint.tar.zst" | grep -q '^index-state.json$'
+          python3 - "$RUNNER_TEMP/index-state.json" <<'PY'
+          import json,sys
+          s=json.load(open(sys.argv[1],encoding="utf-8"))
+          assert s.get("build_fingerprint","").startswith("paida2-main-v6-")
+          assert s.get("lexical_repair",{}).get("complete") is True
+          print("Repaired checkpoint verified:", s["lexical_repair"])
+          PY
+      - name: Publish repaired checkpoint for the normal index workflow to resume
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-main-index-checkpoint-${{ steps.snapshot.outputs.id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/index-checkpoint.tar.zst
+            ${{ runner.temp }}/index-checkpoint.tar.zst.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - name: Collect failure diagnostics
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/lexical-repair-diagnostics"
+          docker logs --timestamps paida2-main-vespa > "$RUNNER_TEMP/lexical-repair-diagnostics/vespa.log" 2>&1 || true
+          cp "$RUNNER_TEMP/index-state.json" "$RUNNER_TEMP/lexical-repair-diagnostics/" 2>/dev/null || true
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-lexical-repair-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lexical-repair-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Stop temporary services
+        if: always()
+        run: |
+          docker stop --time 60 paida2-main-vespa paida2-main-postgres 2>/dev/null || true
+          docker rm paida2-main-vespa paida2-main-postgres 2>/dev/null || true
