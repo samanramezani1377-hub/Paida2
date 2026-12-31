@@ -237,6 +237,8 @@ def main():
         old_classifier = old.get("classifier")
         if old.get("model") != MODEL or not callable(getattr(old_classifier, "predict_proba", None)):
             raise ValueError("comparison checkpoint is not a compatible frozen-E5 pair classifier")
+        if old.get("data_sha256") != dataset_hash:
+            raise ValueError("SGD comparison checkpoint was trained on a different dataset; comparison would not be fair")
         old_scores = {s: old_classifier.predict_proba(x[indices[s]])[:, 1]
                       for s in ("train", "validation", "test")}
         comparison_result = {
