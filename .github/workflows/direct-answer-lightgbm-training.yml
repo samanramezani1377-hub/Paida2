@@ -97,6 +97,23 @@ jobs:
           key: paida2-direct-answer-lightgbm-checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             paida2-direct-answer-lightgbm-checkpoint-
+      - name: Restore latest checkpoint artifact if cache is unavailable
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          checkpoint="$RUNNER_TEMP/lightgbm-checkpoint/lightgbm-answer-quality-checkpoint.joblib"
+          if [[ ! -s "$checkpoint" ]]; then
+            mkdir -p "$RUNNER_TEMP/lightgbm-checkpoint"
+            latest_run=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.name == "paida2-direct-answer-lightgbm-checkpoint" and (.expired | not)) | [.created_at, .workflow_run.id] | @tsv' | sort -r | head -n1 | cut -f2)
+            if [[ -n "$latest_run" ]]; then
+              gh run download "$latest_run" --repo "$GITHUB_REPOSITORY" --name paida2-direct-answer-lightgbm-checkpoint --dir "$RUNNER_TEMP/lightgbm-checkpoint"
+            fi
+          fi
+          if [[ -s "$checkpoint" ]]; then
+            echo "INIT_CHECKPOINT=$checkpoint" >> "$GITHUB_ENV"
+          fi
       - name: Build the same deterministic multi-document Direct Answer dataset
         env:
           SEED: ${{ inputs.seed }}
