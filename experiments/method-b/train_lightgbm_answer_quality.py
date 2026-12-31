@@ -257,7 +257,8 @@ def main():
     parser.add_argument("--wrong-answer-cost", type=float, default=10.0)
     parser.add_argument("--n-estimators", type=int, default=600)
     parser.add_argument("--comparison-checkpoint", default="")
-    parser.add_argument("--bootstrap-dataset", action="append", default=[],\n                        help="immutable curated training dataset; may be supplied multiple times")
+    parser.add_argument("--bootstrap-dataset", action="append", default=[],
+                        help="immutable curated training dataset; may be supplied multiple times")
     parser.add_argument("--init-checkpoint", default="")
     args = parser.parse_args()
     if (not .5 <= args.target_precision < 1 or args.positive_weight < 1 or
