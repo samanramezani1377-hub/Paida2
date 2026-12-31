@@ -22,7 +22,7 @@ on:
         required: true
         default: method_b
         type: choice
-        options: [method_b, answer_quality]
+        options: [method_b, answer_quality, lightgbm]
       checkpoint_run_id:
         description: "Optional exact training run ID; 0 selects newest usable checkpoint of chosen family"
         required: true
@@ -74,6 +74,9 @@ jobs:
           docker pull ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 > "$RUNNER_TEMP/paida2-e5-pull.log" 2>&1 &
           pull_pid=$!
           python -m pip install --disable-pip-version-check numpy scikit-learn joblib requests
+          if [[ "${{ inputs.checkpoint_source }}" == "lightgbm" ]]; then
+            python -m pip install --disable-pip-version-check "lightgbm>=4.5,<5"
+          fi
           wait "$pull_pid" || { cat "$RUNNER_TEMP/paida2-e5-pull.log"; exit 1; }
 
       - name: Start E5 embedding service
@@ -188,7 +191,10 @@ jobs:
           CHECKPOINT_RUN_ID: ${{ inputs.checkpoint_run_id }}
         run: |
           set -euo pipefail
-          if [[ "$CHECKPOINT_SOURCE" == "answer_quality" ]]; then
+          if [[ "$CHECKPOINT_SOURCE" == "lightgbm" ]]; then
+            artifact_name="paida2-direct-answer-lightgbm-checkpoint"
+            expected_path=".github/workflows/direct-answer-lightgbm-training.yml"
+          elif [[ "$CHECKPOINT_SOURCE" == "answer_quality" ]]; then
             artifact_name="paida2-answer-quality-checkpoint"
             expected_path=".github/workflows/direct-answer-quality-training.yml"
           else
@@ -214,15 +220,27 @@ jobs:
             checkpoint_dir="$RUNNER_TEMP/paida2-selected-checkpoint/$run_id-$attempt"
             mkdir -p "$checkpoint_dir"
             if ! gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$artifact_name" --dir "$checkpoint_dir" >/dev/null 2>&1; then continue; fi
-            checkpoint="$checkpoint_dir/method-b-checkpoint.joblib"
-            if ! python - "$checkpoint" <<'PY'
+            if [[ "$CHECKPOINT_SOURCE" == "lightgbm" ]]; then
+              checkpoint="$checkpoint_dir/lightgbm-answer-quality-checkpoint.joblib"
+            else
+              checkpoint="$checkpoint_dir/method-b-checkpoint.joblib"
+            fi
+            if ! python - "$checkpoint" "$CHECKPOINT_SOURCE" <<'PY'
           import joblib,math,sys
           s=joblib.load(sys.argv[1])
-          assert s.get("version") in (3,4) and s.get("fitted") is True
+          source=sys.argv[2]
+          assert s.get("fitted") is True
           assert s.get("phase") == "complete", "checkpoint is not successfully calibrated"
           assert s.get("model")=="intfloat/multilingual-e5-small"
           c=s.get("classifier")
-          assert getattr(c,"coef_",None) is not None and c.coef_.shape==(1,1537)
+          if source == "lightgbm":
+            assert s.get("family") == "lightgbm_direct_answer"
+            assert s.get("classifier_type") == "lightgbm"
+            assert s.get("feature_dimension") == 1537
+            assert callable(getattr(c,"predict_proba",None))
+          else:
+            assert s.get("version") in (3,4)
+            assert getattr(c,"coef_",None) is not None and c.coef_.shape==(1,1537)
           threshold=s.get("deployment_threshold")
           assert isinstance(threshold,(int,float)) and not isinstance(threshold,bool)
           assert math.isfinite(threshold) and 0.0 <= threshold <= 1.0

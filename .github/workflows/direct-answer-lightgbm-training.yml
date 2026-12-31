@@ -1,0 +1,172 @@
+name: Direct Answer LightGBM Training
+run-name: Direct Answer LightGBM Training
+on:
+  workflow_dispatch:
+    inputs:
+      comparison_run_id:
+        description: "Direct Answer Quality run ID with an SGD checkpoint; 0 disables SGD comparison"
+        required: true
+        default: "52874615000"
+        type: string
+      seed:
+        description: "Dataset seed; keep 20261229 to reproduce the previous dataset"
+        required: true
+        default: "20261229"
+        type: string
+      target_precision:
+        description: "Minimum validation precision for deployment eligibility"
+        required: true
+        default: "0.90"
+        type: choice
+        options: ["0.80", "0.85", "0.90", "0.95"]
+      positive_weight:
+        description: "Additional positive evidence weight"
+        required: true
+        default: "2.0"
+        type: choice
+        options: ["1.0", "1.5", "2.0", "3.0"]
+      n_estimators:
+        description: "Maximum boosting rounds; early stopping selects the effective count"
+        required: true
+        default: "600"
+        type: choice
+        options: ["300", "600", "900"]
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: paida2-direct-answer-lightgbm-training
+  cancel-in-progress: false
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
+    steps:
+      - name: Checkout Paida2
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: experiments/method-b/requirements.txt
+      - name: Install training dependencies and run focused tests
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install -r experiments/method-b/requirements.txt
+          python -m py_compile \
+            experiments/method-b/prepare_answer_quality_data.py \
+            experiments/method-b/train_lightgbm_answer_quality.py \
+            experiments/method-b/test_lightgbm_answer_quality.py \
+            experiments/method-b/direct_answer_proxy.py
+          cd experiments/method-b
+          python -m unittest -v test_lightgbm_answer_quality test_answer_quality test_prepare_answer_quality_data
+      - name: Validate inputs
+        env:
+          COMPARISON_RUN_ID: \${{ inputs.comparison_run_id }}
+          SEED: \${{ inputs.seed }}
+        run: |
+          set -euo pipefail
+          [[ "$SEED" =~ ^[0-9]+$ ]] || { echo "seed must be a non-negative integer" >&2; exit 1; }
+          [[ "$COMPARISON_RUN_ID" == "0" || "$COMPARISON_RUN_ID" =~ ^[0-9]+$ ]] || {
+            echo "comparison_run_id must be 0 or a numeric run ID" >&2; exit 1;
+          }
+      - name: Restore optional SGD comparison checkpoint
+        if: \${{ inputs.comparison_run_id != '0' }}
+        env:
+          GH_TOKEN: \${{ github.token }}
+          COMPARISON_RUN_ID: \${{ inputs.comparison_run_id }}
+        run: |
+          set -euo pipefail
+          meta=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$COMPARISON_RUN_ID")
+          [[ "$(jq -r '.path' <<<"$meta")" == ".github/workflows/direct-answer-quality-training.yml" ]] || {
+            echo "Comparison run is not Direct Answer Quality Training." >&2; exit 1;
+          }
+          mkdir -p "$RUNNER_TEMP/sgd-reference"
+          gh run download "$COMPARISON_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name paida2-answer-quality-checkpoint --dir "$RUNNER_TEMP/sgd-reference"
+          test -s "$RUNNER_TEMP/sgd-reference/method-b-checkpoint.joblib"
+          echo "COMPARISON_CHECKPOINT=$RUNNER_TEMP/sgd-reference/method-b-checkpoint.joblib" >> "$GITHUB_ENV"
+      - name: Build the same deterministic multi-document Direct Answer dataset
+        env:
+          SEED: \${{ inputs.seed }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/lightgbm-answer-quality-data"
+          python experiments/method-b/prepare_answer_quality_data.py \
+            --output "$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl" \
+            --seed "$SEED"
+          test -s "$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl"
+          test -s "$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl.manifest.json"
+          echo "DATASET_PATH=$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl" >> "$GITHUB_ENV"
+      - name: Upload dataset and provenance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-direct-answer-lightgbm-dataset-\${{ github.run_id }}-\${{ github.run_attempt }}
+          path: |
+            \${{ runner.temp }}/lightgbm-answer-quality-data/multi-document-training.jsonl
+            \${{ runner.temp }}/lightgbm-answer-quality-data/multi-document-training.jsonl.manifest.json
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Start the unchanged multilingual E5 embedding service
+        run: |
+          set -euo pipefail
+          export HF_HOME="$RUNNER_TEMP/lightgbm-huggingface-cache"
+          mkdir -p "$HF_HOME"
+          docker run -d --name paida2-direct-answer-lightgbm-e5 -p 8081:80 \
+            -v "$HF_HOME:/data" \
+            ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
+            --model-id intfloat/multilingual-e5-small --max-client-batch-size 32
+          for _ in $(seq 1 120); do
+            curl -fsS "$PAIDA_EMBEDDING_URL/health" >/dev/null && exit 0
+            sleep 5
+          done
+          docker logs paida2-direct-answer-lightgbm-e5 || true
+          exit 1
+      - name: Train LightGBM and compare against frozen-E5 cosine and previous SGD checkpoint
+        env:
+          SEED: \${{ inputs.seed }}
+          TARGET_PRECISION: \${{ inputs.target_precision }}
+          POSITIVE_WEIGHT: \${{ inputs.positive_weight }}
+          N_ESTIMATORS: \${{ inputs.n_estimators }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts report
+          args=(
+            --dataset "$DATASET_PATH"
+            --embedding-url "$PAIDA_EMBEDDING_URL"
+            --checkpoint-out artifacts/lightgbm-answer-quality-checkpoint.joblib
+            --report-dir report
+            --seed "$SEED"
+            --target-precision "$TARGET_PRECISION"
+            --positive-weight "$POSITIVE_WEIGHT"
+            --n-estimators "$N_ESTIMATORS"
+          )
+          if [[ -n "\${COMPARISON_CHECKPOINT:-}" ]]; then
+            args+=(--comparison-checkpoint "$COMPARISON_CHECKPOINT")
+          fi
+          python experiments/method-b/train_lightgbm_answer_quality.py "\${args[@]}" \
+            2>&1 | tee report/console.log
+      - name: Upload LightGBM checkpoint
+        if: \${{ always() && hashFiles('artifacts/lightgbm-answer-quality-checkpoint.joblib') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-direct-answer-lightgbm-checkpoint
+          path: artifacts/lightgbm-answer-quality-checkpoint.joblib
+          if-no-files-found: error
+          retention-days: 90
+      - name: Upload training and comparison report
+        if: \${{ always() && hashFiles('report/lightgbm-answer-quality-report.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-direct-answer-lightgbm-report-\${{ github.run_id }}-\${{ github.run_attempt }}
+          path: report/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Stop temporary E5 service
+        if: always()
+        run: docker rm -f paida2-direct-answer-lightgbm-e5 >/dev/null 2>&1 || true

@@ -21,18 +21,25 @@ DIM = 384
 
 def validate_checkpoint_state(state):
     """Accept only fitted, calibrated checkpoints supported by the evaluator."""
-    if state.get("version") not in (3, 4):
-        raise ValueError("unsupported Method B checkpoint version")
+    family = state.get("family", "sgd_method_b")
     if state.get("phase") != "complete" or state.get("fitted") is not True:
-        raise ValueError("Method B checkpoint is not successfully calibrated and complete")
+        raise ValueError("Direct Answer checkpoint is not successfully calibrated and complete")
     if state.get("model") != "intfloat/multilingual-e5-small":
-        raise ValueError("unexpected Method B embedding backbone")
+        raise ValueError("unexpected Direct Answer embedding backbone")
     threshold = state.get("deployment_threshold")
     if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not math.isfinite(threshold) or not 0.0 <= threshold <= 1.0:
         raise ValueError("checkpoint has no valid deployment threshold")
     classifier = state.get("classifier")
-    if getattr(classifier, "coef_", None) is None or classifier.coef_.shape != (1, 4 * DIM + 1):
-        raise ValueError("unexpected Method B classifier feature shape")
+    if family == "lightgbm_direct_answer":
+        if state.get("version") != 1 or state.get("classifier_type") != "lightgbm":
+            raise ValueError("unsupported LightGBM Direct Answer checkpoint")
+        if state.get("feature_dimension") != 4 * DIM + 1 or not callable(getattr(classifier, "predict_proba", None)):
+            raise ValueError("unexpected LightGBM Direct Answer classifier")
+    else:
+        if state.get("version") not in (3, 4):
+            raise ValueError("unsupported Method B checkpoint version")
+        if getattr(classifier, "coef_", None) is None or classifier.coef_.shape != (1, 4 * DIM + 1):
+            raise ValueError("unexpected Method B classifier feature shape")
     return classifier, float(threshold)
 
 
