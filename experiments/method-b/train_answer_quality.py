@@ -8,12 +8,12 @@ import joblib
 import numpy as np
 import requests
 from sklearn.linear_model import SGDClassifier
-from sklearn.metrics import confusion_matrix, precision_score, recall_score
+from sklearn.metrics import average_precision_score, confusion_matrix, precision_score, recall_score, roc_auc_score
 
 MODEL = "intfloat/multilingual-e5-small"
 DIM = 384
 VERSION = 4
-TRAINING_PLAN = "multi-document-answer-quality-v4"
+TRAINING_PLAN = "multi-document-answer-quality-v5-hard-negatives-and-calibration-diagnostics"
 BATCH_SIZE = 256
 CHECKPOINT_EVERY_BATCHES = 8
 
@@ -68,6 +68,7 @@ def features(rows, vector_map):
 
 
 def choose_threshold(y, scores, target):
+    """Choose a deployable cutoff only when validation meets the requested precision."""
     options = []
     for cutoff in sorted(set([0.0, 1.000001] + scores.tolist())):
         predicted = scores >= cutoff
@@ -75,11 +76,60 @@ def choose_threshold(y, scores, target):
         recall = recall_score(y, predicted, zero_division=0)
         if predicted.sum() and precision >= target:
             options.append((recall, precision, float(cutoff)))
-    return max(options)[2] if options else 1.000001
+    return max(options)[2] if options else None
+
+
+def choose_diagnostic_threshold(y, scores):
+    """Best non-empty operating point for diagnosis only; never a deployment fallback."""
+    options = []
+    for cutoff in sorted(set(scores.tolist()), reverse=True):
+        predicted = scores >= cutoff
+        if not predicted.any():
+            continue
+        precision = precision_score(y, predicted, zero_division=0)
+        recall = recall_score(y, predicted, zero_division=0)
+        options.append((precision, recall, float(cutoff)))
+    return max(options)[2] if options else None
+
+
+def score_diagnostics(y, scores):
+    positive = scores[y == 1]
+    negative = scores[y == 0]
+
+    def distribution(values):
+        if not len(values):
+            return None
+        return {
+            "count": int(len(values)),
+            "min": float(np.min(values)),
+            "p10": float(np.quantile(values, 0.10)),
+            "median": float(np.median(values)),
+            "p90": float(np.quantile(values, 0.90)),
+            "max": float(np.max(values))
+        }
+
+    diagnostic_cutoff = choose_diagnostic_threshold(y, scores)
+    if diagnostic_cutoff is None:
+        best = None
+    else:
+        predicted = scores >= diagnostic_cutoff
+        best = {
+            "threshold": diagnostic_cutoff,
+            "predicted_positive": int(predicted.sum()),
+            "precision": float(precision_score(y, predicted, zero_division=0)),
+            "recall": float(recall_score(y, predicted, zero_division=0))
+        }
+    return {
+        "positive_scores": distribution(positive),
+        "negative_scores": distribution(negative),
+        "roc_auc": float(roc_auc_score(y, scores)) if len(set(y.tolist())) == 2 else None,
+        "average_precision": float(average_precision_score(y, scores)) if positive.size else None,
+        "best_nonempty_operating_point_diagnostic_only": best
+    }
 
 
 def evaluate(rows, y, scores, cutoff):
-    predicted = (scores >= cutoff).astype(int)
+    predicted = (scores >= cutoff).astype(int) if cutoff is not None else np.zeros(len(scores), dtype=np.int64)
     tn, fp, fn, tp = confusion_matrix(y, predicted, labels=[0, 1]).ravel()
     cases = {}
     for row, accepted in zip(rows, predicted):
@@ -273,21 +323,34 @@ def main():
         print(json.dumps({"event": "epoch_complete", "completed_epochs": previous_epochs}), flush=True)
 
     validation_indices = indices["validation"]
-    cutoff = choose_threshold(y[validation_indices], classifier.predict_proba(x[validation_indices])[:, 1], args.target_precision)
+    split_scores = {
+        split: classifier.predict_proba(x[indices[split]])[:, 1]
+        for split in ("train", "validation", "test")
+    }
+    cutoff = choose_threshold(y[validation_indices], split_scores["validation"], args.target_precision)
+    deployment_ready = cutoff is not None
+    diagnostic_cutoff = cutoff if deployment_ready else choose_diagnostic_threshold(
+        y[validation_indices], split_scores["validation"]
+    )
     reports = {
-        split: evaluate(groups[split], y[indices[split]], classifier.predict_proba(x[indices[split]])[:, 1], cutoff)
-        for split in ("validation", "test")
+        split: evaluate(groups[split], y[indices[split]], split_scores[split], diagnostic_cutoff)
+        for split in ("train", "validation", "test")
     }
     state = joblib.load(args.checkpoint_out)
     state.update(
-        phase="complete", status="complete", deployment_threshold=cutoff,
+        phase="complete" if deployment_ready else "calibration_failed",
+        status="complete" if deployment_ready else "calibration_failed",
+        deployment_threshold=cutoff,
         completed_epochs=previous_epochs, target_epochs=target_epochs,
         epoch_in_progress=previous_epochs, completed_batches_in_epoch=0
     )
     dump(state, args.checkpoint_out)
 
     metadata = {
-        "status": "complete", "model": MODEL, "embedding_dimension": DIM,
+        "status": "complete" if deployment_ready else "calibration_failed",
+        "deployment_ready": deployment_ready,
+        "evaluation_threshold_kind": "deployment" if deployment_ready else "diagnostic_only",
+        "model": MODEL, "embedding_dimension": DIM,
         "feature_dimension": 1537, "classifier_parameters": int(classifier.coef_.size + classifier.intercept_.size),
         "source_checkpoint_run_id": args.source_run_id or None,
         "training_candidates": len(train_indices),
@@ -295,7 +358,13 @@ def main():
         "positive_candidates": int((train_y == 1).sum()), "negative_candidates": int((train_y == 0).sum()),
         "additional_epochs": args.epochs, "completed_epochs_total": previous_epochs,
         "batch_size": BATCH_SIZE, "checkpoint_every_batches": CHECKPOINT_EVERY_BATCHES,
-        "threshold": cutoff, "target_precision": args.target_precision, "positive_weight": args.positive_weight,
+        "threshold": cutoff,
+        "diagnostic_threshold": diagnostic_cutoff,
+        "target_precision": args.target_precision, "positive_weight": args.positive_weight,
+        "score_diagnostics": {
+            split: score_diagnostics(y[indices[split]], split_scores[split])
+            for split in ("train", "validation", "test")
+        },
         "dataset_sha256": dataset_hash,
         "candidate_counts": {split: len(groups[split]) for split in groups},
         "query_group_counts": {split: len({row["case_id"] for row in groups[split]}) for split in groups}
@@ -309,6 +378,12 @@ def main():
         encoding="utf-8"
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
+    if not deployment_ready:
+        raise SystemExit(
+            "Calibration failed: no validation threshold reaches "
+            f"target precision {args.target_precision:.3f}. "
+            "The checkpoint and diagnostic report were saved, but this model is not deployable."
+        )
 
 
 if __name__ == "__main__":

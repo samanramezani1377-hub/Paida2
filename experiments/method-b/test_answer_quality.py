@@ -25,6 +25,26 @@ class AnswerQualityTests(unittest.TestCase):
         self.assertEqual(result["answerable_groups"],1)
         self.assertEqual(result["unanswerable_groups"],2)
 
+    def test_no_threshold_meets_target_returns_none_instead_of_silent_all_abstain_cutoff(self):
+        y = np.array([1, 1, 0, 0])
+        scores = np.array([0.40, 0.30, 0.90, 0.80])
+        self.assertIsNone(t.choose_threshold(y, scores, 0.90))
+
+    def test_diagnostic_threshold_reports_best_nonempty_point_without_deploying_it(self):
+        y = np.array([1, 1, 0, 0])
+        scores = np.array([0.40, 0.30, 0.90, 0.80])
+        cutoff = t.choose_diagnostic_threshold(y, scores)
+        self.assertEqual(cutoff, 0.90)
+        diagnostics = t.score_diagnostics(y, scores)
+        self.assertEqual(diagnostics["best_nonempty_operating_point_diagnostic_only"]["precision"], 0.0)
+        self.assertIsNotNone(diagnostics["roc_auc"])
+
+    def test_evaluate_none_threshold_is_explicit_all_abstain_diagnostic(self):
+        rows = [self.row("q1", 1, True), self.row("q1", 0, True)]
+        result = t.evaluate(rows, np.array([1, 0]), np.array([0.8, 0.2]), None)
+        self.assertEqual(result["tp"], 0)
+        self.assertEqual(result["false_abstention_groups"], 1)
+
     def test_epoch_batches_are_deterministic_and_resume_by_cursor(self):
         full = list(t.epoch_batches(23, 17, 4, batch_size=5))
         resumed = list(t.epoch_batches(23, 17, 4, batch_size=5))[2:]

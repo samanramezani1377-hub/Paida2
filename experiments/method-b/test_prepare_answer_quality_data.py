@@ -28,6 +28,21 @@ class DistractorSamplingTests(unittest.TestCase):
         self.assertTrue(all(doc_id != item["doc_id"] for _, _, doc_id in scored))
         self.assertTrue(all(not builder.contains_answer(text, item["answer"]) for _, text, _ in scored))
 
+    def test_negative_selection_includes_hard_and_random_retrieval_negatives(self):
+        same = [f"سند منبع نزدیک شماره {i}" for i in range(10)]
+        scored = [(i, f"متن بازیابی شماره {i}", f"doc-{i}") for i in range(20)]
+        selected = builder.select_negative_candidates(same, scored, 8, random.Random(7))
+        self.assertEqual(len(selected), 8)
+        self.assertLessEqual(
+            sum(row["kind"] == "same_document_near_miss" for row in selected),
+            builder.MAX_SAME_DOCUMENT_NEGATIVES
+        )
+        hard = [row for row in selected if row["kind"] == "hard_retrieval_distractor"]
+        random_rows = [row for row in selected if row["kind"] == "retrieval_distractor"]
+        self.assertEqual(len(hard), builder.MAX_HARD_RETRIEVAL_NEGATIVES)
+        self.assertTrue(random_rows)
+        self.assertIn("متن بازیابی شماره 19", [row["text"] for row in hard])
+
     def test_sampling_is_reproducible_for_same_seed(self):
         pool = [
             {"text": f"متن نمونه شماره {index} برای آزمون", "doc_id": f"doc-{index}"}

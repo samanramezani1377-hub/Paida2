@@ -17,6 +17,8 @@ MAX_CANDIDATES = 13
 MAX_POSITIVE_CANDIDATES = 6
 # Bound the per-question negative search independently of corpus size.
 DISTRACTOR_SAMPLE_SIZE = 64
+MAX_SAME_DOCUMENT_NEGATIVES = 4
+MAX_HARD_RETRIEVAL_NEGATIVES = 4
 
 
 def norm(value):
@@ -80,6 +82,51 @@ def sample_distractors(passage_pool, item, rng, sample_size=DISTRACTOR_SAMPLE_SI
     return scored, len(sampled)
 
 
+def select_negative_candidates(same_document_passages, scored_distractors, slots, rng):
+    """Prefer same-document near misses and high-overlap retrieval negatives, then random distractors."""
+    if slots <= 0:
+        return []
+    same_pool = list(dict.fromkeys(same_document_passages))
+    same_count = min(len(same_pool), MAX_SAME_DOCUMENT_NEGATIVES, max(1, (slots + 1) // 2))
+    selected_same = rng.sample(same_pool, same_count) if same_count else []
+    selected = [
+        {"text": passage, "label": 0, "doc_id": None, "kind": "same_document_near_miss"}
+        for passage in selected_same
+    ]
+    seen = {norm(row["text"]) for row in selected}
+    remaining_slots = slots - len(selected)
+
+    ranked = sorted(scored_distractors, key=lambda value: (value[0], value[1]), reverse=True)
+    eligible = [entry for entry in ranked if norm(entry[1]) and norm(entry[1]) not in seen]
+    hard_count = min(MAX_HARD_RETRIEVAL_NEGATIVES, remaining_slots, len(eligible))
+    hard = eligible[:hard_count]
+    for _, passage, doc_id in hard:
+        selected.append({"text": passage, "label": 0, "doc_id": doc_id, "kind": "hard_retrieval_distractor"})
+        seen.add(norm(passage))
+    remaining_slots = slots - len(selected)
+
+    random_pool = [entry for entry in eligible[hard_count:] if norm(entry[1]) not in seen]
+    random_count = min(remaining_slots, len(random_pool))
+    random_entries = rng.sample(random_pool, random_count) if random_count else []
+    for _, passage, doc_id in random_entries:
+        selected.append({"text": passage, "label": 0, "doc_id": doc_id, "kind": "retrieval_distractor"})
+        seen.add(norm(passage))
+    remaining_slots = slots - len(selected)
+
+    if remaining_slots:
+        leftover_same = [passage for passage in same_pool if norm(passage) not in seen]
+        for passage in rng.sample(leftover_same, min(remaining_slots, len(leftover_same))):
+            selected.append({"text": passage, "label": 0, "doc_id": None, "kind": "same_document_near_miss"})
+            seen.add(norm(passage))
+        remaining_slots = slots - len(selected)
+    if remaining_slots:
+        leftover_retrieval = [entry for entry in random_pool if norm(entry[1]) not in seen]
+        for _, passage, doc_id in rng.sample(leftover_retrieval, min(remaining_slots, len(leftover_retrieval))):
+            selected.append({"text": passage, "label": 0, "doc_id": doc_id, "kind": "retrieval_distractor"})
+            seen.add(norm(passage))
+    return selected[:slots]
+
+
 def build(output, seed):
     ds = load_dataset(DATASET_ID, revision=DATASET_REVISION)
     if not set(SPLITS).issubset(ds.keys()):
@@ -122,31 +169,15 @@ def build(output, seed):
                 visible_positive = rng.sample(visible_positive, MAX_POSITIVE_CANDIDATES)
             candidates = [{"text": p, "label": 1, "doc_id": item["doc_id"], "kind": "answer_evidence"} for p in visible_positive]
 
-            # Only a fixed-size random subset of the prebuilt corpus pool is inspected.
+            # Inspect a bounded random corpus sample, then retain hard lexical near-misses
+            # as well as a random tail so training is not dominated by easy negatives.
             sampled, inspected = sample_distractors(passage_pool, item, rng)
             stats[split + "_distractor_passages_inspected"] += inspected
-            negative_candidates = [
-                {"text": p, "label": 0, "doc_id": item["doc_id"], "kind": "same_document_near_miss"}
-                for p in negatives
-            ]
-            negative_candidates.extend(
-                {"text": passage, "label": 0, "doc_id": doc_id, "kind": "retrieval_distractor"}
-                for _, passage, doc_id in sampled
-            )
-            # Remove duplicate passages while preserving their first provenance.
-            unique_negatives = []
-            seen_negative_texts = set()
-            for candidate in negative_candidates:
-                key = norm(candidate["text"])
-                if key and key not in seen_negative_texts:
-                    seen_negative_texts.add(key)
-                    unique_negatives.append(candidate)
             desired = max(rng.randint(MIN_CANDIDATES, MAX_CANDIDATES), len(candidates) + 2)
             desired = min(desired, MAX_CANDIDATES)
             negative_slots = desired - len(candidates)
-            if len(unique_negatives) > negative_slots:
-                unique_negatives = rng.sample(unique_negatives, negative_slots)
-            candidates.extend(unique_negatives)
+            selected_negatives = select_negative_candidates(negatives, sampled, negative_slots, rng)
+            candidates.extend(selected_negatives)
             if len(candidates) < MIN_CANDIDATES:
                 stats[split + "_small_bundle_skipped"] += 1
                 continue
@@ -183,6 +214,9 @@ def build(output, seed):
         "dataset_id": DATASET_ID, "dataset_revision": DATASET_REVISION,
         "license": "CC-BY-SA-4.0", "seed": seed, "omit_evidence_rate": OMIT_EVIDENCE_RATE,
         "distractor_sample_size": DISTRACTOR_SAMPLE_SIZE,
+        "max_same_document_negatives": MAX_SAME_DOCUMENT_NEGATIVES,
+        "max_hard_retrieval_negatives": MAX_HARD_RETRIEVAL_NEGATIVES,
+        "negative_selection": "same-document near misses + highest question-overlap retrieval negatives + random retrieval tail",
         "min_candidates_per_group": MIN_CANDIDATES,
         "max_candidates_per_group": MAX_CANDIDATES,
         "max_positive_candidates_per_group": MAX_POSITIVE_CANDIDATES,
