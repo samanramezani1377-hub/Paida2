@@ -216,14 +216,16 @@ jobs:
             if ! gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$artifact_name" --dir "$checkpoint_dir" >/dev/null 2>&1; then continue; fi
             checkpoint="$checkpoint_dir/method-b-checkpoint.joblib"
             if ! python - "$checkpoint" <<'PY'
-          import joblib,sys
+          import joblib,math,sys
           s=joblib.load(sys.argv[1])
-          assert s.get("version")==3 and s.get("fitted") is True
-          assert s.get("phase") in ("complete","paused","training","embedding")
+          assert s.get("version") in (3,4) and s.get("fitted") is True
+          assert s.get("phase") == "complete", "checkpoint is not successfully calibrated"
           assert s.get("model")=="intfloat/multilingual-e5-small"
           c=s.get("classifier")
-          assert getattr(c,"coef_",None) is not None and c.coef_.shape[1]==1537
-          assert s.get("deployment_threshold") is not None
+          assert getattr(c,"coef_",None) is not None and c.coef_.shape==(1,1537)
+          threshold=s.get("deployment_threshold")
+          assert isinstance(threshold,(int,float)) and not isinstance(threshold,bool)
+          assert math.isfinite(threshold) and 0.0 <= threshold <= 1.0
           PY
             then continue; fi
             selected="$checkpoint"
@@ -248,9 +250,10 @@ jobs:
           fi
           echo "METHOD_B_CHECKPOINT=$selected" >> "$GITHUB_ENV"
           threshold=$(python - "$selected" <<'PY'
-          import joblib,sys
-          value=float(joblib.load(sys.argv[1]).get("deployment_threshold"))
-          if not 0.0 <= value <= 1.000001: raise SystemExit("Invalid scorer deployment threshold")
+          import joblib,math,sys
+          value=joblib.load(sys.argv[1]).get("deployment_threshold")
+          if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not 0.0 <= value <= 1.0:
+            raise SystemExit("Invalid scorer deployment threshold")
           print(value)
           PY
           )
