@@ -1,6 +1,7 @@
 import unittest
+from unittest.mock import MagicMock, patch
 
-from repair_vespa_lexical_frequency import media_fields, page_fields
+from repair_vespa_lexical_frequency import media_fields, page_fields, update_document
 
 
 class LexicalRepairFieldTests(unittest.TestCase):
@@ -24,6 +25,23 @@ class LexicalRepairFieldTests(unittest.TestCase):
         self.assertEqual(fields["title"].split(), ["عکس", "عکس", "عکس"])
         self.assertEqual(fields["description"].split(), ["تصویر", "تصویر"])
         self.assertNotIn("embedding", fields)
+
+    def test_update_uses_put_partial_update(self):
+        client = MagicMock()
+        client.put.return_value = MagicMock(status_code=200)
+        with patch("repair_vespa_lexical_frequency.session", return_value=client):
+            update_document("http://vespa:8080", "doc", {"title": "x"})
+        client.put.assert_called_once()
+        client.post.assert_not_called()
+        self.assertEqual(client.put.call_args.kwargs["json"], {"fields": {"title": {"assign": "x"}}})
+
+    def test_bad_request_fails_once_with_response_body(self):
+        client = MagicMock()
+        client.put.return_value = MagicMock(status_code=400, text="bad field")
+        with patch("repair_vespa_lexical_frequency.session", return_value=client):
+            with self.assertRaisesRegex(RuntimeError, "HTTP 400: bad field"):
+                update_document("http://vespa:8080", "doc", {"title": "x"})
+        client.put.assert_called_once()
 
 
 if __name__ == "__main__":
