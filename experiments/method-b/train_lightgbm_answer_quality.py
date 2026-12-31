@@ -16,7 +16,7 @@ MODEL = "intfloat/multilingual-e5-small"
 DIM = 384
 FEATURE_DIM = 4 * DIM + 1
 CHECKPOINT_VERSION = 1
-TRAINING_PLAN = "direct-answer-lightgbm-frozen-e5-v1"
+TRAINING_PLAN = "direct-answer-lightgbm-frozen-e5-question-cost-v2"
 
 
 def load_examples(path):
