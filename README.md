@@ -27,6 +27,7 @@ PostgreSQL برای تراکنش‌های عملیاتی انتخاب شده و 
 - docs/CAPABILITY_CATALOG_FA.md
 - docs/ACCEPTANCE_MATRIX_FA.md
 - docs/TECHNOLOGY_EVALUATION_FA.md
+- docs/METHOD_B_DIRECT_ANSWER_ARCHITECTURE_FA.md — معماری مصوب Method B برای Direct Answer، مدل E5 مشترک و ثابت، APIهای جدا و سیاست آموزش طبقه‌بند سبک
 - docs/IMPLEMENTATION_STATUS_FA.md
 
 ## اعتبارسنجی
