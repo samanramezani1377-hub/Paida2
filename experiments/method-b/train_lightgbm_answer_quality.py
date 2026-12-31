@@ -272,10 +272,23 @@ def main():
     previous_state = joblib.load(args.init_checkpoint) if args.init_checkpoint else None
     trained_bootstrap_hashes = list((previous_state or {}).get("bootstrap_dataset_hashes", []))
     new_bootstrap_count = 0
+    bootstrap_quarantined_count = 0
+    bootstrap_approved_count = 0
     for bootstrap_path in args.bootstrap_dataset:
-        bootstrap_rows = load_examples(bootstrap_path)
-        if any(row["split"] != "train" for row in bootstrap_rows):
+        raw_bootstrap_rows = load_examples(bootstrap_path)
+        if any(row["split"] != "train" for row in raw_bootstrap_rows):
             raise ValueError("bootstrap dataset may contain training rows only")
+        # Bootstrap data is admitted only after an explicit human-review approval.
+        # Model-generated-pending-review rows remain preserved in the source files,
+        # but are excluded from training until their provenance and labels are checked.
+        bootstrap_rows = [
+            row for row in raw_bootstrap_rows
+            if row.get("review_status") in ("human-reviewed-approved", "verified")
+        ]
+        bootstrap_quarantined_count += len(raw_bootstrap_rows) - len(bootstrap_rows)
+        bootstrap_approved_count += len(bootstrap_rows)
+        if not bootstrap_rows:
+            continue
         bootstrap_hash = hashlib.sha256(Path(bootstrap_path).read_bytes()).hexdigest()
         rows, trained_bootstrap_hashes, added = select_unseen_bootstrap_rows(
             rows, bootstrap_rows, bootstrap_hash, trained_bootstrap_hashes)
@@ -376,6 +389,8 @@ def main():
         "target_group_precision": args.target_precision,
         "dataset_sha256": dataset_hash, "bootstrap_dataset_hashes": trained_bootstrap_hashes,
         "bootstrap_new_rows_this_run": new_bootstrap_count,
+        "bootstrap_approved_rows_available": bootstrap_approved_count,
+        "bootstrap_quarantined_rows_this_run": bootstrap_quarantined_count,
         "continued_from_checkpoint": bool(previous_state),
         "deployment_threshold": lightgbm_result["threshold"],
         "phase": "complete" if ready else "calibration_failed",
@@ -393,6 +408,8 @@ def main():
             "false_abstention_cost": args.false_abstention_cost,
             "wrong_answer_cost": args.wrong_answer_cost,
             "bootstrap_new_rows_this_run": new_bootstrap_count,
+            "bootstrap_approved_rows_available": bootstrap_approved_count,
+            "bootstrap_quarantined_rows_this_run": bootstrap_quarantined_count,
             "bootstrap_versions_trained": len(trained_bootstrap_hashes),
             "continued_from_checkpoint": bool(previous_state),
             "training_candidates": len(train_indices),
