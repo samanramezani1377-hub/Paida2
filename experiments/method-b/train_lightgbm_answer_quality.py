@@ -350,9 +350,8 @@ def main():
         raw_bootstrap_rows = load_examples(bootstrap_path)
         if any(row["split"] != "train" for row in raw_bootstrap_rows):
             raise ValueError("bootstrap dataset may contain training rows only")
-        # Bootstrap data is admitted only after an explicit human-review approval.
-        # Model-generated-pending-review rows remain preserved in the source files,
-        # but are excluded from training until their provenance and labels are checked.
+        # Only rows explicitly marked approved/verified by the dataset review are admitted.
+        # Pending-review rows remain in source files but are excluded from training.
         bootstrap_rows = [
             row for row in raw_bootstrap_rows
             if row.get("review_status") in ("human-reviewed-approved", "verified")
@@ -500,9 +499,10 @@ def main():
             "total_tree_count": total_tree_count, "total_iteration_count": total_iteration_count,
             "resume_mode": resume_mode, "base_dataset_replayed": bool(previous_state),
             "base_train_rows_replayed": base_train_count if previous_state else 0,
-            "bootstrap_new_rows_this_run": new_bootstrap_count,
             "bootstrap_replay_rows_used_this_run": len(previous_replay_rows),
+            "bootstrap_replay_groups_used_this_run": len({row["case_id"] for row in previous_replay_rows}),
             "bootstrap_replay_rows_saved_for_next_run": len(next_replay_buffer),
+            "bootstrap_replay_groups_saved_for_next_run": len({row["case_id"] for row in next_replay_buffer}),
             "target_precision": args.target_precision, "positive_weight": args.positive_weight,
             "false_abstention_cost": args.false_abstention_cost,
             "wrong_answer_cost": args.wrong_answer_cost,
