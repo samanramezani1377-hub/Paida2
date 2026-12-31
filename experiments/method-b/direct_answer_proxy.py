@@ -19,18 +19,27 @@ import requests
 DIM = 384
 
 
+def validate_checkpoint_state(state):
+    """Accept only fitted, calibrated checkpoints supported by the evaluator."""
+    if state.get("version") not in (3, 4):
+        raise ValueError("unsupported Method B checkpoint version")
+    if state.get("phase") != "complete" or state.get("fitted") is not True:
+        raise ValueError("Method B checkpoint is not successfully calibrated and complete")
+    if state.get("model") != "intfloat/multilingual-e5-small":
+        raise ValueError("unexpected Method B embedding backbone")
+    threshold = state.get("deployment_threshold")
+    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not math.isfinite(threshold) or not 0.0 <= threshold <= 1.0:
+        raise ValueError("checkpoint has no valid deployment threshold")
+    classifier = state.get("classifier")
+    if getattr(classifier, "coef_", None) is None or classifier.coef_.shape != (1, 4 * DIM + 1):
+        raise ValueError("unexpected Method B classifier feature shape")
+    return classifier, float(threshold)
+
+
 class Scorer:
     def __init__(self, checkpoint, upstream):
         state = joblib.load(checkpoint)
-        if state.get("phase") not in ("complete", "paused", "training", "embedding") or state.get("fitted") is not True:
-            raise ValueError("Method B checkpoint is not complete and fitted")
-        if state.get("version") != 3:
-            raise ValueError("unsupported Method B checkpoint version")
-        if state.get("model") != "intfloat/multilingual-e5-small":
-            raise ValueError("unexpected Method B embedding backbone")
-        self.classifier = state["classifier"]
-        if self.classifier.coef_.shape != (1, 4 * DIM + 1):
-            raise ValueError("unexpected Method B classifier feature shape")
+        self.classifier, self.deployment_threshold = validate_checkpoint_state(state)
         self.upstream = upstream.rstrip("/")
         self.session = requests.Session()
         self.lock = threading.Lock()
