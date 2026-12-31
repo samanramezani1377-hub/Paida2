@@ -547,24 +547,49 @@ impl Storage {
             .execute(&mut *tx)
             .await?;
         }
+        // Only media that disappeared from the page is deactivated; an unchanged
+        // recrawl must not put every image back into the outbox.
+        let (kept_urls, kept_types): (Vec<String>, Vec<String>) = media
+            .iter()
+            .map(|item| (item.url.clone(), item.media_type.clone()))
+            .unzip();
         sqlx::query(
             "UPDATE media SET active=FALSE,indexed_at=NULL,revision=revision+1
-             WHERE page_url=$1 AND (active=TRUE OR indexed_at IS NOT NULL)",
+             WHERE page_url=$1 AND active=TRUE
+               AND (media_url,media_type) NOT IN
+                   (SELECT u,t FROM unnest($2::text[], $3::text[]) AS kept(u,t))",
         )
         .bind(source_url)
+        .bind(kept_urls)
+        .bind(kept_types)
         .execute(&mut *tx)
         .await?;
         for item in media {
             if item.media_type != "image" && item.media_type != "video" {
                 continue;
             }
+            // A pending parent page means its ranking signals changed, and media
+            // documents copy those signals, so they are fed again too.
             sqlx::query(
                 r#"INSERT INTO media(page_url,media_url,media_type,title,description,width,height,first_seen,last_seen,active,indexed_at)
                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,TRUE,NULL)
                    ON CONFLICT(page_url,media_url,media_type) DO UPDATE SET
                    title=EXCLUDED.title,description=EXCLUDED.description,width=EXCLUDED.width,
-                   height=EXCLUDED.height,last_seen=EXCLUDED.last_seen,active=TRUE,indexed_at=NULL,
-                   revision=media.revision+1"#
+                   height=EXCLUDED.height,last_seen=EXCLUDED.last_seen,active=TRUE,
+                   indexed_at=CASE WHEN NOT media.active
+                       OR media.title IS DISTINCT FROM EXCLUDED.title
+                       OR media.description IS DISTINCT FROM EXCLUDED.description
+                       OR media.width IS DISTINCT FROM EXCLUDED.width
+                       OR media.height IS DISTINCT FROM EXCLUDED.height
+                       OR EXISTS(SELECT 1 FROM pages p WHERE p.url=media.page_url AND p.indexed_at IS NULL)
+                       THEN NULL ELSE media.indexed_at END,
+                   revision=CASE WHEN NOT media.active
+                       OR media.title IS DISTINCT FROM EXCLUDED.title
+                       OR media.description IS DISTINCT FROM EXCLUDED.description
+                       OR media.width IS DISTINCT FROM EXCLUDED.width
+                       OR media.height IS DISTINCT FROM EXCLUDED.height
+                       OR EXISTS(SELECT 1 FROM pages p WHERE p.url=media.page_url AND p.indexed_at IS NULL)
+                       THEN media.revision + 1 ELSE media.revision END"#
             ).bind(source_url).bind(&item.url).bind(&item.media_type).bind(&item.title)
                 .bind(&item.description)
                 .bind(item.width.and_then(|v| i32::try_from(v).ok()))
@@ -998,6 +1023,42 @@ impl Storage {
         Ok(())
     }
 
+    /// Vectors already computed for these exact inputs.
+    pub async fn cached_embeddings(
+        &self,
+        model: &str,
+        hashes: &[Vec<u8>],
+    ) -> Result<std::collections::HashMap<Vec<u8>, Vec<u8>>> {
+        let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+            "SELECT input_hash,vector FROM embedding_cache
+             WHERE model=$1 AND input_hash=ANY($2::bytea[])",
+        )
+        .bind(model)
+        .bind(hashes.to_vec())
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    pub async fn store_embeddings(
+        &self,
+        model: &str,
+        hashes: &[Vec<u8>],
+        vectors: &[Vec<u8>],
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO embedding_cache(model,input_hash,vector)
+             SELECT $1,h,v FROM unnest($2::bytea[], $3::bytea[]) AS fresh(h,v)
+             ON CONFLICT (model,input_hash) DO NOTHING",
+        )
+        .bind(model)
+        .bind(hashes.to_vec())
+        .bind(vectors.to_vec())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn reset_index_state(&self) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("UPDATE pages SET indexed_at=NULL")
@@ -1024,7 +1085,7 @@ impl Storage {
         .fetch_one(&self.pool)
         .await
         .context("Paida2 PostgreSQL schema version is missing")?;
-        anyhow::ensure!(version == 5, "unsupported Paida2 schema version {version}");
+        anyhow::ensure!(version == 6, "unsupported Paida2 schema version {version}");
         Ok(())
     }
 
@@ -1437,6 +1498,32 @@ mod integration_tests {
             .mark_media_indexed(&media_snapshot_v2, now + 4)
             .await?;
         assert!(storage.pending_media(10).await?.is_empty());
+        storage
+            .save_edges(
+                &page_url,
+                &[],
+                &[MediaRecord {
+                    url: format!("{base}image.png"),
+                    media_type: "image".into(),
+                    title: "updated synthetic image".into(),
+                    description: "updated fixture".into(),
+                    width: Some(640),
+                    height: Some(480),
+                }],
+                now + 5,
+            )
+            .await?;
+        assert!(
+            storage.pending_media(10).await?.is_empty(),
+            "an unchanged recrawl must not requeue media"
+        );
+
+        let key = vec![vec![7_u8; 32]];
+        storage
+            .store_embeddings("test-model", &key, &[vec![1_u8; 1536]])
+            .await?;
+        let cached = storage.cached_embeddings("test-model", &key).await?;
+        assert_eq!(cached.get(&key[0]), Some(&vec![1_u8; 1536]));
 
         storage
             .save_robots(

@@ -20,6 +20,10 @@ use crate::{
 const EMBEDDING_DIMENSION: usize = 384;
 const MAX_EMBED_BATCH: usize = 32;
 const MAX_ANSWER_EMBED_BATCH: usize = 64;
+/// Same body window as tools/build_main_search_index.py.
+const EMBEDDING_BODY_CHARS: usize = 1_200;
+/// Must equal MODEL_KEY in tools/embedding_cache.py. Change it with the model or runtime.
+const EMBEDDING_CACHE_MODEL: &str = "intfloat/multilingual-e5-small|tei-cpu-1.10|384|v1";
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct SearchHit {
@@ -165,7 +169,7 @@ impl SearchIndex {
             .map(page_embedding_text)
             .chain(media.iter().map(media_embedding_text))
             .collect::<Vec<_>>();
-        let embeddings = self.embed_batch(&inputs, "passage: ", true).await?;
+        let embeddings = self.embed_documents(storage, &inputs).await?;
         anyhow::ensure!(
             embeddings.len() == inputs.len(),
             "embedding service returned a mismatched batch length"
@@ -203,6 +207,51 @@ impl SearchIndex {
         storage.mark_indexed(&pages, now).await?;
         storage.mark_media_indexed(&media, now).await?;
         Ok(pages.len() + media.len())
+    }
+
+    /// Embed document inputs, reusing the vector of any input seen before.
+    async fn embed_documents(&self, storage: &Storage, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+        let inputs = texts
+            .iter()
+            .map(|text| format!("passage: {text}"))
+            .collect::<Vec<_>>();
+        let hashes = inputs
+            .iter()
+            .map(|input| embedding_input_hash(input))
+            .collect::<Vec<_>>();
+        let mut known = storage
+            .cached_embeddings(EMBEDDING_CACHE_MODEL, &hashes)
+            .await?;
+
+        let mut missing_hashes = Vec::new();
+        let mut missing_inputs = Vec::new();
+        let mut queued = HashSet::new();
+        for (hash, input) in hashes.iter().zip(&inputs) {
+            if !known.contains_key(hash) && queued.insert(hash.clone()) {
+                missing_hashes.push(hash.clone());
+                missing_inputs.push(input.clone());
+            }
+        }
+        // Store batch by batch so a later failure keeps the finished work.
+        for (batch_hashes, batch_inputs) in missing_hashes
+            .chunks(MAX_EMBED_BATCH)
+            .zip(missing_inputs.chunks(MAX_EMBED_BATCH))
+        {
+            let vectors = self.embed_batch(batch_inputs, "", true).await?;
+            let encoded = vectors
+                .iter()
+                .map(|vector| encode_vector(vector))
+                .collect::<Vec<_>>();
+            storage
+                .store_embeddings(EMBEDDING_CACHE_MODEL, batch_hashes, &encoded)
+                .await?;
+            known.extend(batch_hashes.iter().cloned().zip(encoded));
+        }
+
+        hashes
+            .iter()
+            .map(|hash| decode_vector(known.get(hash).context("embedding cache lost a vector")?))
+            .collect()
     }
 
     pub async fn search(
@@ -828,12 +877,37 @@ enum FeedOperation {
     Delete { id: String },
 }
 
+fn embedding_input_hash(input: &str) -> Vec<u8> {
+    Sha256::digest(input.as_bytes()).to_vec()
+}
+
+fn encode_vector(vector: &[f32]) -> Vec<u8> {
+    vector
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect()
+}
+
+fn decode_vector(bytes: &[u8]) -> Result<Vec<f32>> {
+    anyhow::ensure!(
+        bytes.len() == EMBEDDING_DIMENSION * 4,
+        "cached embedding has the wrong size"
+    );
+    Ok(bytes
+        .chunks_exact(4)
+        .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .collect())
+}
+
 fn page_embedding_text(page: &PendingPage) -> String {
     format!(
         "{}\n{}\n{}",
         page.title,
         page.description,
-        page.body.chars().take(12_000).collect::<String>()
+        page.body
+            .chars()
+            .take(EMBEDDING_BODY_CHARS)
+            .collect::<String>()
     )
 }
 
@@ -1186,5 +1260,31 @@ mod tests {
     #[test]
     fn embeddings_must_use_the_expected_dimension() {
         assert_eq!(EMBEDDING_DIMENSION, 384);
+    }
+}
+
+#[cfg(test)]
+mod embedding_cache_tests {
+    use super::*;
+
+    #[test]
+    fn input_hash_matches_the_python_builder() {
+        let hex = embedding_input_hash("passage: سلام")
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        assert_eq!(
+            hex,
+            "d1287b146170f9064fbb393ea2a9148fa2c0a31816f724b1adafbc86b9d7820f"
+        );
+    }
+
+    #[test]
+    fn vectors_round_trip_bit_exactly() -> Result<()> {
+        let vector = (0..EMBEDDING_DIMENSION)
+            .map(|i| i as f32 / 7.0)
+            .collect::<Vec<_>>();
+        assert_eq!(decode_vector(&encode_vector(&vector))?, vector);
+        Ok(())
     }
 }

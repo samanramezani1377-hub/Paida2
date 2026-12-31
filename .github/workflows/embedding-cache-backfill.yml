@@ -1,0 +1,146 @@
+name: Paida2 Embedding Cache Backfill
+# One-time: copy the vectors already in the main index into the embedding cache.
+on:
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: paida2-main-search-index
+  cancel-in-progress: false
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      PAIDA_DATABASE_URL: postgresql://paida:paida_snapshot_temp_only@127.0.0.1:5432/paida2_search_index
+      PGPASSWORD: paida_snapshot_temp_only
+    steps:
+      - uses: actions/checkout@v4
+      - name: Automatically select the newest valid source dataset
+        id: database
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_RUN_ID: ""
+        run: bash -e .github/scripts/search-index/step-01.sh
+      - name: Restore reusable PostgreSQL snapshot state
+        id: pg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/postgres-data
+          key: ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.cache_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-paida2-postgres19-${{ steps.database.outputs.cache_name }}-
+      - name: Restore cached source dump when available
+        id: source-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/snapshot/paida2-judge-snapshot.dump
+            ${{ runner.temp }}/snapshot/snapshot-id.txt
+            ${{ runner.temp }}/snapshot/source-dataset.sha256
+          key: ${{ runner.os }}-paida2-source-${{ steps.database.outputs.cache_name }}
+      - name: Validate source cache has an immutable checksum
+        id: source-cache-validate
+        if: steps.source-cache.outputs.cache-hit == 'true'
+        run: |
+          if [[ -s "$RUNNER_TEMP/snapshot/source-dataset.sha256" ]]; then
+            echo "valid=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "valid=false" >> "$GITHUB_OUTPUT"
+            echo "Old source cache has no checksum sidecar; downloading the canonical source artifact."
+          fi
+      - name: Download PostgreSQL handoff when cache is missing or lacks checksum
+        if: steps.source-cache.outputs.cache-hit != 'true' || steps.source-cache-validate.outputs.valid != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.database.outputs.name }}
+          run-id: ${{ steps.database.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/snapshot
+      - name: Verify imported source dump and snapshot identity
+        id: source-verify
+        run: bash -e .github/scripts/search-index/step-02.sh
+      - name: Read immutable source snapshot identity
+        id: source-identity
+        run: echo "id=$(cat "$RUNNER_TEMP/snapshot/snapshot-id.txt")" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: bash -e .github/scripts/search-index/step-03.sh
+      - name: Start PostgreSQL
+        run: bash -e .github/scripts/search-index/step-04.sh
+      - name: Restore the source database
+        run: bash -e .github/scripts/search-index/step-05.sh
+      - name: Verify database and create the reader
+        id: snapshot
+        run: bash -e .github/scripts/search-index/step-07.sh
+      - name: Select the newest index artifact
+        id: index-artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+        run: bash -e .github/scripts/search-index/step-08.sh
+      - name: Download the index
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.index-artifact.outputs.name }}
+          run-id: ${{ steps.index-artifact.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/paida2-checkpoint-restore
+      - name: Restore the index
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          CHECKPOINT_KIND: ${{ steps.index-artifact.outputs.kind }}
+          SOURCE_ARTIFACT_NAME: ${{ steps.database.outputs.name }}
+          SOURCE_ARTIFACT_ID: ${{ steps.database.outputs.artifact_id }}
+          SOURCE_SHA256: ${{ steps.source-verify.outputs.sha256 }}
+        run: bash -e .github/scripts/search-index/step-09.sh
+      - name: Start Vespa and E5
+        run: |
+          set -euo pipefail
+          var="$RUNNER_TEMP/paida2-main-index/vespa-var"
+          sudo chown -R 1000:1000 "$var"
+          docker run -d --name paida2-main-vespa --hostname vespa --privileged \
+            --ulimit nofile=65535:65535 -p 8080:8080 -p 19071:19071 \
+            -v "$var:/opt/vespa/var" vespaengine/vespa:8.763.13
+          docker run -d --name paida2-main-embeddings -p 8081:80 \
+            ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 --model-id intfloat/multilingual-e5-small
+          for url in http://127.0.0.1:19071/state/v1/health http://127.0.0.1:8081/health; do
+            for attempt in $(seq 1 180); do
+              curl -fsS --max-time 5 "$url" >/dev/null && break
+              (( attempt < 180 )) || { echo "Timed out waiting for $url" >&2; exit 1; }
+              sleep 10
+            done
+          done
+      - name: Deploy the Vespa application
+        run: bash -e .github/scripts/search-index/step-14.sh
+      - name: Find the newest embedding cache
+        id: vector-cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash -e .github/scripts/search-index/select-vector-cache.sh
+      - name: Restore the embedding cache
+        if: steps.vector-cache.outputs.name != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.vector-cache.outputs.name }}
+          run-id: ${{ steps.vector-cache.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/paida2-vectors
+      - name: Backfill the cache from the index
+        run: |
+          set -euo pipefail
+          sleep 60
+          python3 tools/backfill_embedding_cache.py --database-url "$PAIDA_DATABASE_URL" \
+            --state-file "$RUNNER_TEMP/index-state.json" \
+            --cache "$RUNNER_TEMP/paida2-vectors/vectors.sqlite"
+      # Only reached after verification succeeded. The index itself is not modified.
+      - name: Upload the embedding cache
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-embedding-cache-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/paida2-vectors/vectors.sqlite
+          if-no-files-found: error
+          retention-days: 90

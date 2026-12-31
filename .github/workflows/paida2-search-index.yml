@@ -206,6 +206,19 @@ jobs:
         run: bash -e .github/scripts/search-index/step-13.sh
       - name: Deploy primary Paida2 Vespa application
         run: bash -e .github/scripts/search-index/step-14.sh
+      - name: Find the newest embedding cache
+        id: vector-cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash -e .github/scripts/search-index/select-vector-cache.sh
+      - name: Restore the embedding cache
+        if: steps.vector-cache.outputs.name != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.vector-cache.outputs.name }}
+          run-id: ${{ steps.vector-cache.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/paida2-vectors
       - name: Build primary page, image and video search index
         run: bash -e .github/scripts/search-index/step-15.sh
       - name: Assemble, validate and checksum the complete portable index bundle
@@ -235,6 +248,23 @@ jobs:
           path: ${{ runner.temp }}/published-bundle-verification
       - name: Verify published bundle contents and archive readability
         run: bash -e .github/scripts/search-index/step-17.sh
+      # Saved after success, failure and cancellation so no computed vector is lost.
+      - name: Compact the embedding cache
+        id: vector-compact
+        if: always()
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/paida2-vectors/vectors.sqlite"
+          [[ -s "$file" ]] || exit 0
+          python3 tools/embedding_cache.py compact "$file"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Upload the embedding cache
+        if: always() && steps.vector-compact.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-embedding-cache-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/paida2-vectors/vectors.sqlite
+          retention-days: 90
       - name: Collect failure diagnostics
         if: always()
         env:

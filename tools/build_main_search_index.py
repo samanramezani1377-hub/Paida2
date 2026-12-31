@@ -28,6 +28,7 @@ import requests
 import zstandard
 
 from build_host_pagerank import normalize_host
+from embedding_cache import EmbeddingCache, input_hash
 from judge_text import index_stem_text, surface_text
 
 DIMENSION = 384
@@ -151,6 +152,7 @@ MAX_EMBED_PENDING_BATCHES = max(1, min(32, EMBED_WORKERS * 2))
 FEED_CONNECTIONS = max(4, min(16, FEED_WORKERS // 4))
 _THREAD_LOCAL = local()
 _METRIC_LOCK = Lock()
+_EMBEDDING_CACHE: EmbeddingCache | None = None
 
 
 def worker_session():
@@ -314,6 +316,27 @@ def decode_body(blob, decompressor):
 
 
 def embed_batch(endpoint, texts, metrics, submitted_at=None):
+    """Return vectors for texts, asking TEI only for inputs not seen before."""
+    inputs = [f"passage: {text}" for text in texts]
+    keys = [input_hash(value) for value in inputs]
+    known = _EMBEDDING_CACHE.get_many(keys) if _EMBEDDING_CACHE is not None else {}
+    missing = {}
+    for key, value in zip(keys, inputs):
+        if key not in known:
+            missing.setdefault(key, value)
+    with _METRIC_LOCK:
+        metrics["embedding_cache_hits"] = metrics.get("embedding_cache_hits", 0) + len(inputs) - len(missing)
+    elapsed = queue_wait = 0.0
+    if missing:
+        vectors, elapsed, queue_wait = request_embeddings(endpoint, list(missing.values()), metrics, submitted_at)
+        fresh = list(zip(missing, vectors))
+        if _EMBEDDING_CACHE is not None:
+            _EMBEDDING_CACHE.put_many(fresh)
+        known.update(fresh)
+    return [known[key] for key in keys], elapsed, queue_wait
+
+
+def request_embeddings(endpoint, inputs, metrics, submitted_at=None):
     # Each worker owns its request connection; concurrent calls never share a mutable Session.
     started = time.monotonic()
     queue_wait = max(0.0, started - submitted_at) if submitted_at is not None else 0.0
@@ -322,12 +345,12 @@ def embed_batch(endpoint, texts, metrics, submitted_at=None):
         metrics["embedding_client_queue_wait_samples"] += 1
     response = worker_session().post(
         f"{endpoint.rstrip('/')}/embed",
-        json={"inputs": [f"passage: {text}" for text in texts], "truncate": True},
+        json={"inputs": inputs, "truncate": True},
         timeout=180,
     )
     response.raise_for_status()
     vectors = response.json()
-    if not isinstance(vectors, list) or len(vectors) != len(texts):
+    if not isinstance(vectors, list) or len(vectors) != len(inputs):
         raise RuntimeError("embedding service returned a wrong number of vectors")
     for vector in vectors:
         if len(vector) != DIMENSION or any(not math.isfinite(float(x)) for x in vector):
@@ -335,7 +358,7 @@ def embed_batch(endpoint, texts, metrics, submitted_at=None):
     elapsed = time.monotonic() - started
     with _METRIC_LOCK:
         metrics["embedding_requests"] += 1
-        metrics["embedding_documents"] += len(texts)
+        metrics["embedding_documents"] += len(inputs)
         metrics["embedding_request_wall_seconds"] += elapsed
         metrics["embedding_max_request_seconds"] = max(metrics["embedding_max_request_seconds"], elapsed)
     return vectors, elapsed, queue_wait
@@ -517,6 +540,7 @@ def stage_timing(metrics, elapsed):
     def share(seconds):
         return f"{100 * seconds / max(elapsed, 0.001):.0f}%"
     return (
+        f"Embedding cache hits={metrics.get('embedding_cache_hits', 0):,}; "
         f"Stage timing: embed_busy={share(metrics['embedding_request_wall_seconds'] / EMBED_WORKERS)} "
         f"waiting_for_embed={share(metrics['embedding_wait_seconds'])} "
         f"prepare={share(metrics['prepare_seconds'])} "
@@ -867,7 +891,13 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("index-manifest.json"))
     parser.add_argument("--state-file", type=Path, default=Path("index-state.json"))
     parser.add_argument("--pagerank-file", type=Path, required=True)
+    parser.add_argument("--embedding-cache", type=Path,
+                        default=os.environ.get("PAIDA_EMBEDDING_CACHE") or None)
     args = parser.parse_args()
+    global _EMBEDDING_CACHE
+    if args.embedding_cache:
+        _EMBEDDING_CACHE = EmbeddingCache(args.embedding_cache)
+        print(f"Embedding cache: {len(_EMBEDDING_CACHE):,} stored vectors.", flush=True)
     if not args.database_url:
         parser.error("--database-url or PAIDA_DATABASE_URL is required")
 

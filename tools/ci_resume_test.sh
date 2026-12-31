@@ -16,7 +16,8 @@ python3 tools/build_host_pagerank.py --database-url "$PAIDA_DATABASE_URL" \
 build() {
   PAIDA_INDEX_BATCH_SIZE=32 python3 tools/build_main_search_index.py \
     --database-url "$PAIDA_DATABASE_URL" --state-file "$RUNNER_TEMP/index-state.json" \
-    --pagerank-file "$RUNNER_TEMP/pagerank.json" --output "$RUNNER_TEMP/index-manifest.json"
+    --pagerank-file "$RUNNER_TEMP/pagerank.json" --output "$RUNNER_TEMP/index-manifest.json" \
+    --embedding-cache "$RUNNER_TEMP/vectors.sqlite"
 }
 wait_for() {
   for _ in $(seq 1 90); do
@@ -61,6 +62,20 @@ for kind, count in expected.items():
     print(f"{kind}: {found} documents after resume")
     if found != count:
         raise SystemExit(f"resume lost or duplicated documents: {kind} expected {count}, found {found}")
+PY
+
+# The backfill must derive the same keys as the builder from the finished index.
+python3 tools/backfill_embedding_cache.py --database-url "$PAIDA_DATABASE_URL" \
+  --state-file "$RUNNER_TEMP/index-state.json" --cache "$RUNNER_TEMP/backfill.sqlite"
+python3 - <<'PY'
+import os, sqlite3
+def keys(name):
+    db = sqlite3.connect(os.path.join(os.environ["RUNNER_TEMP"], name))
+    return {row[0] for row in db.execute("SELECT input_hash FROM embedding_cache")}
+built, filled = keys("vectors.sqlite"), keys("backfill.sqlite")
+if not filled or filled != built:
+    raise SystemExit(f"backfill keys differ from builder keys: {len(filled)} vs {len(built)}")
+print(f"Embedding cache backfill matched {len(filled)} builder keys")
 PY
 
 # Run the Judge retrieval step against the same restored index.
