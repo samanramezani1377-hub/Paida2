@@ -133,6 +133,10 @@ def build_group_cost_weights(rows, false_abstention_cost, wrong_answer_cost, pos
         if positives:
             mass = false_abstention_cost * positive_multiplier
             weights[positives] = mass / len(positives)
+        if group["answerable"] and not positives:
+            raise ValueError("answerable question group has no positive evidence candidate")
+        if not group["answerable"] and positives:
+            raise ValueError("unanswerable question group contains positive evidence")
         if negatives:
             weights[negatives] = wrong_answer_cost / len(negatives)
     if not np.isfinite(weights).all() or np.any(weights <= 0):
@@ -324,7 +328,11 @@ def main():
         "classifier_type": "lightgbm", "model": MODEL, "embedding_dimension": DIM,
         "feature_dimension": FEATURE_DIM, "classifier": classifier,
         "best_iteration": best_iteration, "seed": args.seed, "training_plan": TRAINING_PLAN,
-        "training_objective": "multi-document answer-bearing evidence correctness",
+        "training_objective": "question-level asymmetric answer/abstention cost with a group-precision floor",
+        "false_abstention_cost": args.false_abstention_cost,
+        "wrong_answer_cost": args.wrong_answer_cost,
+        "positive_weight": args.positive_weight,
+        "target_group_precision": args.target_precision,
         "dataset_sha256": dataset_hash, "deployment_threshold": lightgbm_result["threshold"],
         "phase": "complete" if ready else "calibration_failed",
         "status": "complete" if ready else "calibration_failed", "fitted": True,
@@ -354,8 +362,12 @@ def main():
     summary = [
         "# Direct Answer LightGBM comparison", "",
         f"- Deployment ready: {ready}", f"- Frozen embedding model: {MODEL}",
-        f"- Best iteration: {best_iteration}", f"- Dataset SHA-256: {dataset_hash}", "",
-        "| Model | Validation AP | Test AP | Validation false-answer rate | Test false-answer rate | Deployable |",
+        f"- Best iteration: {best_iteration}",
+        f"- Question-level costs: false abstention={args.false_abstention_cost}, wrong answer={args.wrong_answer_cost}",
+        f"- Minimum validation group precision: {args.target_precision:.2f}",
+        f"- Dataset SHA-256: {dataset_hash}", "",
+        "| Model | Validation AP | Test AP | Validation group precision | Validation false abstention | Test false-answer rate | Deployable |",
+        "|---|---:|---:|---:|---:|---:|---|",
         "|---|---:|---:|---:|---:|---|",
     ]
     for name, result in report["models"].items():
@@ -364,9 +376,11 @@ def main():
         val = result["score_diagnostics"]["validation"]["average_precision"]
         test = result["score_diagnostics"]["test"]["average_precision"]
         val_split, test_split = result["splits"]["validation"], result["splits"]["test"]
-        vf = val_split["false_answer_rate"] if val_split else None
+        vp = val_split["group_precision"] if val_split else None
+        va = val_split["false_abstention_rate"] if val_split else None
         tf = test_split["false_answer_rate"] if test_split else None
-        summary.append(f"| {name} | {val:.6f} | {test:.6f} | {vf if vf is not None else 'n/a'} | "
+        summary.append(f"| {name} | {val:.6f} | {test:.6f} | "
+                       f"{vp if vp is not None else 'n/a'} | {va if va is not None else 'n/a'} | "
                        f"{tf if tf is not None else 'n/a'} | {result['deployment_ready']} |")
     (report_dir / "lightgbm-answer-quality-summary.md").write_text(
         "\n".join(summary) + "\n", encoding="utf-8")
