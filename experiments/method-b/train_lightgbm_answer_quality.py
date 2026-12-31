@@ -257,7 +257,7 @@ def main():
     parser.add_argument("--wrong-answer-cost", type=float, default=10.0)
     parser.add_argument("--n-estimators", type=int, default=600)
     parser.add_argument("--comparison-checkpoint", default="")
-    parser.add_argument("--bootstrap-dataset", default="")
+    parser.add_argument("--bootstrap-dataset", action="append", default=[],\n                        help="immutable curated training dataset; may be supplied multiple times")
     parser.add_argument("--init-checkpoint", default="")
     args = parser.parse_args()
     if (not .5 <= args.target_precision < 1 or args.positive_weight < 1 or
@@ -268,15 +268,17 @@ def main():
 
     rows = load_examples(args.dataset)
     base_dataset_hash = hashlib.sha256(Path(args.dataset).read_bytes()).hexdigest()
-    bootstrap_rows = load_examples(args.bootstrap_dataset) if args.bootstrap_dataset else []
-    if any(row["split"] != "train" for row in bootstrap_rows):
-        raise ValueError("bootstrap dataset may contain training rows only")
-    bootstrap_hash = hashlib.sha256(Path(args.bootstrap_dataset).read_bytes()).hexdigest() if args.bootstrap_dataset else None
     previous_state = joblib.load(args.init_checkpoint) if args.init_checkpoint else None
     trained_bootstrap_hashes = list((previous_state or {}).get("bootstrap_dataset_hashes", []))
-    rows, trained_bootstrap_hashes, new_bootstrap_count = select_unseen_bootstrap_rows(
-        rows, bootstrap_rows, bootstrap_hash, trained_bootstrap_hashes)
-    new_bootstrap_rows = bootstrap_rows if new_bootstrap_count else []
+    new_bootstrap_count = 0
+    for bootstrap_path in args.bootstrap_dataset:
+        bootstrap_rows = load_examples(bootstrap_path)
+        if any(row["split"] != "train" for row in bootstrap_rows):
+            raise ValueError("bootstrap dataset may contain training rows only")
+        bootstrap_hash = hashlib.sha256(Path(bootstrap_path).read_bytes()).hexdigest()
+        rows, trained_bootstrap_hashes, added = select_unseen_bootstrap_rows(
+            rows, bootstrap_rows, bootstrap_hash, trained_bootstrap_hashes)
+        new_bootstrap_count += added
     groups = {s: [r for r in rows if r["split"] == s] for s in ("train", "validation", "test")}
     case_split = {}
     for split, split_rows in groups.items():
@@ -389,7 +391,7 @@ def main():
             "target_precision": args.target_precision, "positive_weight": args.positive_weight,
             "false_abstention_cost": args.false_abstention_cost,
             "wrong_answer_cost": args.wrong_answer_cost,
-            "bootstrap_new_rows_this_run": len(new_bootstrap_rows),
+            "bootstrap_new_rows_this_run": new_bootstrap_count,
             "bootstrap_versions_trained": len(trained_bootstrap_hashes),
             "continued_from_checkpoint": bool(previous_state),
             "training_candidates": len(train_indices),
