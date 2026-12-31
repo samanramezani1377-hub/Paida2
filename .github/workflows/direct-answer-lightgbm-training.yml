@@ -108,7 +108,7 @@ jobs:
             mkdir -p "$RUNNER_TEMP/lightgbm-checkpoint"
             latest_run=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.name == "paida2-direct-answer-lightgbm-checkpoint-v3" and (.expired | not)) | [.created_at, .workflow_run.id] | @tsv' | sort -r | head -n1 | cut -f2)
             if [[ -n "$latest_run" ]]; then
-              gh run download "$latest_run" --repo "$GITHUB_REPOSITORY" --name paida2-direct-answer-lightgbm-checkpoint --dir "$RUNNER_TEMP/lightgbm-checkpoint"
+              gh run download "$latest_run" --repo "$GITHUB_REPOSITORY" --name paida2-direct-answer-lightgbm-checkpoint-v3 --dir "$RUNNER_TEMP/lightgbm-checkpoint"
             fi
           fi
           if [[ -s "$checkpoint" ]]; then
@@ -202,7 +202,7 @@ jobs:
         if: ${{ always() && hashFiles('artifacts/lightgbm-answer-quality-checkpoint.joblib') != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: paida2-direct-answer-lightgbm-checkpoint
+          name: paida2-direct-answer-lightgbm-checkpoint-v3
           path: artifacts/lightgbm-answer-quality-checkpoint.joblib
           if-no-files-found: error
           retention-days: 90
