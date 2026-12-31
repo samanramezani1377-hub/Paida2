@@ -66,8 +66,8 @@ jobs:
           python -m unittest -v test_lightgbm_answer_quality test_answer_quality test_prepare_answer_quality_data
       - name: Validate inputs
         env:
-          COMPARISON_RUN_ID: \${{ inputs.comparison_run_id }}
-          SEED: \${{ inputs.seed }}
+          COMPARISON_RUN_ID: ${{ inputs.comparison_run_id }}
+          SEED: ${{ inputs.seed }}
         run: |
           set -euo pipefail
           [[ "$SEED" =~ ^[0-9]+$ ]] || { echo "seed must be a non-negative integer" >&2; exit 1; }
@@ -75,10 +75,10 @@ jobs:
             echo "comparison_run_id must be 0 or a numeric run ID" >&2; exit 1;
           }
       - name: Restore optional SGD comparison checkpoint
-        if: \${{ inputs.comparison_run_id != '0' }}
+        if: ${{ inputs.comparison_run_id != '0' }}
         env:
-          GH_TOKEN: \${{ github.token }}
-          COMPARISON_RUN_ID: \${{ inputs.comparison_run_id }}
+          GH_TOKEN: ${{ github.token }}
+          COMPARISON_RUN_ID: ${{ inputs.comparison_run_id }}
         run: |
           set -euo pipefail
           meta=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$COMPARISON_RUN_ID")
@@ -92,7 +92,7 @@ jobs:
           echo "COMPARISON_CHECKPOINT=$RUNNER_TEMP/sgd-reference/method-b-checkpoint.joblib" >> "$GITHUB_ENV"
       - name: Build the same deterministic multi-document Direct Answer dataset
         env:
-          SEED: \${{ inputs.seed }}
+          SEED: ${{ inputs.seed }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/lightgbm-answer-quality-data"
@@ -106,10 +106,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: paida2-direct-answer-lightgbm-dataset-\${{ github.run_id }}-\${{ github.run_attempt }}
+          name: paida2-direct-answer-lightgbm-dataset-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            \${{ runner.temp }}/lightgbm-answer-quality-data/multi-document-training.jsonl
-            \${{ runner.temp }}/lightgbm-answer-quality-data/multi-document-training.jsonl.manifest.json
+            ${{ runner.temp }}/lightgbm-answer-quality-data/multi-document-training.jsonl
+            ${{ runner.temp }}/lightgbm-answer-quality-data/multi-document-training.jsonl.manifest.json
           if-no-files-found: warn
           retention-days: 90
       - name: Start the unchanged multilingual E5 embedding service
@@ -129,10 +129,10 @@ jobs:
           exit 1
       - name: Train LightGBM and compare against frozen-E5 cosine and previous SGD checkpoint
         env:
-          SEED: \${{ inputs.seed }}
-          TARGET_PRECISION: \${{ inputs.target_precision }}
-          POSITIVE_WEIGHT: \${{ inputs.positive_weight }}
-          N_ESTIMATORS: \${{ inputs.n_estimators }}
+          SEED: ${{ inputs.seed }}
+          TARGET_PRECISION: ${{ inputs.target_precision }}
+          POSITIVE_WEIGHT: ${{ inputs.positive_weight }}
+          N_ESTIMATORS: ${{ inputs.n_estimators }}
         run: |
           set -euo pipefail
           mkdir -p artifacts report
@@ -146,13 +146,13 @@ jobs:
             --positive-weight "$POSITIVE_WEIGHT"
             --n-estimators "$N_ESTIMATORS"
           )
-          if [[ -n "\${COMPARISON_CHECKPOINT:-}" ]]; then
+          if [[ -n "${COMPARISON_CHECKPOINT:-}" ]]; then
             args+=(--comparison-checkpoint "$COMPARISON_CHECKPOINT")
           fi
-          python experiments/method-b/train_lightgbm_answer_quality.py "\${args[@]}" \
+          python experiments/method-b/train_lightgbm_answer_quality.py "${args[@]}" \
             2>&1 | tee report/console.log
       - name: Upload LightGBM checkpoint
-        if: \${{ always() && hashFiles('artifacts/lightgbm-answer-quality-checkpoint.joblib') != '' }}
+        if: ${{ always() && hashFiles('artifacts/lightgbm-answer-quality-checkpoint.joblib') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: paida2-direct-answer-lightgbm-checkpoint
@@ -160,10 +160,10 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Upload training and comparison report
-        if: \${{ always() && hashFiles('report/lightgbm-answer-quality-report.json') != '' }}
+        if: ${{ always() && hashFiles('report/lightgbm-answer-quality-report.json') != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: paida2-direct-answer-lightgbm-report-\${{ github.run_id }}-\${{ github.run_attempt }}
+          name: paida2-direct-answer-lightgbm-report-${{ github.run_id }}-${{ github.run_attempt }}
           path: report/
           if-no-files-found: error
           retention-days: 90
