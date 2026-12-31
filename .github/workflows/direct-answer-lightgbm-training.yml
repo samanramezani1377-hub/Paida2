@@ -3,6 +3,11 @@ run-name: Direct Answer LightGBM Training
 on:
   workflow_dispatch:
     inputs:
+      resume_from_checkpoint:
+        description: "Require a compatible previous LightGBM checkpoint; fail rather than silently train from scratch"
+        required: true
+        default: true
+        type: boolean
       comparison_run_id:
         description: "Direct Answer Quality run ID with an SGD checkpoint; 0 disables SGD comparison"
         required: true
@@ -26,7 +31,7 @@ on:
         type: choice
         options: ["1.0", "1.5", "2.0", "3.0"]
       n_estimators:
-        description: "Maximum boosting rounds; early stopping selects the effective count"
+        description: "Additional boosting rounds on top of the restored checkpoint; early stopping may stop earlier"
         required: true
         default: "600"
         type: choice
@@ -91,6 +96,7 @@ jobs:
           test -s "$RUNNER_TEMP/sgd-reference/method-b-checkpoint.joblib"
           echo "COMPARISON_CHECKPOINT=$RUNNER_TEMP/sgd-reference/method-b-checkpoint.joblib" >> "$GITHUB_ENV"
       - name: Restore latest persistent LightGBM checkpoint
+        if: ${{ inputs.resume_from_checkpoint }}
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/lightgbm-checkpoint
@@ -98,7 +104,7 @@ jobs:
           restore-keys: |
             paida2-direct-answer-lightgbm-checkpoint-v3-
       - name: Restore latest checkpoint artifact if cache is unavailable
-        if: ${{ always() }}
+        if: ${{ inputs.resume_from_checkpoint }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -106,14 +112,144 @@ jobs:
           checkpoint="$RUNNER_TEMP/lightgbm-checkpoint/lightgbm-answer-quality-checkpoint.joblib"
           if [[ ! -s "$checkpoint" ]]; then
             mkdir -p "$RUNNER_TEMP/lightgbm-checkpoint"
-            latest_run=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.name == "paida2-direct-answer-lightgbm-checkpoint-v3" and (.expired | not)) | [.created_at, .workflow_run.id] | @tsv' | sort -r | head -n1 | cut -f2)
-            if [[ -n "$latest_run" ]]; then
-              gh run download "$latest_run" --repo "$GITHUB_REPOSITORY" --name paida2-direct-answer-lightgbm-checkpoint-v3 --dir "$RUNNER_TEMP/lightgbm-checkpoint"
+            latest_artifact=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select((.name == "paida2-direct-answer-lightgbm-checkpoint-v3" or .name == "paida2-direct-answer-lightgbm-checkpoint") and (.expired | not)) | [.created_at, .workflow_run.id, .name] | @tsv' | sort -r | head -n1)
+            if [[ -n "$latest_artifact" ]]; then
+              IFS=
+      - name: Build the same deterministic multi-document Direct Answer dataset
+        env:
+          SEED: ${{ inputs.seed }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/lightgbm-answer-quality-data"
+          python experiments/method-b/prepare_answer_quality_data.py \
+            --output "$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl" \
+            --seed "$SEED"
+          test -s "$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl"
+          test -s "$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl.manifest.json"
+          echo "DATASET_PATH=$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl" >> "$GITHUB_ENV"
+          echo "BOOTSTRAP_DATASET_PATH=$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v1.jsonl" >> "$GITHUB_ENV"
+          if [[ -s "$RUNNER_TEMP/lightgbm-checkpoint/lightgbm-answer-quality-checkpoint.joblib" ]]; then
+            echo "INIT_CHECKPOINT=$RUNNER_TEMP/lightgbm-checkpoint/lightgbm-answer-quality-checkpoint.joblib" >> "$GITHUB_ENV"
+          fi
+      - name: Upload dataset and provenance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-direct-answer-lightgbm-dataset-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/lightgbm-answer-quality-data/multi-document-training.jsonl
+            ${{ runner.temp }}/lightgbm-answer-quality-data/multi-document-training.jsonl.manifest.json
+            experiments/method-b/data/curated-evidence-bootstrap-v1.jsonl
+            experiments/method-b/data/curated-evidence-bootstrap-v2.jsonl
+            experiments/method-b/data/curated-evidence-bootstrap-v3.jsonl
+            experiments/method-b/data/curated-evidence-bootstrap-v4.jsonl
+            experiments/method-b/data/curated-evidence-bootstrap-v5.jsonl
+            experiments/method-b/data/curated-evidence-bootstrap-v6.jsonl
+            experiments/method-b/data/curated-evidence-bootstrap-v7.jsonl
+            experiments/method-b/data/curated-evidence-bootstrap-v8.jsonl
+            experiments/method-b/data/curated-evidence-bootstrap-v9.jsonl
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Start the unchanged multilingual E5 embedding service
+        run: |
+          set -euo pipefail
+          export HF_HOME="$RUNNER_TEMP/lightgbm-huggingface-cache"
+          mkdir -p "$HF_HOME"
+          docker run -d --name paida2-direct-answer-lightgbm-e5 -p 8081:80 \
+            -v "$HF_HOME:/data" \
+            ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
+            --model-id intfloat/multilingual-e5-small --max-client-batch-size 32
+          for _ in $(seq 1 120); do
+            curl -fsS "$PAIDA_EMBEDDING_URL/health" >/dev/null && exit 0
+            sleep 5
+          done
+          docker logs paida2-direct-answer-lightgbm-e5 || true
+          exit 1
+      - name: Train LightGBM and compare against frozen-E5 cosine and previous SGD checkpoint
+        env:
+          SEED: ${{ inputs.seed }}
+          TARGET_PRECISION: ${{ inputs.target_precision }}
+          POSITIVE_WEIGHT: ${{ inputs.positive_weight }}
+          N_ESTIMATORS: ${{ inputs.n_estimators }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts report
+          args=(
+            --dataset "$DATASET_PATH"
+            --embedding-url "$PAIDA_EMBEDDING_URL"
+            --checkpoint-out artifacts/lightgbm-answer-quality-checkpoint.joblib
+            --report-dir report
+            --seed "$SEED"
+            --target-precision "$TARGET_PRECISION"
+            --positive-weight "$POSITIVE_WEIGHT"
+            --false-abstention-cost 4
+            --wrong-answer-cost 10
+            --n-estimators "$N_ESTIMATORS"
+            --bootstrap-dataset "$BOOTSTRAP_DATASET_PATH"
+            --bootstrap-dataset "$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v2.jsonl"
+            --bootstrap-dataset "$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v3.jsonl"
+            --bootstrap-dataset "$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v4.jsonl"
+            --bootstrap-dataset "$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v5.jsonl"
+            --bootstrap-dataset "$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v6.jsonl"
+            --bootstrap-dataset "$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v7.jsonl"
+            --bootstrap-dataset "$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v8.jsonl"
+            --bootstrap-dataset "$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v9.jsonl"
+          )
+          if [[ -n "${INIT_CHECKPOINT:-}" ]]; then
+            args+=(--init-checkpoint "$INIT_CHECKPOINT")
+          fi
+          if [[ -n "${COMPARISON_CHECKPOINT:-}" ]]; then
+            args+=(--comparison-checkpoint "$COMPARISON_CHECKPOINT")
+          fi
+          python experiments/method-b/train_lightgbm_answer_quality.py "${args[@]}" \
+            2>&1 | tee report/console.log
+      - name: Stage persistent checkpoint for next run
+        if: ${{ always() && hashFiles('artifacts/lightgbm-answer-quality-checkpoint.joblib') != '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/lightgbm-checkpoint"
+          cp artifacts/lightgbm-answer-quality-checkpoint.joblib "$RUNNER_TEMP/lightgbm-checkpoint/lightgbm-answer-quality-checkpoint.joblib"
+      - name: Save persistent checkpoint
+        if: ${{ always() && hashFiles('artifacts/lightgbm-answer-quality-checkpoint.joblib') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/lightgbm-checkpoint
+          key: paida2-direct-answer-lightgbm-checkpoint-v3-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Upload LightGBM checkpoint
+        if: ${{ always() && hashFiles('artifacts/lightgbm-answer-quality-checkpoint.joblib') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-direct-answer-lightgbm-checkpoint-v3
+          path: artifacts/lightgbm-answer-quality-checkpoint.joblib
+          if-no-files-found: error
+          retention-days: 90
+      - name: Upload training and comparison report
+        if: ${{ always() && hashFiles('report/lightgbm-answer-quality-report.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: paida2-direct-answer-lightgbm-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: report/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Stop temporary E5 service
+        if: always()
+        run: docker rm -f paida2-direct-answer-lightgbm-e5 >/dev/null 2>&1 || true
+\t' read -r created_at latest_run artifact_name <<< "$latest_artifact"
+              echo "Restoring $artifact_name from run $latest_run ($created_at)"
+              gh run download "$latest_run" --repo "$GITHUB_REPOSITORY" --name "$artifact_name" --dir "$RUNNER_TEMP/lightgbm-checkpoint"
             fi
           fi
           if [[ -s "$checkpoint" ]]; then
             echo "INIT_CHECKPOINT=$checkpoint" >> "$GITHUB_ENV"
           fi
+      - name: Require a checkpoint when resume is enabled
+        if: ${{ inputs.resume_from_checkpoint }}
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/lightgbm-checkpoint/lightgbm-answer-quality-checkpoint.joblib" || {
+            echo "Resume was requested but no persistent LightGBM checkpoint was restored; refusing to train from scratch." >&2
+            exit 1
+          }
       - name: Build the same deterministic multi-document Direct Answer dataset
         env:
           SEED: ${{ inputs.seed }}
