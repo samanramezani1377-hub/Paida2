@@ -26,18 +26,39 @@ class LightGBMAnswerQualityTests(unittest.TestCase):
         np.testing.assert_array_equal(x[0, 1152:1536], np.full(384, 2.0))
         self.assertAlmostEqual(float(x[0, -1]), 1.0, places=6)
 
-    def test_threshold_requires_target_precision(self):
-        y = np.asarray([1, 1, 0, 0])
-        self.assertAlmostEqual(t.choose_threshold(y, np.asarray([.9, .8, .7, .1]), .9), .8)
-        self.assertIsNone(t.choose_threshold(y, np.asarray([.4, .3, .9, .8]), .9))
+    def test_threshold_minimizes_question_cost_subject_to_group_precision(self):
+        rows = [
+            self.row("q1", 1, True), self.row("q1", 0, True),
+            self.row("q2", 1, True), self.row("q2", 0, True),
+            self.row("q3", 0, False), self.row("q4", 0, False),
+        ]
+        scores = np.asarray([.9, .1, .8, .2, .7, .3])
+        self.assertAlmostEqual(
+            t.choose_cost_threshold(rows, scores, .9, 4.0, 10.0), .8)
+        no_safe_threshold = np.asarray([.4, .1, .3, .2, .95, .9])
+        self.assertIsNone(
+            t.choose_cost_threshold(rows, no_safe_threshold, .9, 4.0, 10.0))
 
-    def test_group_metrics_distinguish_false_answers_and_abstentions(self):
+    def test_group_cost_weights_apply_costs_per_question_not_per_candidate(self):
+        rows = [
+            self.row("q1", 1, True), self.row("q1", 1, True),
+            self.row("q1", 0, True), self.row("q1", 0, True),
+            self.row("q2", 0, False), self.row("q2", 0, False),
+        ]
+        weights = t.build_group_cost_weights(rows, 4.0, 10.0, 1.0)
+        # Normalization preserves the 4:10:10 group-bucket ratio.
+        self.assertAlmostEqual(float(weights[:2].sum() / weights[2:4].sum()), .4)
+        self.assertAlmostEqual(float(weights[2:4].sum() / weights[4:].sum()), 1.0)
+
+    def test_group_metrics_distinguish_wrong_answers_from_abstentions(self):
         rows = [self.row("q1", 1, True), self.row("q1", 0, True),
                 self.row("q2", 0, False), self.row("q3", 0, False)]
         result = t.evaluate(rows, np.asarray([1, 0, 0, 0]),
-                            np.asarray([.1, .9, .2, .95]), .5)
+                            np.asarray([.1, .1, .2, .95]), .5, 4.0, 10.0)
         self.assertEqual(result["false_abstention_groups"], 1)
-        self.assertEqual(result["false_answer_groups"], 1)
+        self.assertEqual(result["wrong_answer_groups"], 1)
+        self.assertEqual(result["correct_abstention_groups"], 1)
+        self.assertEqual(result["asymmetric_group_cost"], 14.0)
 
     def test_small_lightgbm_model_supports_pair_feature_inference(self):
         rng = np.random.default_rng(7)
