@@ -286,9 +286,13 @@ def main():
         subsample=.85, subsample_freq=1, colsample_bytree=.75,
         reg_alpha=1.0, reg_lambda=5.0, max_bin=127, n_jobs=2,
         random_state=args.seed, deterministic=True, force_col_wise=True, verbosity=-1)
+    validation_weights = build_group_cost_weights(
+        groups["validation"], args.false_abstention_cost,
+        args.wrong_answer_cost, args.positive_weight)
     classifier.fit(
         x[train_indices], train_y, sample_weight=sample_weights,
         eval_set=[(x[indices["validation"]], y[indices["validation"]])],
+        eval_sample_weight=[validation_weights],
         eval_metric="binary_logloss",
         callbacks=[lgb.early_stopping(50, verbose=False), lgb.log_evaluation(50)])
 
