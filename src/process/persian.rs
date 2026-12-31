@@ -212,10 +212,16 @@ pub fn index_stem_text(input: &str) -> String {
     let mut output = Vec::new();
     for word in words(input) {
         let stem = stem_word(&word);
-        if !stem.is_empty() { output.push(stem.clone()); }
+        if !stem.is_empty() {
+            output.push(stem.clone());
+        }
         if word.contains(ZWNJ) {
             for part in word.split(ZWNJ) {
-                if part.is_empty() || PREFIXES.contains(&part) || SUFFIXES.contains(&part) || part == stem {
+                if part.is_empty()
+                    || PREFIXES.contains(&part)
+                    || SUFFIXES.contains(&part)
+                    || part == stem
+                {
                     continue;
                 }
                 output.push(part.to_owned());
@@ -230,7 +236,9 @@ pub fn surface_text(input: &str) -> String {
     let mut output = Vec::new();
     for word in words(input) {
         let joined = word.replace(ZWNJ, "");
-        if !joined.is_empty() && joined != stem_word(&word) { output.push(joined); }
+        if !joined.is_empty() && joined != stem_word(&word) {
+            output.push(joined);
+        }
     }
     output.join(" ")
 }
@@ -257,12 +265,22 @@ pub fn index_text(input: &str) -> String {
     for word in words(input) {
         let joined = word.replace(ZWNJ, "");
         let stem = stem_word(&word);
-        if !joined.is_empty() { output.push(joined.clone()); }
-        if !stem.is_empty() && stem != joined { output.push(stem.clone()); }
+        if !joined.is_empty() {
+            output.push(joined.clone());
+        }
+        if !stem.is_empty() && stem != joined {
+            output.push(stem.clone());
+        }
         if word.contains(ZWNJ) {
             for part in word.split(ZWNJ) {
-                if part.is_empty() || PREFIXES.contains(&part) || SUFFIXES.contains(&part)
-                    || part == joined || part == stem { continue; }
+                if part.is_empty()
+                    || PREFIXES.contains(&part)
+                    || SUFFIXES.contains(&part)
+                    || part == joined
+                    || part == stem
+                {
+                    continue;
+                }
                 output.push(part.to_owned());
             }
         }
