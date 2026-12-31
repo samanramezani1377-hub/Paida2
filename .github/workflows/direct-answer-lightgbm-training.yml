@@ -146,6 +146,7 @@ jobs:
             experiments/method-b/data/curated-evidence-bootstrap-v6.jsonl
             experiments/method-b/data/curated-evidence-bootstrap-v7.jsonl
             experiments/method-b/data/curated-evidence-bootstrap-v8.jsonl
+            experiments/method-b/data/curated-evidence-bootstrap-v9.jsonl
           if-no-files-found: warn
           retention-days: 90
       - name: Start the unchanged multilingual E5 embedding service
@@ -191,6 +192,7 @@ jobs:
             --bootstrap-dataset "$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v6.jsonl"
             --bootstrap-dataset "$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v7.jsonl"
             --bootstrap-dataset "$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v8.jsonl"
+            --bootstrap-dataset "$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v9.jsonl"
           )
           if [[ -n "${INIT_CHECKPOINT:-}" ]]; then
             args+=(--init-checkpoint "$INIT_CHECKPOINT")
