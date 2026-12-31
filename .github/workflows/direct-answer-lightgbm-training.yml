@@ -144,6 +144,8 @@ jobs:
             --seed "$SEED"
             --target-precision "$TARGET_PRECISION"
             --positive-weight "$POSITIVE_WEIGHT"
+            --false-abstention-cost 4
+            --wrong-answer-cost 10
             --n-estimators "$N_ESTIMATORS"
           )
           if [[ -n "${COMPARISON_CHECKPOINT:-}" ]]; then
