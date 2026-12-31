@@ -14,7 +14,7 @@ on:
         default: "20261229"
         type: string
       target_precision:
-        description: "Minimum validation precision for deployment eligibility"
+        description: "Minimum validation question-level group precision for deployment eligibility"
         required: true
         default: "0.90"
         type: choice
