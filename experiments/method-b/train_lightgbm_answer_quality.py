@@ -16,7 +16,7 @@ MODEL = "intfloat/multilingual-e5-small"
 DIM = 384
 FEATURE_DIM = 4 * DIM + 1
 CHECKPOINT_VERSION = 1
-TRAINING_PLAN = "direct-answer-lightgbm-frozen-e5-question-cost-v2"
+TRAINING_PLAN = "direct-answer-lightgbm-frozen-e5-question-cost-bootstrap-v3"
 
 
 def load_examples(path):
@@ -35,6 +35,18 @@ def load_examples(path):
         raise ValueError("empty multi-document dataset")
     return rows
 
+
+def select_unseen_bootstrap_rows(rows, bootstrap_rows, bootstrap_hash, trained_hashes):
+    """Add each immutable bootstrap dataset version to training exactly once."""
+    if not bootstrap_hash:
+        return rows, list(trained_hashes), 0
+    hashes = list(trained_hashes)
+    if bootstrap_hash in hashes:
+        return rows, hashes, 0
+    if any(row["split"] != "train" for row in bootstrap_rows):
+        raise ValueError("bootstrap dataset may contain training rows only")
+    hashes.append(bootstrap_hash)
+    return rows + bootstrap_rows, hashes, len(bootstrap_rows)
 
 def embed(texts, url):
     vectors = []
@@ -262,11 +274,9 @@ def main():
     bootstrap_hash = hashlib.sha256(Path(args.bootstrap_dataset).read_bytes()).hexdigest() if args.bootstrap_dataset else None
     previous_state = joblib.load(args.init_checkpoint) if args.init_checkpoint else None
     trained_bootstrap_hashes = list((previous_state or {}).get("bootstrap_dataset_hashes", []))
-    new_bootstrap_rows = []
-    if bootstrap_hash and bootstrap_hash not in trained_bootstrap_hashes:
-        new_bootstrap_rows = bootstrap_rows
-        trained_bootstrap_hashes.append(bootstrap_hash)
-    rows = rows + new_bootstrap_rows
+    rows, trained_bootstrap_hashes, new_bootstrap_count = select_unseen_bootstrap_rows(
+        rows, bootstrap_rows, bootstrap_hash, trained_bootstrap_hashes)
+    new_bootstrap_rows = bootstrap_rows if new_bootstrap_count else []
     groups = {s: [r for r in rows if r["split"] == s] for s in ("train", "validation", "test")}
     case_split = {}
     for split, split_rows in groups.items():
@@ -354,7 +364,7 @@ def main():
         "positive_weight": args.positive_weight,
         "target_group_precision": args.target_precision,
         "dataset_sha256": dataset_hash, "bootstrap_dataset_hashes": trained_bootstrap_hashes,
-        "bootstrap_new_rows_this_run": len(new_bootstrap_rows),
+        "bootstrap_new_rows_this_run": new_bootstrap_count,
         "continued_from_checkpoint": bool(previous_state),
         "deployment_threshold": lightgbm_result["threshold"],
         "phase": "complete" if ready else "calibration_failed",
