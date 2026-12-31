@@ -330,13 +330,23 @@ def main():
     if not 50 <= args.n_estimators <= 2000:
         raise ValueError("n_estimators must be between 50 and 2000")
 
-    rows = load_examples(args.dataset)
+    base_rows = load_examples(args.dataset)
     base_dataset_hash = hashlib.sha256(Path(args.dataset).read_bytes()).hexdigest()
-    base_train_count = sum(row["split"] == "train" for row in rows)
+    base_train_rows = [row for row in base_rows if row["split"] == "train"]
+    base_train_count = len(base_train_rows)
+    base_eval_rows = [row for row in base_rows if row["split"] != "train"]
     previous_state = joblib.load(args.init_checkpoint) if args.init_checkpoint else None
     resume_mode = validate_resume_checkpoint(previous_state) if previous_state else "fresh"
     if previous_state and previous_state.get("dataset_sha256") != base_dataset_hash:
         raise ValueError("base dataset hash differs from the checkpoint; refusing an unsafe continuation")
+    previous_tree_count = (
+        int(previous_state["classifier"].booster_.num_trees()) if previous_state else 0)
+    # The checkpoint already contains the full base training history. Rehearse only
+    # a deterministic 10% group-complete slice on continuation, rotating by tree count.
+    base_replay_rows = (
+        select_replay_rows(base_train_rows, args.seed + previous_tree_count)
+        if previous_state else base_train_rows)
+    rows = base_eval_rows + base_replay_rows
     previous_replay_rows = list((previous_state or {}).get("bootstrap_replay_rows", []))
     if any(row.get("split") != "train" for row in previous_replay_rows):
         raise ValueError("checkpoint replay buffer contains non-training rows")
@@ -405,8 +415,6 @@ def main():
     validation_weights = build_group_cost_weights(
         groups["validation"], args.false_abstention_cost,
         args.wrong_answer_cost, args.positive_weight)
-    previous_tree_count = (
-        int(previous_state["classifier"].booster_.num_trees()) if previous_state else 0)
     if previous_state:
         fit_kwargs = {"init_model": previous_state["classifier"].booster_}
     else:
@@ -479,7 +487,11 @@ def main():
         "total_tree_count": total_tree_count,
         "total_iteration_count": total_iteration_count,
         "base_dataset_replayed": bool(previous_state),
-        "base_train_rows_replayed": base_train_count if previous_state else 0,
+        "base_train_rows_available": base_train_count,
+        "base_train_rows_used_this_run": len(base_replay_rows),
+        "base_train_rows_replayed": len(base_replay_rows) if previous_state else 0,
+        "base_train_replay_fraction": (len(base_replay_rows) / base_train_count
+                                       if base_train_count else 0.0),
         "bootstrap_approved_rows_available": bootstrap_approved_count,
         "bootstrap_quarantined_rows_this_run": bootstrap_quarantined_count,
         "continued_from_checkpoint": bool(previous_state),
@@ -498,7 +510,11 @@ def main():
             "previous_tree_count": previous_tree_count, "new_tree_count": added_tree_count,
             "total_tree_count": total_tree_count, "total_iteration_count": total_iteration_count,
             "resume_mode": resume_mode, "base_dataset_replayed": bool(previous_state),
-            "base_train_rows_replayed": base_train_count if previous_state else 0,
+            "base_train_rows_available": base_train_count,
+            "base_train_rows_used_this_run": len(base_replay_rows),
+            "base_train_rows_replayed": len(base_replay_rows) if previous_state else 0,
+            "base_train_replay_fraction": (len(base_replay_rows) / base_train_count
+                                           if base_train_count else 0.0),
             "bootstrap_replay_rows_used_this_run": len(previous_replay_rows),
             "bootstrap_replay_groups_used_this_run": len({row["case_id"] for row in previous_replay_rows}),
             "bootstrap_replay_rows_saved_for_next_run": len(next_replay_buffer),
