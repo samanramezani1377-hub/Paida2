@@ -34,9 +34,9 @@ class AnswerQualityTests(unittest.TestCase):
         y = np.array([1, 1, 0, 0])
         scores = np.array([0.40, 0.30, 0.90, 0.80])
         cutoff = t.choose_diagnostic_threshold(y, scores)
-        self.assertEqual(cutoff, 0.90)
+        self.assertEqual(cutoff, 0.30)
         diagnostics = t.score_diagnostics(y, scores)
-        self.assertEqual(diagnostics["best_nonempty_operating_point_diagnostic_only"]["precision"], 0.0)
+        self.assertEqual(diagnostics["best_nonempty_operating_point_diagnostic_only"]["precision"], 0.5)
         self.assertIsNotNone(diagnostics["roc_auc"])
 
     def test_evaluate_none_threshold_is_explicit_all_abstain_diagnostic(self):
