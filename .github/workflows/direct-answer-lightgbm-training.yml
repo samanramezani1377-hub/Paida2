@@ -90,6 +90,13 @@ jobs:
             --name paida2-answer-quality-checkpoint --dir "$RUNNER_TEMP/sgd-reference"
           test -s "$RUNNER_TEMP/sgd-reference/method-b-checkpoint.joblib"
           echo "COMPARISON_CHECKPOINT=$RUNNER_TEMP/sgd-reference/method-b-checkpoint.joblib" >> "$GITHUB_ENV"
+      - name: Restore latest persistent LightGBM checkpoint
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/lightgbm-checkpoint
+          key: paida2-direct-answer-lightgbm-checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            paida2-direct-answer-lightgbm-checkpoint-
       - name: Build the same deterministic multi-document Direct Answer dataset
         env:
           SEED: ${{ inputs.seed }}
@@ -102,6 +109,10 @@ jobs:
           test -s "$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl"
           test -s "$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl.manifest.json"
           echo "DATASET_PATH=$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl" >> "$GITHUB_ENV"
+          echo "BOOTSTRAP_DATASET_PATH=$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v1.jsonl" >> "$GITHUB_ENV"
+          if [[ -s "$RUNNER_TEMP/lightgbm-checkpoint/lightgbm-answer-quality-checkpoint.joblib" ]]; then
+            echo "INIT_CHECKPOINT=$RUNNER_TEMP/lightgbm-checkpoint/lightgbm-answer-quality-checkpoint.joblib" >> "$GITHUB_ENV"
+          fi
       - name: Upload dataset and provenance
         if: always()
         uses: actions/upload-artifact@v4
@@ -147,12 +158,28 @@ jobs:
             --false-abstention-cost 4
             --wrong-answer-cost 10
             --n-estimators "$N_ESTIMATORS"
+            --bootstrap-dataset "$BOOTSTRAP_DATASET_PATH"
           )
+          if [[ -n "${INIT_CHECKPOINT:-}" ]]; then
+            args+=(--init-checkpoint "$INIT_CHECKPOINT")
+          fi
           if [[ -n "${COMPARISON_CHECKPOINT:-}" ]]; then
             args+=(--comparison-checkpoint "$COMPARISON_CHECKPOINT")
           fi
           python experiments/method-b/train_lightgbm_answer_quality.py "${args[@]}" \
             2>&1 | tee report/console.log
+      - name: Stage persistent checkpoint for next run
+        if: ${{ always() && hashFiles('artifacts/lightgbm-answer-quality-checkpoint.joblib') != '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/lightgbm-checkpoint"
+          cp artifacts/lightgbm-answer-quality-checkpoint.joblib "$RUNNER_TEMP/lightgbm-checkpoint/lightgbm-answer-quality-checkpoint.joblib"
+      - name: Save persistent checkpoint
+        if: ${{ always() && hashFiles('artifacts/lightgbm-answer-quality-checkpoint.joblib') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/lightgbm-checkpoint
+          key: paida2-direct-answer-lightgbm-checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Upload LightGBM checkpoint
         if: ${{ always() && hashFiles('artifacts/lightgbm-answer-quality-checkpoint.joblib') != '' }}
         uses: actions/upload-artifact@v4
