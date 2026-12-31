@@ -368,7 +368,6 @@ def main():
         f"- Dataset SHA-256: {dataset_hash}", "",
         "| Model | Validation AP | Test AP | Validation group precision | Validation false abstention | Test false-answer rate | Deployable |",
         "|---|---:|---:|---:|---:|---:|---|",
-        "|---|---:|---:|---:|---:|---|",
     ]
     for name, result in report["models"].items():
         if result is None:
