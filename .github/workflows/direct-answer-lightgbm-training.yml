@@ -121,6 +121,7 @@ jobs:
           path: |
             ${{ runner.temp }}/lightgbm-answer-quality-data/multi-document-training.jsonl
             ${{ runner.temp }}/lightgbm-answer-quality-data/multi-document-training.jsonl.manifest.json
+            experiments/method-b/data/curated-evidence-bootstrap-v1.jsonl
           if-no-files-found: warn
           retention-days: 90
       - name: Start the unchanged multilingual E5 embedding service
