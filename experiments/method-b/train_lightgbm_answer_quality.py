@@ -245,6 +245,8 @@ def main():
     parser.add_argument("--wrong-answer-cost", type=float, default=10.0)
     parser.add_argument("--n-estimators", type=int, default=600)
     parser.add_argument("--comparison-checkpoint", default="")
+    parser.add_argument("--bootstrap-dataset", default="")
+    parser.add_argument("--init-checkpoint", default="")
     args = parser.parse_args()
     if (not .5 <= args.target_precision < 1 or args.positive_weight < 1 or
             args.false_abstention_cost <= 0 or args.wrong_answer_cost <= 0):
@@ -253,6 +255,18 @@ def main():
         raise ValueError("n_estimators must be between 50 and 2000")
 
     rows = load_examples(args.dataset)
+    base_dataset_hash = hashlib.sha256(Path(args.dataset).read_bytes()).hexdigest()
+    bootstrap_rows = load_examples(args.bootstrap_dataset) if args.bootstrap_dataset else []
+    if any(row["split"] != "train" for row in bootstrap_rows):
+        raise ValueError("bootstrap dataset may contain training rows only")
+    bootstrap_hash = hashlib.sha256(Path(args.bootstrap_dataset).read_bytes()).hexdigest() if args.bootstrap_dataset else None
+    previous_state = joblib.load(args.init_checkpoint) if args.init_checkpoint else None
+    trained_bootstrap_hashes = list((previous_state or {}).get("bootstrap_dataset_hashes", []))
+    new_bootstrap_rows = []
+    if bootstrap_hash and bootstrap_hash not in trained_bootstrap_hashes:
+        new_bootstrap_rows = bootstrap_rows
+        trained_bootstrap_hashes.append(bootstrap_hash)
+    rows = rows + new_bootstrap_rows
     groups = {s: [r for r in rows if r["split"] == s] for s in ("train", "validation", "test")}
     case_split = {}
     for split, split_rows in groups.items():
@@ -265,7 +279,7 @@ def main():
     if len({r["case_id"] for r in groups["train"] if r["label"] == 1}) < 2:
         raise ValueError("need at least two positive training query groups")
 
-    dataset_hash = hashlib.sha256(Path(args.dataset).read_bytes()).hexdigest()
+    dataset_hash = base_dataset_hash
     selected = groups["train"] + groups["validation"] + groups["test"]
     unique_texts = list(dict.fromkeys(
         value for row in selected for value in ("query: " + row["query"], "passage: " + row["text"])))
@@ -289,12 +303,14 @@ def main():
     validation_weights = build_group_cost_weights(
         groups["validation"], args.false_abstention_cost,
         args.wrong_answer_cost, args.positive_weight)
+    fit_kwargs = {"init_model": previous_state["classifier"].booster_} if previous_state else {}
     classifier.fit(
         x[train_indices], train_y, sample_weight=sample_weights,
         eval_set=[(x[indices["validation"]], y[indices["validation"]])],
         eval_sample_weight=[validation_weights],
         eval_metric="binary_logloss",
-        callbacks=[lgb.early_stopping(50, verbose=False), lgb.log_evaluation(50)])
+        callbacks=[lgb.early_stopping(50, verbose=False), lgb.log_evaluation(50)],
+        **fit_kwargs)
 
     best_iteration = int(classifier.best_iteration_ or args.n_estimators)
     model_scores = {s: classifier.predict_proba(x[indices[s]], num_iteration=best_iteration)[:, 1]
@@ -337,7 +353,10 @@ def main():
         "wrong_answer_cost": args.wrong_answer_cost,
         "positive_weight": args.positive_weight,
         "target_group_precision": args.target_precision,
-        "dataset_sha256": dataset_hash, "deployment_threshold": lightgbm_result["threshold"],
+        "dataset_sha256": dataset_hash, "bootstrap_dataset_hashes": trained_bootstrap_hashes,
+        "bootstrap_new_rows_this_run": len(new_bootstrap_rows),
+        "continued_from_checkpoint": bool(previous_state),
+        "deployment_threshold": lightgbm_result["threshold"],
         "phase": "complete" if ready else "calibration_failed",
         "status": "complete" if ready else "calibration_failed", "fitted": True,
     }
@@ -352,6 +371,9 @@ def main():
             "target_precision": args.target_precision, "positive_weight": args.positive_weight,
             "false_abstention_cost": args.false_abstention_cost,
             "wrong_answer_cost": args.wrong_answer_cost,
+            "bootstrap_new_rows_this_run": len(new_bootstrap_rows),
+            "bootstrap_versions_trained": len(trained_bootstrap_hashes),
+            "continued_from_checkpoint": bool(previous_state),
             "training_candidates": len(train_indices),
             "positive_candidates": int((train_y == 1).sum()),
             "negative_candidates": int((train_y == 0).sum()), "dataset_sha256": dataset_hash,
