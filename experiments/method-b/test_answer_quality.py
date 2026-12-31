@@ -1,9 +1,11 @@
 import json
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 import numpy as np
 import train_answer_quality as t
+import direct_answer_proxy as proxy
 
 class AnswerQualityTests(unittest.TestCase):
     def row(self, case, label, answerable, split="train"):
@@ -88,6 +90,36 @@ class AnswerQualityTests(unittest.TestCase):
             path.write_text(json.dumps({"query":"missing fields"})+"\n",encoding="utf-8")
             with self.assertRaises(ValueError):
                 t.load_examples(path)
+
+    def checkpoint_state(self, version=4, phase="complete", threshold=0.9):
+        return {
+            "version": version,
+            "phase": phase,
+            "fitted": True,
+            "model": "intfloat/multilingual-e5-small",
+            "deployment_threshold": threshold,
+            "classifier": SimpleNamespace(coef_=np.zeros((1, 1537), dtype=np.float32)),
+        }
+
+    def test_proxy_accepts_calibrated_checkpoint_versions_3_and_4(self):
+        for version in (3, 4):
+            classifier, threshold = proxy.validate_checkpoint_state(self.checkpoint_state(version=version))
+            self.assertEqual(classifier.coef_.shape, (1, 1537))
+            self.assertEqual(threshold, 0.9)
+
+    def test_proxy_rejects_calibration_failed_checkpoint(self):
+        with self.assertRaisesRegex(ValueError, "successfully calibrated"):
+            proxy.validate_checkpoint_state(self.checkpoint_state(phase="calibration_failed", threshold=None))
+
+    def test_proxy_rejects_in_progress_checkpoint(self):
+        with self.assertRaisesRegex(ValueError, "successfully calibrated"):
+            proxy.validate_checkpoint_state(self.checkpoint_state(phase="training"))
+
+    def test_proxy_rejects_missing_or_out_of_range_deployment_threshold(self):
+        for threshold in (None, -0.01, 1.000001, float("nan")):
+            with self.subTest(threshold=threshold):
+                with self.assertRaisesRegex(ValueError, "deployment threshold"):
+                    proxy.validate_checkpoint_state(self.checkpoint_state(threshold=threshold))
 
 if __name__ == "__main__":
     unittest.main()
