@@ -220,7 +220,7 @@ pub fn index_stem_text(input: &str) -> String {
                 if part.is_empty()
                     || PREFIXES.contains(&part)
                     || SUFFIXES.contains(&part)
-                    || part == stem
+                    || part == stem.as_str()
                 {
                     continue;
                 }
@@ -276,8 +276,8 @@ pub fn index_text(input: &str) -> String {
                 if part.is_empty()
                     || PREFIXES.contains(&part)
                     || SUFFIXES.contains(&part)
-                    || part == joined
-                    || part == stem
+                    || part == joined.as_str()
+                    || part == stem.as_str()
                 {
                     continue;
                 }
