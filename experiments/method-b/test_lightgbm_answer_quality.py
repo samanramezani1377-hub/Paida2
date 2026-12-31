@@ -50,6 +50,57 @@ class LightGBMAnswerQualityTests(unittest.TestCase):
         self.assertEqual(len(rows_again), 1)
         self.assertEqual(hashes_again, ["sha-v1", "sha-v2"])
 
+    def test_replay_buffer_is_deterministic_stratified_and_group_complete(self):
+        rows = []
+        for answerable in (True, False):
+            for group_index in range(10):
+                case = f"{answerable}-{group_index}"
+                rows.extend([
+                    self.row(case, 1 if answerable else 0, answerable),
+                    self.row(case, 0, answerable),
+                ])
+        first = t.select_replay_rows(rows, seed=17, fraction=.2)
+        second = t.select_replay_rows(rows, seed=17, fraction=.2)
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), 8)
+        selected_groups = {}
+        for row in first:
+            selected_groups.setdefault(row["case_id"], []).append(row)
+        self.assertEqual(len([g for g in selected_groups if g.startswith("True-")]), 2)
+        self.assertEqual(len([g for g in selected_groups if g.startswith("False-")]), 2)
+        self.assertTrue(all(len(group) == 2 for group in selected_groups.values()))
+
+    def test_legacy_v1_checkpoint_is_only_accepted_as_structural_warm_start(self):
+        rng = np.random.default_rng(23)
+        x = rng.normal(size=(40, 1537)).astype(np.float32)
+        y = np.asarray([0, 1] * 20)
+        model = lgb.LGBMClassifier(n_estimators=3, objective="binary",
+                                   num_leaves=3, verbosity=-1, n_jobs=1).fit(x, y)
+        state = {
+            "version": t.CHECKPOINT_VERSION, "family": "lightgbm_direct_answer",
+            "classifier_type": "lightgbm", "model": t.MODEL,
+            "embedding_dimension": t.DIM, "feature_dimension": t.FEATURE_DIM,
+            "classifier": model, "training_plan": "direct-answer-lightgbm-frozen-e5-v1",
+        }
+        self.assertEqual(t.validate_resume_checkpoint(state), "legacy_v1_warm_start")
+        state["feature_dimension"] = 384
+        with self.assertRaisesRegex(ValueError, "structural/model compatibility"):
+            t.validate_resume_checkpoint(state)
+
+    def test_current_training_plan_checkpoint_is_exact_resume(self):
+        rng = np.random.default_rng(29)
+        x = rng.normal(size=(40, 1537)).astype(np.float32)
+        y = np.asarray([0, 1] * 20)
+        model = lgb.LGBMClassifier(n_estimators=3, objective="binary",
+                                   num_leaves=3, verbosity=-1, n_jobs=1).fit(x, y)
+        state = {
+            "version": t.CHECKPOINT_VERSION, "family": "lightgbm_direct_answer",
+            "classifier_type": "lightgbm", "model": t.MODEL,
+            "embedding_dimension": t.DIM, "feature_dimension": t.FEATURE_DIM,
+            "classifier": model, "training_plan": t.TRAINING_PLAN,
+        }
+        self.assertEqual(t.validate_resume_checkpoint(state), "same_plan_resume")
+
     def test_feature_layout_is_frozen_e5_pair_features(self):
         q = np.ones(384, dtype=np.float32)
         p = np.full(384, 2.0, dtype=np.float32)
