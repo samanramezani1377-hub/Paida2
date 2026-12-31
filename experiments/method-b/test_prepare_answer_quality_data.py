@@ -31,7 +31,7 @@ class DistractorSamplingTests(unittest.TestCase):
     def test_negative_selection_includes_hard_and_random_retrieval_negatives(self):
         same = [f"سند منبع نزدیک شماره {i}" for i in range(10)]
         scored = [(i, f"متن بازیابی شماره {i}", f"doc-{i}") for i in range(20)]
-        selected = builder.select_negative_candidates(same, scored, 8, random.Random(7))
+        selected = builder.select_negative_candidates(same, "source-doc", scored, 8, random.Random(7))
         self.assertEqual(len(selected), 8)
         self.assertLessEqual(
             sum(row["kind"] == "same_document_near_miss" for row in selected),
@@ -41,6 +41,7 @@ class DistractorSamplingTests(unittest.TestCase):
         random_rows = [row for row in selected if row["kind"] == "retrieval_distractor"]
         self.assertEqual(len(hard), builder.MAX_HARD_RETRIEVAL_NEGATIVES)
         self.assertTrue(random_rows)
+        self.assertTrue(all(row["doc_id"] == "source-doc" for row in selected if row["kind"] == "same_document_near_miss"))
         self.assertIn("متن بازیابی شماره 19", [row["text"] for row in hard])
 
     def test_sampling_is_reproducible_for_same_seed(self):

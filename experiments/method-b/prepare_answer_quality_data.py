@@ -18,7 +18,7 @@ MAX_POSITIVE_CANDIDATES = 6
 # Bound the per-question negative search independently of corpus size.
 DISTRACTOR_SAMPLE_SIZE = 64
 MAX_SAME_DOCUMENT_NEGATIVES = 4
-MAX_HARD_RETRIEVAL_NEGATIVES = 4
+MAX_HARD_RETRIEVAL_NEGATIVES = 3
 
 
 def norm(value):
@@ -82,7 +82,7 @@ def sample_distractors(passage_pool, item, rng, sample_size=DISTRACTOR_SAMPLE_SI
     return scored, len(sampled)
 
 
-def select_negative_candidates(same_document_passages, scored_distractors, slots, rng):
+def select_negative_candidates(same_document_passages, same_document_doc_id, scored_distractors, slots, rng):
     """Prefer same-document near misses and high-overlap retrieval negatives, then random distractors."""
     if slots <= 0:
         return []
@@ -90,7 +90,7 @@ def select_negative_candidates(same_document_passages, scored_distractors, slots
     same_count = min(len(same_pool), MAX_SAME_DOCUMENT_NEGATIVES, max(1, (slots + 1) // 2))
     selected_same = rng.sample(same_pool, same_count) if same_count else []
     selected = [
-        {"text": passage, "label": 0, "doc_id": None, "kind": "same_document_near_miss"}
+        {"text": passage, "label": 0, "doc_id": same_document_doc_id, "kind": "same_document_near_miss"}
         for passage in selected_same
     ]
     seen = {norm(row["text"]) for row in selected}
@@ -116,7 +116,7 @@ def select_negative_candidates(same_document_passages, scored_distractors, slots
     if remaining_slots:
         leftover_same = [passage for passage in same_pool if norm(passage) not in seen]
         for passage in rng.sample(leftover_same, min(remaining_slots, len(leftover_same))):
-            selected.append({"text": passage, "label": 0, "doc_id": None, "kind": "same_document_near_miss"})
+            selected.append({"text": passage, "label": 0, "doc_id": same_document_doc_id, "kind": "same_document_near_miss"})
             seen.add(norm(passage))
         remaining_slots = slots - len(selected)
     if remaining_slots:
@@ -176,7 +176,7 @@ def build(output, seed):
             desired = max(rng.randint(MIN_CANDIDATES, MAX_CANDIDATES), len(candidates) + 2)
             desired = min(desired, MAX_CANDIDATES)
             negative_slots = desired - len(candidates)
-            selected_negatives = select_negative_candidates(negatives, sampled, negative_slots, rng)
+            selected_negatives = select_negative_candidates(negatives, item["doc_id"], sampled, negative_slots, rng)
             candidates.extend(selected_negatives)
             if len(candidates) < MIN_CANDIDATES:
                 stats[split + "_small_bundle_skipped"] += 1
