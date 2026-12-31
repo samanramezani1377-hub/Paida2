@@ -5,19 +5,19 @@
   "files": [
     {
       "path": "experiments/method-b/data/curated-evidence-bootstrap-v6.jsonl",
-      "sha": "fb7e2021454410d0a7ac18047d5494953b4e40f1",
-      "rows": 998,
+      "sha": "933a86fceb3c2e82e5cec0195b41555d5627b530",
+      "rows": 1000,
       "positive": 100,
-      "negative": 898,
+      "negative": 900,
       "groups": 200,
-      "verified": 998,
+      "verified": 1000,
       "pending": 0,
       "review_status": {
-        "verified": 998
+        "verified": 1000
       },
       "candidate_kind": {
         "curated_positive": 100,
-        "curated_hard_negative": 398,
+        "curated_hard_negative": 400,
         "curated_insufficient_evidence": 500
       },
       "duplicate_case_text": 0,
@@ -70069,6 +70069,26 @@
       "review_status": "verified",
       "review_method": "synthetic_unanswerable_consistency",
       "review_note": "Verified as a synthetic unanswerable passage: the generated context contains no requested entity/value and has no explicit abstention wording."
+    },
+    {
+      "file": "experiments/method-b/data/curated-evidence-bootstrap-v6.jsonl",
+      "line": 999,
+      "case_id": "curated-v6-a-042",
+      "label": 0,
+      "candidate_kind": "curated_hard_negative",
+      "review_status": "verified",
+      "review_method": "automated_arithmetic_validation",
+      "review_note": "Expected product is 16; negative candidate 15 checked as incorrect."
+    },
+    {
+      "file": "experiments/method-b/data/curated-evidence-bootstrap-v6.jsonl",
+      "line": 1000,
+      "case_id": "curated-v6-a-043",
+      "label": 0,
+      "candidate_kind": "curated_hard_negative",
+      "review_status": "verified",
+      "review_method": "automated_arithmetic_validation",
+      "review_note": "Expected product is 25; negative candidate 24 checked as incorrect."
     }
   ]
 }
