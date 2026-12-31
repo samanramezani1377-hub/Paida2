@@ -69,15 +69,76 @@ def features(rows, vector_map):
     return x, y
 
 
-def choose_threshold(y, scores, target):
+def group_outcomes(rows, predicted):
+    cases = {}
+    for row, accepted in zip(rows, predicted):
+        case = cases.setdefault(row["case_id"], {
+            "answerable": bool(row["answerable"]), "accepted_any": False,
+            "accepted_positive": False})
+        if case["answerable"] != bool(row["answerable"]):
+            raise ValueError("answerability label differs within a question group")
+        case["accepted_any"] = case["accepted_any"] or bool(accepted)
+        case["accepted_positive"] = case["accepted_positive"] or bool(accepted and row["label"] == 1)
+
+    answerable = [v for v in cases.values() if v["answerable"]]
+    unanswerable = [v for v in cases.values() if not v["answerable"]]
+    correct = sum(v["accepted_positive"] for v in answerable)
+    wrong = sum(v["accepted_any"] and not v["accepted_positive"] for v in cases.values())
+    abstained = sum(not v["accepted_any"] for v in answerable)
+    correct_abstentions = sum(not v["accepted_any"] for v in unanswerable)
+    answered = sum(v["accepted_any"] for v in cases.values())
+    return {
+        "query_groups": len(cases), "answerable_groups": len(answerable),
+        "unanswerable_groups": len(unanswerable),
+        "correct_answer_groups": int(correct), "wrong_answer_groups": int(wrong),
+        "false_abstention_groups": int(abstained),
+        "correct_abstention_groups": int(correct_abstentions),
+        "answered_groups": int(answered),
+        "group_precision": correct / answered if answered else 0.0,
+        "false_abstention_rate": abstained / len(answerable) if answerable else None,
+        "false_answer_rate": sum(v["accepted_any"] for v in unanswerable) / len(unanswerable)
+            if unanswerable else None,
+    }
+
+
+def asymmetric_group_cost(metrics, false_abstention_cost, wrong_answer_cost):
+    return (false_abstention_cost * metrics["false_abstention_groups"] +
+            wrong_answer_cost * metrics["wrong_answer_groups"])
+
+
+def choose_cost_threshold(rows, scores, target_precision, false_abstention_cost, wrong_answer_cost):
     options = []
     for cutoff in sorted(set([0.0, 1.000001] + scores.tolist())):
-        predicted = scores >= cutoff
-        precision = precision_score(y, predicted, zero_division=0)
-        recall = recall_score(y, predicted, zero_division=0)
-        if predicted.sum() and precision >= target:
-            options.append((recall, precision, float(cutoff)))
-    return max(options)[2] if options else None
+        metrics = group_outcomes(rows, scores >= cutoff)
+        if metrics["answered_groups"] and (
+            target_precision is None or metrics["group_precision"] >= target_precision
+        ):
+            cost = asymmetric_group_cost(metrics, false_abstention_cost, wrong_answer_cost)
+            options.append((cost, -metrics["correct_answer_groups"], -float(cutoff), float(cutoff)))
+    return min(options)[3] if options else None
+
+
+def build_group_cost_weights(rows, false_abstention_cost, wrong_answer_cost, positive_multiplier):
+    groups = {}
+    for index, row in enumerate(rows):
+        group = groups.setdefault(row["case_id"], {"answerable": bool(row["answerable"]),
+                                                   "positive": [], "negative": []})
+        if group["answerable"] != bool(row["answerable"]):
+            raise ValueError("answerability label differs within a question group")
+        group["positive" if row["label"] == 1 else "negative"].append(index)
+
+    weights = np.zeros(len(rows), dtype=np.float64)
+    for group in groups.values():
+        positives, negatives = group["positive"], group["negative"]
+        if positives:
+            mass = false_abstention_cost * positive_multiplier
+            weights[positives] = mass / len(positives)
+        if negatives:
+            weights[negatives] = wrong_answer_cost / len(negatives)
+    if not np.isfinite(weights).all() or np.any(weights <= 0):
+        raise ValueError("invalid group-cost training weights")
+    weights /= weights.mean()
+    return weights.astype(np.float32)
 
 
 def choose_diagnostic_threshold(y, scores):
@@ -113,35 +174,33 @@ def score_diagnostics(y, scores):
             "best_nonempty_operating_point_diagnostic_only": best}
 
 
-def evaluate(rows, y, scores, threshold):
+def evaluate(rows, y, scores, threshold, false_abstention_cost, wrong_answer_cost):
     predicted = (scores >= threshold).astype(np.int64)
     tn, fp, fn, tp = confusion_matrix(y, predicted, labels=[0, 1]).ravel()
-    cases = {}
-    for row, accepted in zip(rows, predicted):
-        case = cases.setdefault(row["case_id"], {
-            "answerable": bool(row["answerable"]), "accepted_positive": False, "accepted_any": False})
-        case["accepted_any"] = case["accepted_any"] or bool(accepted)
-        case["accepted_positive"] = case["accepted_positive"] or bool(accepted and row["label"] == 1)
-    answerable = [v for v in cases.values() if v["answerable"]]
-    unanswerable = [v for v in cases.values() if not v["answerable"]]
-    missed = sum(not v["accepted_positive"] for v in answerable)
-    false_answers = sum(v["accepted_any"] for v in unanswerable)
+    groups = group_outcomes(rows, predicted)
     return {
         "candidate_count": len(rows),
         "candidate_precision": float(precision_score(y, predicted, zero_division=0)),
         "candidate_recall": float(recall_score(y, predicted, zero_division=0)),
         "tn": int(tn), "fp": int(fp), "fn": int(fn), "tp": int(tp),
-        "query_groups": len(cases), "answerable_groups": len(answerable),
-        "unanswerable_groups": len(unanswerable),
-        "false_abstention_groups": int(missed), "false_answer_groups": int(false_answers),
-        "false_abstention_rate": missed / len(answerable) if answerable else None,
-        "false_answer_rate": false_answers / len(unanswerable) if unanswerable else None,
+        **groups,
+        "asymmetric_group_cost": asymmetric_group_cost(
+            groups, false_abstention_cost, wrong_answer_cost),
+        "false_abstention_cost": false_abstention_cost,
+        "wrong_answer_cost": wrong_answer_cost,
     }
 
 
-def evaluate_model(rows_by_split, indices, y, scores, target_precision):
-    threshold = choose_threshold(y[indices["validation"]], scores["validation"], target_precision)
-    diagnostic = choose_diagnostic_threshold(y[indices["validation"]], scores["validation"])
+def evaluate_model(rows_by_split, indices, y, scores, target_precision,
+                   false_abstention_cost, wrong_answer_cost):
+    validation_rows = rows_by_split["validation"]
+    validation_scores = scores["validation"]
+    threshold = choose_cost_threshold(
+        validation_rows, validation_scores, target_precision,
+        false_abstention_cost, wrong_answer_cost)
+    diagnostic = choose_cost_threshold(
+        validation_rows, validation_scores, None,
+        false_abstention_cost, wrong_answer_cost)
     operating = threshold if threshold is not None else diagnostic
     return {
         "deployment_ready": threshold is not None,
@@ -149,9 +208,11 @@ def evaluate_model(rows_by_split, indices, y, scores, target_precision):
         "diagnostic_threshold": diagnostic,
         "operating_threshold": operating,
         "operating_threshold_kind": "deployment" if threshold is not None else "diagnostic_only",
+        "threshold_selection": "minimum question-level asymmetric cost subject to group precision",
         "score_diagnostics": {s: score_diagnostics(y[indices[s]], scores[s])
                               for s in ("train", "validation", "test")},
-        "splits": {s: evaluate(rows_by_split[s], y[indices[s]], scores[s], operating)
+        "splits": {s: evaluate(rows_by_split[s], y[indices[s]], scores[s], operating,
+                               false_abstention_cost, wrong_answer_cost)
                    if operating is not None else None for s in ("train", "validation", "test")},
     }
 
@@ -174,11 +235,15 @@ def main():
     parser.add_argument("--report-dir", required=True)
     parser.add_argument("--seed", type=int, default=20261229)
     parser.add_argument("--target-precision", type=float, default=.90)
-    parser.add_argument("--positive-weight", type=float, default=2.0)
+    parser.add_argument("--positive-weight", type=float, default=2.0,
+                        help="additional multiplier for positive evidence within each question group")
+    parser.add_argument("--false-abstention-cost", type=float, default=4.0)
+    parser.add_argument("--wrong-answer-cost", type=float, default=10.0)
     parser.add_argument("--n-estimators", type=int, default=600)
     parser.add_argument("--comparison-checkpoint", default="")
     args = parser.parse_args()
-    if not .5 <= args.target_precision < 1 or args.positive_weight < 1:
+    if (not .5 <= args.target_precision < 1 or args.positive_weight < 1 or
+            args.false_abstention_cost <= 0 or args.wrong_answer_cost <= 0):
         raise ValueError("invalid training configuration")
     if not 50 <= args.n_estimators <= 2000:
         raise ValueError("n_estimators must be between 50 and 2000")
@@ -207,10 +272,9 @@ def main():
 
     train_indices = indices["train"]
     train_y = y[train_indices]
-    counts = np.bincount(train_y, minlength=2)
-    sample_weights = np.asarray([
-        len(train_y) / (2 * counts[int(label)]) * (args.positive_weight if label else 1.0)
-        for label in train_y], dtype=np.float32)
+    train_rows = groups["train"]
+    sample_weights = build_group_cost_weights(
+        train_rows, args.false_abstention_cost, args.wrong_answer_cost, args.positive_weight)
 
     classifier = lgb.LGBMClassifier(
         objective="binary", n_estimators=args.n_estimators, learning_rate=.025,
@@ -227,9 +291,13 @@ def main():
     best_iteration = int(classifier.best_iteration_ or args.n_estimators)
     model_scores = {s: classifier.predict_proba(x[indices[s]], num_iteration=best_iteration)[:, 1]
                     for s in ("train", "validation", "test")}
-    lightgbm_result = evaluate_model(groups, indices, y, model_scores, args.target_precision)
+    lightgbm_result = evaluate_model(
+        groups, indices, y, model_scores, args.target_precision,
+        args.false_abstention_cost, args.wrong_answer_cost)
     cosine_scores = {s: x[indices[s], -1].astype(np.float64) for s in groups}
-    cosine_result = evaluate_model(groups, indices, y, cosine_scores, args.target_precision)
+    cosine_result = evaluate_model(
+        groups, indices, y, cosine_scores, args.target_precision,
+        args.false_abstention_cost, args.wrong_answer_cost)
 
     comparison_result = None
     if args.comparison_checkpoint:
@@ -245,7 +313,9 @@ def main():
             "source_run_id": old.get("source_run_id"),
             "source_phase": old.get("phase"),
             "source_threshold": old.get("deployment_threshold"),
-            **evaluate_model(groups, indices, y, old_scores, args.target_precision),
+            **evaluate_model(
+                groups, indices, y, old_scores, args.target_precision,
+                args.false_abstention_cost, args.wrong_answer_cost),
         }
 
     ready = lightgbm_result["deployment_ready"]
@@ -268,6 +338,8 @@ def main():
             "embedding_dimension": DIM, "feature_dimension": FEATURE_DIM,
             "best_iteration": best_iteration, "requested_estimators": args.n_estimators,
             "target_precision": args.target_precision, "positive_weight": args.positive_weight,
+            "false_abstention_cost": args.false_abstention_cost,
+            "wrong_answer_cost": args.wrong_answer_cost,
             "training_candidates": len(train_indices),
             "positive_candidates": int((train_y == 1).sum()),
             "negative_candidates": int((train_y == 0).sum()), "dataset_sha256": dataset_hash,
