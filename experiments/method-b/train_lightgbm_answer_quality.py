@@ -48,6 +48,69 @@ def select_unseen_bootstrap_rows(rows, bootstrap_rows, bootstrap_hash, trained_h
     hashes.append(bootstrap_hash)
     return rows + bootstrap_rows, hashes, len(bootstrap_rows)
 
+def select_replay_rows(rows, seed, fraction=0.10):
+    """Select a deterministic, group-complete rehearsal sample from newly trained bootstrap rows."""
+    if not 0 < fraction <= 1:
+        raise ValueError("replay fraction must be in (0, 1]")
+    grouped = {}
+    for row in rows:
+        if row["split"] != "train":
+            raise ValueError("replay buffer may contain training rows only")
+        grouped.setdefault(row["case_id"], []).append(row)
+    by_answerability = {True: [], False: []}
+    for case_id, group_rows in grouped.items():
+        answerable_values = {bool(row["answerable"]) for row in group_rows}
+        if len(answerable_values) != 1:
+            raise ValueError("answerability label differs within a replay group")
+        by_answerability[answerable_values.pop()].append(case_id)
+    selected = set()
+    for answerable, case_ids in by_answerability.items():
+        if not case_ids:
+            continue
+        count = max(1, int(np.ceil(len(case_ids) * fraction)))
+        ordered = sorted(
+            case_ids,
+            key=lambda case_id: hashlib.sha256(
+                f"{seed}:{int(answerable)}:{case_id}".encode("utf-8")).hexdigest())
+        selected.update(ordered[:count])
+    return [row for row in rows if row["case_id"] in selected]
+
+
+def deduplicate_rows(rows):
+    unique = []
+    seen = set()
+    for row in rows:
+        key = (row["case_id"], row["query"], row["text"], int(row["label"]),
+               bool(row["answerable"]), row["split"])
+        if key not in seen:
+            seen.add(key)
+            unique.append(row)
+    return unique
+
+
+def validate_resume_checkpoint(state):
+    """Validate structural compatibility, allowing the known v1 checkpoint as a warm start."""
+    classifier = state.get("classifier")
+    booster = getattr(classifier, "booster_", None)
+    if (state.get("version") != CHECKPOINT_VERSION or
+            state.get("family") != "lightgbm_direct_answer" or
+            state.get("classifier_type") != "lightgbm" or
+            state.get("model") != MODEL or
+            state.get("embedding_dimension") != DIM or
+            state.get("feature_dimension") != FEATURE_DIM or
+            not callable(getattr(classifier, "predict_proba", None)) or
+            booster is None or booster.num_feature() != FEATURE_DIM or
+            booster.num_trees() < 1 or
+            booster.params.get("objective") != "binary"):
+        raise ValueError("persistent checkpoint failed structural/model compatibility checks")
+    plan = state.get("training_plan")
+    if plan == TRAINING_PLAN:
+        return "same_plan_resume"
+    if plan == "direct-answer-lightgbm-frozen-e5-v1":
+        return "legacy_v1_warm_start"
+    raise ValueError(f"unsupported checkpoint training plan: {plan!r}")
+
+
 def embed(texts, url):
     vectors = []
     for start in range(0, len(texts), 32):
@@ -269,8 +332,17 @@ def main():
 
     rows = load_examples(args.dataset)
     base_dataset_hash = hashlib.sha256(Path(args.dataset).read_bytes()).hexdigest()
+    base_train_count = sum(row["split"] == "train" for row in rows)
     previous_state = joblib.load(args.init_checkpoint) if args.init_checkpoint else None
+    resume_mode = validate_resume_checkpoint(previous_state) if previous_state else "fresh"
+    if previous_state and previous_state.get("dataset_sha256") != base_dataset_hash:
+        raise ValueError("base dataset hash differs from the checkpoint; refusing an unsafe continuation")
+    previous_replay_rows = list((previous_state or {}).get("bootstrap_replay_rows", []))
+    if any(row.get("split") != "train" for row in previous_replay_rows):
+        raise ValueError("checkpoint replay buffer contains non-training rows")
+    rows.extend(previous_replay_rows)
     trained_bootstrap_hashes = list((previous_state or {}).get("bootstrap_dataset_hashes", []))
+    new_bootstrap_rows = []
     new_bootstrap_count = 0
     bootstrap_quarantined_count = 0
     bootstrap_approved_count = 0
@@ -292,7 +364,12 @@ def main():
         bootstrap_hash = hashlib.sha256(Path(bootstrap_path).read_bytes()).hexdigest()
         rows, trained_bootstrap_hashes, added = select_unseen_bootstrap_rows(
             rows, bootstrap_rows, bootstrap_hash, trained_bootstrap_hashes)
+        if added:
+            new_bootstrap_rows.extend(bootstrap_rows)
         new_bootstrap_count += added
+    new_replay_rows = select_replay_rows(new_bootstrap_rows, args.seed)
+    next_replay_buffer = deduplicate_rows(previous_replay_rows + new_replay_rows)
+    rows = deduplicate_rows(rows)
     groups = {s: [r for r in rows if r["split"] == s] for s in ("train", "validation", "test")}
     case_split = {}
     for split, split_rows in groups.items():
@@ -329,12 +406,9 @@ def main():
     validation_weights = build_group_cost_weights(
         groups["validation"], args.false_abstention_cost,
         args.wrong_answer_cost, args.positive_weight)
+    previous_tree_count = (
+        int(previous_state["classifier"].booster_.num_trees()) if previous_state else 0)
     if previous_state:
-        if (previous_state.get("training_plan") != TRAINING_PLAN or
-                previous_state.get("model") != MODEL or
-                previous_state.get("feature_dimension") != FEATURE_DIM or
-                not callable(getattr(previous_state.get("classifier"), "predict_proba", None))):
-            raise ValueError("persistent checkpoint is incompatible with the current training plan")
         fit_kwargs = {"init_model": previous_state["classifier"].booster_}
     else:
         fit_kwargs = {}
@@ -346,7 +420,14 @@ def main():
         callbacks=[lgb.early_stopping(50, verbose=False), lgb.log_evaluation(50)],
         **fit_kwargs)
 
-    best_iteration = int(classifier.best_iteration_ or args.n_estimators)
+    total_tree_count = int(classifier.booster_.num_trees())
+    total_iteration_count = int(classifier.booster_.current_iteration())
+    added_tree_count = total_tree_count - previous_tree_count
+    if added_tree_count < 0:
+        raise RuntimeError("continued LightGBM booster lost trees from its checkpoint")
+    best_iteration = int(classifier.best_iteration_ or total_iteration_count)
+    if best_iteration > total_iteration_count:
+        raise RuntimeError("LightGBM best_iteration exceeds the actual booster iteration count")
     model_scores = {s: classifier.predict_proba(x[indices[s]], num_iteration=best_iteration)[:, 1]
                     for s in ("train", "validation", "test")}
     lightgbm_result = evaluate_model(
@@ -389,6 +470,17 @@ def main():
         "target_group_precision": args.target_precision,
         "dataset_sha256": dataset_hash, "bootstrap_dataset_hashes": trained_bootstrap_hashes,
         "bootstrap_new_rows_this_run": new_bootstrap_count,
+        "bootstrap_replay_rows": next_replay_buffer,
+        "bootstrap_replay_fraction": 0.10,
+        "bootstrap_replay_rows_used_this_run": len(previous_replay_rows),
+        "bootstrap_replay_rows_saved_for_next_run": len(next_replay_buffer),
+        "resume_mode": resume_mode,
+        "previous_tree_count": previous_tree_count,
+        "new_tree_count": added_tree_count,
+        "total_tree_count": total_tree_count,
+        "total_iteration_count": total_iteration_count,
+        "base_dataset_replayed": bool(previous_state),
+        "base_train_rows_replayed": base_train_count if previous_state else 0,
         "bootstrap_approved_rows_available": bootstrap_approved_count,
         "bootstrap_quarantined_rows_this_run": bootstrap_quarantined_count,
         "continued_from_checkpoint": bool(previous_state),
@@ -403,7 +495,14 @@ def main():
             "status": state["status"], "deployment_ready": ready, "model": MODEL,
             "classifier_family": "LightGBM", "embedding_model_frozen": True,
             "embedding_dimension": DIM, "feature_dimension": FEATURE_DIM,
-            "best_iteration": best_iteration, "requested_estimators": args.n_estimators,
+            "best_iteration": best_iteration, "requested_additional_estimators": args.n_estimators,
+            "previous_tree_count": previous_tree_count, "new_tree_count": added_tree_count,
+            "total_tree_count": total_tree_count, "total_iteration_count": total_iteration_count,
+            "resume_mode": resume_mode, "base_dataset_replayed": bool(previous_state),
+            "base_train_rows_replayed": base_train_count if previous_state else 0,
+            "bootstrap_new_rows_this_run": new_bootstrap_count,
+            "bootstrap_replay_rows_used_this_run": len(previous_replay_rows),
+            "bootstrap_replay_rows_saved_for_next_run": len(next_replay_buffer),
             "target_precision": args.target_precision, "positive_weight": args.positive_weight,
             "false_abstention_cost": args.false_abstention_cost,
             "wrong_answer_cost": args.wrong_answer_cost,
@@ -427,6 +526,9 @@ def main():
         "# Direct Answer LightGBM comparison", "",
         f"- Deployment ready: {ready}", f"- Frozen embedding model: {MODEL}",
         f"- Best iteration: {best_iteration}",
+        f"- Trees: previous={previous_tree_count}, added={added_tree_count}, total={total_tree_count}",
+        f"- Resume mode: {resume_mode}",
+        f"- Bootstrap: new rows={new_bootstrap_count}, replay rows used={len(previous_replay_rows)}, saved for next run={len(next_replay_buffer)}",
         f"- Question-level costs: false abstention={args.false_abstention_cost}, wrong answer={args.wrong_answer_cost}",
         f"- Minimum validation group precision: {args.target_precision:.2f}",
         f"- Dataset SHA-256: {dataset_hash}", "",
