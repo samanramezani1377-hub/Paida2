@@ -140,6 +140,7 @@ jobs:
             ${{ runner.temp }}/lightgbm-answer-quality-data/multi-document-training.jsonl.manifest.json
             experiments/method-b/data/curated-evidence-bootstrap-v1.jsonl
             experiments/method-b/data/curated-evidence-bootstrap-v2.jsonl
+            experiments/method-b/data/curated-evidence-bootstrap-v3.jsonl
           if-no-files-found: warn
           retention-days: 90
       - name: Start the unchanged multilingual E5 embedding service
@@ -179,6 +180,7 @@ jobs:
             --n-estimators "$N_ESTIMATORS"
             --bootstrap-dataset "$BOOTSTRAP_DATASET_PATH"
             --bootstrap-dataset "$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v2.jsonl"
+            --bootstrap-dataset "$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v3.jsonl"
           )
           if [[ -n "${INIT_CHECKPOINT:-}" ]]; then
             args+=(--init-checkpoint "$INIT_CHECKPOINT")
