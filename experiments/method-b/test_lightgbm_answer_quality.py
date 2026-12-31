@@ -13,6 +13,27 @@ class LightGBMAnswerQualityTests(unittest.TestCase):
         return {"case_id": case, "query": "سؤال نمونه", "text": "متن نمونه برای آزمون",
                 "label": label, "answerable": answerable, "split": split}
 
+    def test_bootstrap_dataset_version_is_added_only_once(self):
+        base = [self.row("base", 0, False)]
+        bootstrap = [self.row("curated", 1, True)]
+        first, hashes, added = t.select_unseen_bootstrap_rows(base, bootstrap, "sha-v1", [])
+        self.assertEqual(added, 1)
+        self.assertEqual(len(first), 2)
+        second, hashes2, added2 = t.select_unseen_bootstrap_rows(base, bootstrap, "sha-v1", hashes)
+        self.assertEqual(added2, 0)
+        self.assertEqual(len(second), 1)
+        self.assertEqual(hashes2, ["sha-v1"])
+
+    def test_new_bootstrap_version_is_added_once_and_validation_is_forbidden(self):
+        base = [self.row("base", 0, False)]
+        bootstrap = [self.row("curated-v2", 1, True)]
+        rows, hashes, added = t.select_unseen_bootstrap_rows(base, bootstrap, "sha-v2", ["sha-v1"])
+        self.assertEqual(added, 1)
+        self.assertEqual(hashes, ["sha-v1", "sha-v2"])
+        invalid = [self.row("bad", 1, True, split="validation")]
+        with self.assertRaisesRegex(ValueError, "training rows only"):
+            t.select_unseen_bootstrap_rows(base, invalid, "sha-v3", hashes)
+
     def test_feature_layout_is_frozen_e5_pair_features(self):
         q = np.ones(384, dtype=np.float32)
         p = np.full(384, 2.0, dtype=np.float32)
