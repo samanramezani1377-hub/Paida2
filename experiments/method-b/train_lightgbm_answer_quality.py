@@ -558,7 +558,7 @@ def main():
         f"- Deployment ready: {ready}", f"- Frozen embedding model: {MODEL}",
         f"- Best iteration: {best_iteration}",
         f"- Trees: previous={previous_tree_count}, added={added_tree_count}, total={total_tree_count}, requested cap={previous_tree_count + args.n_estimators}",
-        "- Early-stopping metric: validation average precision",
+        "- Early-stopping metric: validation average precision (100-round patience)",
         f"- Resume mode: {resume_mode}",
         f"- Bootstrap: new rows={new_bootstrap_count}, replay rows used={len(previous_replay_rows)}, saved for next run={len(next_replay_buffer)}",
         f"- Question-level costs: false abstention={args.false_abstention_cost}, wrong answer={args.wrong_answer_cost}",
