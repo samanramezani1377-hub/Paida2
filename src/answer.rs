@@ -190,10 +190,9 @@ pub fn extract_direct_answer_scored(
     if !(2..=MAX_QUERY_TERMS).contains(&q.len()) {
         return None;
     }
-    // Method B exposes its calibrated probability through the cosine-compatible
-    // embedding adapter. When configured, use that probability threshold directly;
-    // keep the legacy E5 score gates unchanged when the variable is absent.
-    let method_b_threshold = std::env::var("PAIDA_METHOD_B_THRESHOLD")
+    // KaLM exposes P(yes) through the cosine-compatible adapter. When configured,
+    // use its explicit relevance threshold; otherwise preserve the established E5 gates.
+    let reranker_threshold = std::env::var("PAIDA_RERANKER_THRESHOLD")
         .ok()
         .and_then(|value| value.parse::<f32>().ok())
         .filter(|value| value.is_finite() && (0.0..=1.000001).contains(value));
@@ -223,7 +222,7 @@ pub fn extract_direct_answer_scored(
             if matched == 0 {
                 continue;
             }
-            if let Some(threshold) = method_b_threshold {
+            if let Some(threshold) = reranker_threshold {
                 if method_b_probability.unwrap_or(0.0) < threshold {
                     continue;
                 }
@@ -235,9 +234,9 @@ pub fn extract_direct_answer_scored(
                     continue;
                 }
             }
-            // Method B ranks by its calibrated probability. E5 retains its
+            // KaLM ranks by P(yes). E5 retains its
             // established lexical/semantic blend and rank tie-breaker.
-            let score = if method_b_threshold.is_some() {
+            let score = if reranker_threshold.is_some() {
                 method_b_probability.unwrap_or(0.0)
             } else if let Some(cos) = sem {
                 0.45 * coverage
@@ -263,7 +262,7 @@ pub fn extract_direct_answer_scored(
     }
     candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
     let best = candidates.first()?.clone();
-    if method_b_threshold.is_none() && best.score < MIN_SCORE {
+    if reranker_threshold.is_none() && best.score < MIN_SCORE {
         return None;
     }
     if candidates

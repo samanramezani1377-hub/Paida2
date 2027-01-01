@@ -224,6 +224,24 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertNotIn("evaluate_fixed(&index", evaluator)
         self.assertIn("answer_semantic_scores(&client, embedding_url", evaluator)
 
+    def test_direct_answer_evaluation_compares_only_e5_and_kalm_nano_r2(self):
+        workflow = (ROOT / ".github/workflows/direct-answer.yml").read_text(encoding="utf-8")
+        answer = (ROOT / "src/answer.rs").read_text(encoding="utf-8")
+        comparison = (ROOT / "tools/compare_direct_answer_reports.py").read_text(encoding="utf-8")
+        self.assertIn("KaLM-Embedding/KaLM-Reranker-V1-Nano-R2", workflow)
+        self.assertIn("kalm_reranker_proxy.py", workflow)
+        self.assertIn("run_track baseline-e5", workflow)
+        self.assertIn("run_track kalm-nano-r2", workflow)
+        self.assertIn("report/kalm-nano-r2/", workflow)
+        self.assertNotIn("checkpoint_source", workflow)
+        self.assertNotIn("Restore selected answer scorer checkpoint", workflow)
+        self.assertNotIn("Start Method B scorer proxy", workflow)
+        self.assertNotIn("run_track method-b", workflow)
+        self.assertIn("PAIDA_RERANKER_THRESHOLD", answer)
+        self.assertNotIn("PAIDA_METHOD_B_THRESHOLD", answer)
+        self.assertIn('"kalm-nano-r2"', comparison)
+        self.assertNotIn('"method-b"', comparison)
+
     def test_direct_answer_dataset_has_one_hundred_diverse_cases(self):
         import json
 

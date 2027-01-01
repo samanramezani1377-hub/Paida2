@@ -22,7 +22,7 @@ def main():
         try:
             report = json.loads(path.read_text(encoding="utf-8"))
             model = report.get("metadata", {}).get("evaluation_model")
-            if model in ("baseline-e5", "method-b"):
+            if model in ("baseline-e5", "kalm-nano-r2"):
                 reports[model] = report
         except (OSError, ValueError):
             continue
@@ -30,12 +30,12 @@ def main():
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
     comparison = {"available_models": sorted(reports), "tracks": {}}
-    lines = ["# Direct Answer: E5 vs Method B", ""]
+    lines = ["# Direct Answer: E5 vs KaLM Nano-R2", ""]
     if len(reports) != 2:
         lines.append("Both reports are not available. Missing results are not treated as zero.")
     else:
         baseline_meta = reports["baseline-e5"]["metadata"]
-        method_meta = reports["method-b"]["metadata"]
+        kalm_meta = reports["kalm-nano-r2"]["metadata"]
         comparable = all(
             baseline_meta.get(key) == method_meta.get(key)
             for key in ("snapshot_id", "evaluation_scope", "mode", "dataset_sha256")
@@ -45,31 +45,32 @@ def main():
             lines.append("The two reports do not share identical snapshot, mode, scope, and dataset SHA-256; metric comparison is suppressed.")
         common_tracks = sorted(
             set(reports["baseline-e5"].get("tracks", {}))
-            & set(reports["method-b"].get("tracks", {}))
+            & set(reports["kalm-nano-r2"].get("tracks", {}))
         ) if comparable else []
         for track in common_tracks:
             comparison["tracks"][track] = {}
             lines.extend([
                 f"## {track}",
                 "",
-                "| Metric | Baseline E5 | Method B |",
+                "| Metric | Baseline E5 | KaLM Nano-R2 |",
                 "|---|---:|---:|",
             ])
             for metric in METRICS:
                 baseline = reports["baseline-e5"]["tracks"][track].get(metric)
-                method_b = reports["method-b"]["tracks"][track].get(metric)
+                kalm = reports["kalm-nano-r2"]["tracks"][track].get(metric)
                 comparison["tracks"][track][metric] = {
                     "baseline_e5": baseline,
-                    "method_b": method_b,
+                    "kalm_nano_r2": kalm,
                 }
-                lines.append(f"| {metric} | {baseline} | {method_b} |")
+                lines.append(f"| {metric} | {baseline} | {kalm} |")
             lines.append("")
         lines.extend([
             "## Provenance",
             "",
             f"- Snapshot ID: `{baseline_meta.get('snapshot_id')}`",
-            f"- Method B source run: `{method_meta.get('method_b_source_run_id')}`",
-            f"- Method B checkpoint SHA-256: `{method_meta.get('method_b_checkpoint_sha256')}`",
+            f"- KaLM model: `{kalm_meta.get('reranker_model')}`",
+            f"- KaLM revision: `{kalm_meta.get('reranker_revision')}`",
+            f"- KaLM P(yes) threshold: `{kalm_meta.get('reranker_threshold')}`",
         ])
     (output / "direct-answer-comparison.md").write_text(
         "\n".join(lines) + "\n", encoding="utf-8"

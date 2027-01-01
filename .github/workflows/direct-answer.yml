@@ -17,17 +17,6 @@ on:
         required: false
         default: ""
         type: string
-      checkpoint_source:
-        description: "Scorer checkpoint family"
-        required: true
-        default: method_b
-        type: choice
-        options: [method_b, answer_quality, lightgbm]
-      checkpoint_run_id:
-        description: "Optional exact training run ID; 0 selects newest usable checkpoint of chosen family"
-        required: true
-        default: "0"
-        type: string
 
 permissions:
   actions: read
@@ -39,7 +28,7 @@ concurrency:
 
 jobs:
   evaluate:
-    name: Prepare once and evaluate E5 + Method B in parallel
+    name: Prepare once and evaluate E5 + KaLM Nano-R2 in parallel
     runs-on: ubuntu-latest
     timeout-minutes: 350
     env:
@@ -64,7 +53,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
-          key: ${{ runner.os }}-direct-answer-pip-${{ hashFiles('experiments/method-b/direct_answer_proxy.py', 'experiments/method-b/shared_embedding_cache.py') }}
+          key: ${{ runner.os }}-direct-answer-pip-${{ hashFiles('experiments/method-b/kalm_reranker_proxy.py', 'experiments/method-b/shared_embedding_cache.py') }}
           restore-keys: |
             ${{ runner.os }}-direct-answer-pip-
 
@@ -73,10 +62,8 @@ jobs:
           set -euo pipefail
           docker pull ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 > "$RUNNER_TEMP/paida2-e5-pull.log" 2>&1 &
           pull_pid=$!
-          python -m pip install --disable-pip-version-check numpy scikit-learn joblib requests
-          if [[ "${{ inputs.checkpoint_source }}" == "lightgbm" ]]; then
-            python -m pip install --disable-pip-version-check "lightgbm>=4.5,<5"
-          fi
+          python -m pip install --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install --disable-pip-version-check numpy requests "sentence-transformers>=5.6,<6" "transformers>=5.3,<6"
           wait "$pull_pid" || { cat "$RUNNER_TEMP/paida2-e5-pull.log"; exit 1; }
 
       - name: Start E5 embedding service
@@ -184,116 +171,26 @@ jobs:
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
           echo "Selected snapshot: $snapshot_id ($scope)"
 
-      - name: Restore selected answer scorer checkpoint
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CHECKPOINT_SOURCE: ${{ inputs.checkpoint_source }}
-          CHECKPOINT_RUN_ID: ${{ inputs.checkpoint_run_id }}
+      - name: Start KaLM Nano-R2 reranker proxy
         run: |
           set -euo pipefail
-          if [[ "$CHECKPOINT_SOURCE" == "lightgbm" ]]; then
-            artifact_name="paida2-direct-answer-lightgbm-checkpoint"
-            expected_path=".github/workflows/direct-answer-lightgbm-training.yml"
-          elif [[ "$CHECKPOINT_SOURCE" == "answer_quality" ]]; then
-            artifact_name="paida2-answer-quality-checkpoint"
-            expected_path=".github/workflows/direct-answer-quality-training.yml"
-          else
-            artifact_name="paida2-method-b-checkpoint"
-            expected_path=".github/workflows/method-b-training.yml"
-          fi
-          if [[ "$CHECKPOINT_RUN_ID" != "0" && ! "$CHECKPOINT_RUN_ID" =~ ^[0-9]+$ ]]; then
-            echo "checkpoint_run_id must be 0 or a numeric run ID." >&2; exit 1
-          fi
-          if [[ "$CHECKPOINT_RUN_ID" == "0" ]]; then
-            artifacts=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | jq -s --arg n "$artifact_name" '[.[].artifacts[]? | select(.name==$n and .expired==false and .size_in_bytes>0)] | sort_by(.created_at) | reverse')
-          else
-            artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CHECKPOINT_RUN_ID/artifacts" | jq -c --arg n "$artifact_name" '[.artifacts[]? | select(.name==$n and .expired==false and .size_in_bytes>0)] | sort_by(.created_at) | reverse')
-          fi
-          selected=""
-          while IFS= read -r artifact; do
-            [[ -n "$artifact" ]] || continue
-            run_id=$(jq -r '.workflow_run.id' <<<"$artifact")
-            [[ "$run_id" =~ ^[0-9]+$ ]] || continue
-            run_meta=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")
-            if [[ "$(jq -r '.path' <<<"$run_meta")" != "$expected_path" || "$(jq -r '.head_branch' <<<"$run_meta")" != "main" ]]; then continue; fi
-            attempt=$(jq -r '.run_attempt' <<<"$run_meta")
-            checkpoint_dir="$RUNNER_TEMP/paida2-selected-checkpoint/$run_id-$attempt"
-            mkdir -p "$checkpoint_dir"
-            if ! gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$artifact_name" --dir "$checkpoint_dir" >/dev/null 2>&1; then continue; fi
-            if [[ "$CHECKPOINT_SOURCE" == "lightgbm" ]]; then
-              checkpoint="$checkpoint_dir/lightgbm-answer-quality-checkpoint.joblib"
-            else
-              checkpoint="$checkpoint_dir/method-b-checkpoint.joblib"
-            fi
-            if ! python - "$checkpoint" "$CHECKPOINT_SOURCE" <<'PY'
-          import joblib,math,sys
-          s=joblib.load(sys.argv[1])
-          source=sys.argv[2]
-          assert s.get("fitted") is True
-          assert s.get("phase") == "complete", "checkpoint is not successfully calibrated"
-          assert s.get("model")=="intfloat/multilingual-e5-small"
-          c=s.get("classifier")
-          if source == "lightgbm":
-            assert s.get("family") == "lightgbm_direct_answer"
-            assert s.get("classifier_type") == "lightgbm"
-            assert s.get("feature_dimension") == 1537
-            assert callable(getattr(c,"predict_proba",None))
-          else:
-            assert s.get("version") in (3,4)
-            assert getattr(c,"coef_",None) is not None and c.coef_.shape==(1,1537)
-          threshold=s.get("deployment_threshold")
-          assert isinstance(threshold,(int,float)) and not isinstance(threshold,bool)
-          assert math.isfinite(threshold) and 0.0 <= threshold <= 1.0
-          PY
-            then continue; fi
-            selected="$checkpoint"
-            echo "Selected $CHECKPOINT_SOURCE checkpoint from run $run_id attempt $attempt"
-            echo "METHOD_B_SOURCE_RUN_ID=$run_id" >> "$GITHUB_ENV"
-            echo "METHOD_B_SOURCE_RUN_ATTEMPT=$attempt" >> "$GITHUB_ENV"
-            echo "METHOD_B_CHECKPOINT_SHA256=$(sha256sum "$selected" | cut -d' ' -f1)" >> "$GITHUB_ENV"
-            echo "METHOD_B_CHECKPOINT_PHASE=$(python - "$selected" <<'PY'
-          import joblib,sys
-          print(joblib.load(sys.argv[1]).get("phase","unknown"))
-          PY
-          )" >> "$GITHUB_ENV"
-            echo "METHOD_B_COMPLETED_EPOCHS=$(python - "$selected" <<'PY'
-          import joblib,sys
-          print(joblib.load(sys.argv[1]).get("completed_epochs",0))
-          PY
-          )" >> "$GITHUB_ENV"
-            break
-          done < <(jq -c '.[]' <<<"$artifacts")
-          if [[ -z "$selected" ]]; then
-            echo "No usable $CHECKPOINT_SOURCE checkpoint found for run ID $CHECKPOINT_RUN_ID." >&2; exit 1
-          fi
-          echo "METHOD_B_CHECKPOINT=$selected" >> "$GITHUB_ENV"
-          threshold=$(python - "$selected" <<'PY'
-          import joblib,math,sys
-          value=joblib.load(sys.argv[1]).get("deployment_threshold")
-          if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not 0.0 <= value <= 1.0:
-            raise SystemExit("Invalid scorer deployment threshold")
-          print(value)
-          PY
-          )
-          echo "METHOD_B_THRESHOLD=$threshold" >> "$GITHUB_ENV"
-
-      - name: Start Method B scorer proxy
-        run: |
-          set -euo pipefail
-          python experiments/method-b/direct_answer_proxy.py \
-            --checkpoint "$METHOD_B_CHECKPOINT" \
+          python experiments/method-b/kalm_reranker_proxy.py \
+            --model-id KaLM-Embedding/KaLM-Reranker-V1-Nano-R2 \
             --upstream "$PAIDA_E5_CACHE_URL" \
             --listen 127.0.0.1:8082 \
-            > "$RUNNER_TEMP/paida2-method-b-proxy.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/paida2-method-b-proxy.pid"
-          for attempt in $(seq 1 60); do
+            --batch-size 4 \
+            --chunk-size 4 \
+            > "$RUNNER_TEMP/paida2-kalm-reranker.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/paida2-kalm-reranker.pid"
+          for attempt in $(seq 1 180); do
             if curl -fsS http://127.0.0.1:8082/health >/dev/null; then
+              echo "KaLM Nano-R2 reranker is ready."
               exit 0
             fi
-            sleep 2
+            sleep 10
           done
-          cat "$RUNNER_TEMP/paida2-method-b-proxy.log" || true
-          echo "Method B scorer proxy did not become healthy." >&2
+          cat "$RUNNER_TEMP/paida2-kalm-reranker.log" || true
+          echo "KaLM Nano-R2 reranker did not become healthy." >&2
           exit 1
 
       - name: Restore persistent Vespa data and launch Vespa
@@ -309,10 +206,12 @@ jobs:
             -v "$RUNNER_TEMP/paida2-direct-answer/vespa-var:/opt/vespa/var" \
             vespaengine/vespa:8.763.13
 
-      - name: Validate Method B scorer and comparison helper syntax
+      - name: Validate KaLM reranker proxy and comparison helper syntax
         run: |
           set -euo pipefail
-          python3 -m py_compile experiments/method-b/direct_answer_proxy.py experiments/method-b/shared_embedding_cache.py tools/compare_direct_answer_reports.py
+          python3 -m py_compile experiments/method-b/kalm_reranker_proxy.py experiments/method-b/shared_embedding_cache.py tools/compare_direct_answer_reports.py
+          python3 -m unittest discover -s experiments/method-b -p 'test_kalm_reranker_proxy.py'
+          python3 -m unittest tools.test_workflow_contract
 
       - name: Cache Rust build dependencies
         uses: Swatinem/rust-cache@v2
@@ -345,22 +244,17 @@ jobs:
           EVALUATION_SCOPE: ${{ steps.verify.outputs.scope || 'fixed_evidence_only' }}
         run: |
           set -euo pipefail
-          mkdir -p report/baseline-e5 report/method-b
+          mkdir -p report/baseline-e5 report/kalm-nano-r2
 
           run_track() {
             local model="$1"
             local embedding_url="$2"
             local output_dir="report/$model"
-            local source_run="${METHOD_B_SOURCE_RUN_ID:-}"
-            local source_attempt="${METHOD_B_SOURCE_RUN_ATTEMPT:-}"
-            local checkpoint_sha="${METHOD_B_CHECKPOINT_SHA256:-}"
-            local checkpoint_phase="${METHOD_B_CHECKPOINT_PHASE:-}"
-            local completed_epochs="${METHOD_B_COMPLETED_EPOCHS:-}"
 
-            if [[ "$model" == "method-b" ]]; then
-              export PAIDA_METHOD_B_THRESHOLD="$METHOD_B_THRESHOLD"
+            if [[ "$model" == "kalm-nano-r2" ]]; then
+              export PAIDA_RERANKER_THRESHOLD="0.5"
             else
-              unset PAIDA_METHOD_B_THRESHOLD
+              unset PAIDA_RERANKER_THRESHOLD
             fi
 
             target/release/paida direct-answer-eval \
@@ -374,25 +268,26 @@ jobs:
 
             DATASET_SHA256=$(sha256sum queries/direct-answer.jsonl | cut -c1-64)
             python3 - "$output_dir/direct-answer-console.json" "$output_dir/direct-answer-metrics.json" \
-              "$SNAPSHOT_ID" "$EVALUATION_SCOPE" "$EVALUATION_MODE" "$model" \
-              "$source_run" "$source_attempt" "$checkpoint_sha" "$checkpoint_phase" "$completed_epochs" "$DATASET_SHA256" <<'PY'
+              "$SNAPSHOT_ID" "$EVALUATION_SCOPE" "$EVALUATION_MODE" "$model" "$DATASET_SHA256" <<'PY'
           import json,sys
           raw=json.load(open(sys.argv[1],encoding="utf-8"))
+          model=sys.argv[6]
           meta={"snapshot_id":sys.argv[3],"evaluation_scope":sys.argv[4],"mode":sys.argv[5],
-                "evaluation_model":sys.argv[6],
+                "evaluation_model":model,
                 "embedding_model":"intfloat/multilingual-e5-small",
-                "method_b_source_run_id":sys.argv[7] or None,
-                "method_b_source_run_attempt":sys.argv[8] or None,
-                "method_b_checkpoint_sha256":sys.argv[9] or None,
-                "method_b_checkpoint_phase":sys.argv[10] or None,
-                "method_b_completed_epochs":sys.argv[11] or None,
-                "dataset_sha256":sys.argv[12],
-                "score_backend":"E5 cosine" if sys.argv[6]=="baseline-e5" else "Method B calibrated probability with checkpoint validation threshold",
+                "reranker_model":"KaLM-Embedding/KaLM-Reranker-V1-Nano-R2" if model=="kalm-nano-r2" else None,
+                "reranker_revision":"main" if model=="kalm-nano-r2" else None,
+                "reranker_threshold":0.5 if model=="kalm-nano-r2" else None,
+                "dataset_sha256":sys.argv[7],
+                "score_backend":"KaLM Nano-R2 P(yes)" if model=="kalm-nano-r2" else "E5 cosine",
                 "answer_generation":"extractive; production Rust implementation; no LLM"}
           json.dump({"metadata":meta,"tracks":raw},open(sys.argv[2],"w",encoding="utf-8"),ensure_ascii=False,indent=2)
           with open(sys.argv[2].replace("direct-answer-metrics.json","direct-answer-summary.md"),"w",encoding="utf-8") as f:
             f.write("# Direct Answer Evaluation\n\n")
             f.write(f"- Snapshot: `{sys.argv[3]}`\n- Scope: `{sys.argv[4]}`\n- Mode: `{sys.argv[5]}`\n")
+            f.write(f"- Evaluator: `{model}`\n")
+            if model=="kalm-nano-r2":
+              f.write("- Reranker: `KaLM-Embedding/KaLM-Reranker-V1-Nano-R2`\n- P(yes) threshold: `0.5`\n")
             for name,track in raw.items():
               f.write(f"\n## {name}\n\n")
               for key in ("cases","answer_coverage","answer_accuracy","abstention_precision","false_answer_rate","mean_latency_ms","retrieved_hits_total","selected_pages_total","candidate_sentences_total","zero_candidate_cases"):
@@ -403,17 +298,18 @@ jobs:
           set +e
           run_track baseline-e5 "$PAIDA_E5_CACHE_URL" &
           baseline_pid=$!
-          run_track method-b http://127.0.0.1:8082 &
-          method_b_pid=$!
+          run_track kalm-nano-r2 http://127.0.0.1:8082 &
+          kalm_pid=$!
           wait "$baseline_pid"; baseline_status=$?
-          wait "$method_b_pid"; method_b_status=$?
+          wait "$kalm_pid"; kalm_status=$?
           set -e
 
           echo "Baseline E5 exit code: $baseline_status"
           curl -fsS "$PAIDA_E5_CACHE_URL/stats" || true
-          echo "Method B exit code: $method_b_status"
-          if [[ "$baseline_status" -ne 0 || "$method_b_status" -ne 0 ]]; then
+          echo "KaLM Nano-R2 exit code: $kalm_status"
+          if [[ "$baseline_status" -ne 0 || "$kalm_status" -ne 0 ]]; then
             echo "One or both evaluation tracks failed; preserving any report that was produced." >&2
+            cat "$RUNNER_TEMP/paida2-kalm-reranker.log" || true
             exit 1
           fi
 
@@ -424,7 +320,7 @@ jobs:
           name: paida2-direct-answer-reports-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             report/baseline-e5/
-            report/method-b/
+            report/kalm-nano-r2/
           if-no-files-found: warn
           compression-level: 6
           retention-days: 90
@@ -433,11 +329,11 @@ jobs:
         if: always()
         run: |
           docker rm -f paida2-direct-answer-e5 paida2-direct-answer-vespa >/dev/null 2>&1 || true
-          if [[ -f "$RUNNER_TEMP/paida2-method-b-proxy.pid" ]]; then kill "$(cat "$RUNNER_TEMP/paida2-method-b-proxy.pid")" 2>/dev/null || true; fi
+          if [[ -f "$RUNNER_TEMP/paida2-kalm-reranker.pid" ]]; then kill "$(cat "$RUNNER_TEMP/paida2-kalm-reranker.pid")" 2>/dev/null || true; fi
           if [[ -f "$RUNNER_TEMP/paida2-e5-cache.pid" ]]; then kill "$(cat "$RUNNER_TEMP/paida2-e5-cache.pid")" 2>/dev/null || true; fi
 
   compare:
-    name: Compare baseline and Method B reports
+    name: Compare E5 and KaLM Nano-R2 reports
     if: always()
     needs: evaluate
     runs-on: ubuntu-latest
