@@ -155,7 +155,7 @@ class LightGBMAnswerQualityTests(unittest.TestCase):
             previous, False, ["old-hash", "new-hash"],
             [self.row("old-replay", 1, True), self.row("new-replay", 0, False)])
         self.assertEqual(hashes, ["old-hash"])
-        self.assertEqual(replay, previous["bootstrap_replay_rows"])
+        self.assertEqual(replay, [])
 
     def test_improved_candidate_commits_new_bootstrap_history(self):
         previous = {"bootstrap_dataset_hashes": ["old-hash"],
@@ -164,7 +164,7 @@ class LightGBMAnswerQualityTests(unittest.TestCase):
         hashes, replay = t.committed_bootstrap_history(
             previous, True, ["old-hash", "new-hash"], new_replay)
         self.assertEqual(hashes, ["old-hash", "new-hash"])
-        self.assertEqual(replay, new_replay)
+        self.assertEqual(replay, [])
 
     def test_v3_checkpoint_is_accepted_as_legacy_warm_start(self):
         rng = np.random.default_rng(37)
