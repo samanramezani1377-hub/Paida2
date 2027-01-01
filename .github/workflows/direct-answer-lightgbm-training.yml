@@ -149,7 +149,7 @@ jobs:
             --seed "$SEED"
           python experiments/method-b/prepare_external_answer_quality_data.py \
             --output "$RUNNER_TEMP/lightgbm-answer-quality-data/external-persian-bootstrap.jsonl" \
-            --seed "$SEED" --max-web-queries 15000 --max-pquad-questions 15000
+            --seed "$SEED" --max-web-queries 15000
           test -s "$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl"
           test -s "$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl.manifest.json"
           test -s "$RUNNER_TEMP/lightgbm-answer-quality-data/external-persian-bootstrap.jsonl"
