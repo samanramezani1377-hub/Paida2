@@ -214,6 +214,24 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("paida direct-answer-eval", workflow)
 
 
+
+    def test_direct_answer_fixed_mode_is_default_and_builds_offline_candidate_pools(self):
+        workflow = (ROOT / ".github/workflows/direct-answer.yml").read_text(encoding="utf-8")
+        self.assertIn("default: fixed", workflow)
+        self.assertIn("Prepare fixed-input candidate pools (no Vespa or index artifact)", workflow)
+        self.assertIn("tools/prepare_direct_answer_candidates.py", workflow)
+        self.assertIn('--max-pages 20', workflow)
+        self.assertIn('dataset="queries/direct-answer-fixed.jsonl"', workflow)
+        self.assertIn('if: inputs.mode != \'fixed\'', workflow)
+        self.assertIn('if: inputs.mode != \'fixed\'', workflow)
+
+    def test_fixed_candidate_builder_is_deterministic_and_keeps_real_distractors(self):
+        source = (ROOT / "tools/prepare_direct_answer_candidates.py").read_text(encoding="utf-8")
+        self.assertIn("def build_candidates", source)
+        self.assertIn("stable_key", source)
+        self.assertIn("max_pages=20", source)
+        self.assertIn("test_builds_deterministic_pools_with_positive_and_distractor_pages", (ROOT / "tools/test_direct_answer_candidates.py").read_text(encoding="utf-8"))
+
     def test_direct_answer_fixed_track_does_not_require_vespa_snapshot(self):
         workflow = (ROOT / ".github/workflows/direct-answer.yml").read_text(encoding="utf-8")
         evaluator = (ROOT / "src/direct_answer_eval.rs").read_text(encoding="utf-8")
