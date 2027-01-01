@@ -216,14 +216,14 @@ pub fn extract_direct_answer_scored(
             let matched = q.iter().filter(|t| set.contains(*t)).count();
             let coverage = matched as f32 / q.len() as f32;
             let sem = semantic.get(&sentence).copied();
-            let method_b_probability = sem.map(|cos| ((cos - 0.45) / 0.45).clamp(0.0, 1.0));
+            let reranker_probability = sem.map(|cos| ((cos - 0.45) / 0.45).clamp(0.0, 1.0));
             // A strong semantic match may recover a paraphrase with only one
             // shared query term, but semantic similarity alone never qualifies evidence.
             if matched == 0 {
                 continue;
             }
             if let Some(threshold) = reranker_threshold {
-                if method_b_probability.unwrap_or(0.0) < threshold {
+                if reranker_probability.unwrap_or(0.0) < threshold {
                     continue;
                 }
             } else {
@@ -237,7 +237,7 @@ pub fn extract_direct_answer_scored(
             // KaLM ranks by P(yes). E5 retains its
             // established lexical/semantic blend and rank tie-breaker.
             let score = if reranker_threshold.is_some() {
-                method_b_probability.unwrap_or(0.0)
+                reranker_probability.unwrap_or(0.0)
             } else if let Some(cos) = sem {
                 0.45 * coverage
                     + 0.55 * ((cos - 0.45) / 0.45).clamp(0.0, 1.0)

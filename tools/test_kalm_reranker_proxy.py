@@ -1,7 +1,6 @@
-import math
 import unittest
 
-from kalm_reranker_proxy import decode_pair_request, encode_probability
+from tools.kalm_reranker_proxy import decode_pair_request, encode_probability
 
 
 class KaLMProxyContractTests(unittest.TestCase):

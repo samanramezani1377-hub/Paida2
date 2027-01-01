@@ -53,7 +53,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
-          key: ${{ runner.os }}-direct-answer-pip-${{ hashFiles('experiments/method-b/kalm_reranker_proxy.py', 'experiments/method-b/shared_embedding_cache.py') }}
+          key: ${{ runner.os }}-direct-answer-pip-${{ hashFiles('tools/kalm_reranker_proxy.py', 'experiments/method-b/shared_embedding_cache.py') }}
           restore-keys: |
             ${{ runner.os }}-direct-answer-pip-
 
@@ -174,7 +174,7 @@ jobs:
       - name: Start KaLM Nano-R2 reranker proxy
         run: |
           set -euo pipefail
-          python experiments/method-b/kalm_reranker_proxy.py \
+          python tools/kalm_reranker_proxy.py \
             --model-id KaLM-Embedding/KaLM-Reranker-V1-Nano-R2 \
             --upstream "$PAIDA_E5_CACHE_URL" \
             --listen 127.0.0.1:8082 \
@@ -209,8 +209,8 @@ jobs:
       - name: Validate KaLM reranker proxy and comparison helper syntax
         run: |
           set -euo pipefail
-          python3 -m py_compile experiments/method-b/kalm_reranker_proxy.py experiments/method-b/shared_embedding_cache.py tools/compare_direct_answer_reports.py
-          python3 -m unittest discover -s experiments/method-b -p 'test_kalm_reranker_proxy.py'
+          python3 -m py_compile tools/kalm_reranker_proxy.py experiments/method-b/shared_embedding_cache.py tools/compare_direct_answer_reports.py
+          python3 -m unittest tools.test_kalm_reranker_proxy
           python3 -m unittest tools.test_workflow_contract
 
       - name: Cache Rust build dependencies
