@@ -16,7 +16,7 @@ MODEL = "intfloat/multilingual-e5-small"
 DIM = 384
 FEATURE_DIM = 4 * DIM + 1
 CHECKPOINT_VERSION = 1
-TRAINING_PLAN = "direct-answer-lightgbm-frozen-e5-question-cost-bootstrap-v4"
+TRAINING_PLAN = "direct-answer-lightgbm-frozen-e5-question-cost-bootstrap-v5"
 
 
 def load_examples(path):
@@ -107,7 +107,8 @@ def validate_resume_checkpoint(state):
     if plan == TRAINING_PLAN:
         return "same_plan_resume"
     if plan in ("direct-answer-lightgbm-frozen-e5-v1",
-                "direct-answer-lightgbm-frozen-e5-question-cost-bootstrap-v3"):
+                "direct-answer-lightgbm-frozen-e5-question-cost-bootstrap-v3",
+                "direct-answer-lightgbm-frozen-e5-question-cost-bootstrap-v4"):
         return "legacy_checkpoint_warm_start"
     raise ValueError(f"unsupported checkpoint training plan: {plan!r}")
 
@@ -194,7 +195,8 @@ def choose_cost_threshold(rows, scores, target_precision, false_abstention_cost,
     return min(options)[3] if options else None
 
 
-def build_group_cost_weights(rows, false_abstention_cost, wrong_answer_cost, positive_multiplier):
+def build_group_cost_weights(rows, false_abstention_cost, wrong_answer_cost, positive_multiplier,
+                             group_multipliers=None):
     groups = {}
     for index, row in enumerate(rows):
         group = groups.setdefault(row["case_id"], {"answerable": bool(row["answerable"]),
@@ -215,10 +217,36 @@ def build_group_cost_weights(rows, false_abstention_cost, wrong_answer_cost, pos
             raise ValueError("unanswerable question group contains positive evidence")
         if negatives:
             weights[negatives] = wrong_answer_cost / len(negatives)
+    if group_multipliers:
+        for case_id, group in groups.items():
+            multiplier = float(group_multipliers.get(case_id, 1.0))
+            if not np.isfinite(multiplier) or multiplier <= 0:
+                raise ValueError("invalid per-group training multiplier")
+            row_indices = group["positive"] + group["negative"]
+            weights[row_indices] *= multiplier
     if not np.isfinite(weights).all() or np.any(weights <= 0):
         raise ValueError("invalid group-cost training weights")
     weights /= weights.mean()
     return weights.astype(np.float32)
+
+
+def bootstrap_group_multipliers(rows, base_mass_fraction=0.10):
+    """Cap total curated-group weight relative to the base replay groups."""
+    if not 0 < base_mass_fraction <= 1:
+        raise ValueError("base mass fraction must be in (0, 1]")
+    sources = {}
+    for row in rows:
+        source = row.get("_training_source", "base")
+        sources.setdefault(row["case_id"], source)
+        if sources[row["case_id"]] != source:
+            raise ValueError("training source differs within a question group")
+    base_count = sum(source == "base" for source in sources.values())
+    bootstrap_count = sum(source == "bootstrap" for source in sources.values())
+    if not base_count or not bootstrap_count:
+        return {case_id: 1.0 for case_id in sources}
+    bootstrap_multiplier = base_mass_fraction * base_count / bootstrap_count
+    return {case_id: (bootstrap_multiplier if source == "bootstrap" else 1.0)
+            for case_id, source in sources.items()}
 
 
 def choose_diagnostic_threshold(y, scores):
@@ -345,6 +373,10 @@ def evaluate_model(rows_by_split, indices, y, scores, target_precision,
         "threshold_selection": "minimum question-level asymmetric cost subject to group precision",
         "score_diagnostics": {s: score_diagnostics(y[indices[s]], scores[s])
                               for s in ("train", "validation", "test")},
+        "group_average_precision": {
+            s: group_average_precision(rows_by_split[s], scores[s])
+            for s in ("train", "validation", "test")
+        },
         "splits": {s: evaluate(rows_by_split[s], y[indices[s]], scores[s], operating,
                                false_abstention_cost, wrong_answer_cost)
                    if operating is not None else None for s in ("train", "validation", "test")},
@@ -387,7 +419,8 @@ def main():
 
     base_rows = load_examples(args.dataset)
     base_dataset_hash = hashlib.sha256(Path(args.dataset).read_bytes()).hexdigest()
-    base_train_rows = [row for row in base_rows if row["split"] == "train"]
+    base_train_rows = [dict(row, _training_source="base")
+                       for row in base_rows if row["split"] == "train"]
     base_train_count = len(base_train_rows)
     base_eval_rows = [row for row in base_rows if row["split"] != "train"]
     previous_state = joblib.load(args.init_checkpoint) if args.init_checkpoint else None
@@ -402,7 +435,10 @@ def main():
         select_replay_rows(base_train_rows, args.seed + previous_tree_count)
         if previous_state else base_train_rows)
     rows = base_eval_rows + base_replay_rows
-    previous_replay_rows = list((previous_state or {}).get("bootstrap_replay_rows", []))
+    previous_replay_rows = [
+        dict(row, _training_source="bootstrap")
+        for row in (previous_state or {}).get("bootstrap_replay_rows", [])
+    ]
     if any(row.get("split") != "train" for row in previous_replay_rows):
         raise ValueError("checkpoint replay buffer contains non-training rows")
     rows.extend(previous_replay_rows)
@@ -418,7 +454,8 @@ def main():
         # Only rows explicitly marked approved/verified by the dataset review are admitted.
         # Pending-review rows remain in source files but are excluded from training.
         bootstrap_rows = [
-            row for row in raw_bootstrap_rows
+            dict(row, _training_source="bootstrap")
+            for row in raw_bootstrap_rows
             if row.get("review_status") in ("human-reviewed-approved", "verified")
         ]
         bootstrap_quarantined_count += len(raw_bootstrap_rows) - len(bootstrap_rows)
@@ -458,8 +495,10 @@ def main():
     train_indices = indices["train"]
     train_y = y[train_indices]
     train_rows = groups["train"]
+    group_multipliers = bootstrap_group_multipliers(train_rows, base_mass_fraction=0.10)
     sample_weights = build_group_cost_weights(
-        train_rows, args.false_abstention_cost, args.wrong_answer_cost, args.positive_weight)
+        train_rows, args.false_abstention_cost, args.wrong_answer_cost, args.positive_weight,
+        group_multipliers=group_multipliers)
 
     classifier = lgb.LGBMClassifier(
         objective="binary", metric="None", n_estimators=args.n_estimators, learning_rate=.025,
@@ -564,6 +603,9 @@ def main():
         "bootstrap_new_rows_this_run": new_bootstrap_count if accepted_candidate else 0,
         "bootstrap_replay_rows": committed_replay_buffer,
         "bootstrap_replay_fraction": 0.10,
+        "bootstrap_group_weight_fraction_of_base": 0.10,
+        "bootstrap_group_weight_multiplier": (
+            float(next((value for value in group_multipliers.values() if value != 1.0), 1.0))),
         "bootstrap_replay_rows_used_this_run": len(previous_replay_rows),
         "bootstrap_replay_rows_saved_for_next_run": len(committed_replay_buffer),
         "resume_mode": resume_mode,
@@ -604,6 +646,11 @@ def main():
             "requested_total_tree_cap": previous_tree_count + args.n_estimators,
             "tree_target_reached": total_tree_count >= previous_tree_count + args.n_estimators,
             "early_stopping_metric": "validation_group_average_precision",
+            "training_group_weighting": "bootstrap_total_group_mass_capped_at_10_percent_of_base_replay_group_mass",
+            "bootstrap_group_weight_fraction_of_base": 0.10,
+            "bootstrap_group_weight_multiplier": (
+                float(next((value for value in group_multipliers.values() if value != 1.0), 1.0))),
+            "group_average_precision": lightgbm_result["group_average_precision"],
             "previous_tree_count": previous_tree_count, "new_tree_count": added_tree_count,
             "total_tree_count": total_tree_count, "total_iteration_count": total_iteration_count,
             "resume_mode": resume_mode, "base_dataset_replayed": bool(previous_state),
