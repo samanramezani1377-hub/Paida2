@@ -88,6 +88,19 @@ def deduplicate_rows(rows):
     return unique
 
 
+MINIMUM_ADDED_TREES_ON_RESUME = 25
+
+
+def require_checkpoint_progress(previous_tree_count, total_tree_count,
+                                minimum_added_trees=MINIMUM_ADDED_TREES_ON_RESUME):
+    added = int(total_tree_count) - int(previous_tree_count)
+    if added < minimum_added_trees:
+        raise RuntimeError(
+            f"only {added} new trees were produced after resuming; refusing to save a "
+            f"checkpoint or mark bootstrap datasets as trained (minimum {minimum_added_trees})")
+    return added
+
+
 def validate_resume_checkpoint(state):
     """Validate structural compatibility, allowing the known v1 checkpoint as a warm start."""
     classifier = state.get("classifier")
@@ -442,6 +455,8 @@ def main():
     added_tree_count = total_tree_count - previous_tree_count
     if added_tree_count < 0:
         raise RuntimeError("continued LightGBM booster lost trees from its checkpoint")
+    if previous_state:
+        added_tree_count = require_checkpoint_progress(previous_tree_count, total_tree_count)
     best_iteration = int(classifier.best_iteration_ or total_iteration_count)
     if best_iteration > total_iteration_count:
         raise RuntimeError("LightGBM best_iteration exceeds the actual booster iteration count")
