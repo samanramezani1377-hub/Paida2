@@ -181,7 +181,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True)
     parser.add_argument("--seed", type=int, default=20261229)
-    parser.add_argument("--max-web-queries", type=int, default=15000)
+    parser.add_argument("--max-web-queries", type=int, default=1500)
     args = parser.parse_args()
     build(args.output, args.seed, args.max_web_queries)
 
