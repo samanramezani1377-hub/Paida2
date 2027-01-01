@@ -150,7 +150,7 @@ def build(output_path, seed, max_web_queries):
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8") as handle:
         for row in web_rows:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\\n")
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     manifest = {
         "seed": seed,
