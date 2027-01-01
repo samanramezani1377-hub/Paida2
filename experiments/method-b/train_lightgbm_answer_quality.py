@@ -313,12 +313,12 @@ def candidate_improves_baseline(baseline_score, candidate_score, min_delta=1e-12
 
 
 def committed_bootstrap_history(previous_state, candidate_accepted, trained_hashes, next_replay_rows):
-    """Only mark new bootstrap data as consumed when its candidate model is accepted."""
-    if candidate_accepted:
-        return list(trained_hashes), list(next_replay_rows)
+    """Persist dataset fingerprints, never source-derived query/document text."""
+    del next_replay_rows
     previous_state = previous_state or {}
-    return (list(previous_state.get("bootstrap_dataset_hashes", [])),
-            list(previous_state.get("bootstrap_replay_rows", [])))
+    hashes = (list(trained_hashes) if candidate_accepted else
+              list(previous_state.get("bootstrap_dataset_hashes", [])))
+    return hashes, []
 
 
 def score_diagnostics(y, scores):
@@ -613,7 +613,7 @@ def main():
         "dataset_sha256": dataset_hash, "bootstrap_dataset_hashes": committed_bootstrap_hashes,
         "bootstrap_new_rows_this_run": new_bootstrap_count if accepted_candidate else 0,
         "bootstrap_replay_rows": committed_replay_buffer,
-        "bootstrap_replay_fraction": 1.0,
+        "bootstrap_replay_fraction": 0.0,
         "bootstrap_group_weight_fraction_of_base": 0.10,
         "bootstrap_group_weight_multiplier": (
             float(next((value for value in group_multipliers.values() if value != 1.0), 1.0))),
