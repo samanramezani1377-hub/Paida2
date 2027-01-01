@@ -8,6 +8,11 @@ on:
         required: true
         default: true
         type: boolean
+      checkpoint_run_id:
+        description: "Exact successful LightGBM run whose checkpoint must be restored (default is the known 600-tree baseline)"
+        required: true
+        default: "53033594784"
+        type: string
       comparison_run_id:
         description: "Direct Answer Quality run ID with an SGD checkpoint; 0 disables SGD comparison"
         required: true
@@ -95,41 +100,38 @@ jobs:
             --name paida2-answer-quality-checkpoint --dir "$RUNNER_TEMP/sgd-reference"
           test -s "$RUNNER_TEMP/sgd-reference/method-b-checkpoint.joblib"
           echo "COMPARISON_CHECKPOINT=$RUNNER_TEMP/sgd-reference/method-b-checkpoint.joblib" >> "$GITHUB_ENV"
-      - name: Restore latest persistent LightGBM checkpoint
-        if: ${{ inputs.resume_from_checkpoint }}
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/lightgbm-checkpoint
-          key: paida2-direct-answer-lightgbm-checkpoint-v3-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            paida2-direct-answer-lightgbm-checkpoint-v3-
-      - name: Restore latest checkpoint artifact if cache is unavailable
+      - name: Restore the explicitly selected LightGBM checkpoint
         if: ${{ inputs.resume_from_checkpoint }}
         env:
           GH_TOKEN: ${{ github.token }}
+          CHECKPOINT_RUN_ID: ${{ inputs.checkpoint_run_id }}
         run: |
           set -euo pipefail
-          checkpoint="$RUNNER_TEMP/lightgbm-checkpoint/lightgbm-answer-quality-checkpoint.joblib"
-          if [[ ! -s "$checkpoint" ]]; then
-            mkdir -p "$RUNNER_TEMP/lightgbm-checkpoint"
-            latest_artifact=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select((.name == "paida2-direct-answer-lightgbm-checkpoint-v3" or .name == "paida2-direct-answer-lightgbm-checkpoint") and (.expired | not)) | [.created_at, .workflow_run.id, .name] | @tsv' | sort -r | head -n1)
-            if [[ -n "$latest_artifact" ]]; then
-              read -r created_at latest_run artifact_name <<< "$latest_artifact"
-              echo "Restoring $artifact_name from run $latest_run ($created_at)"
-              gh run download "$latest_run" --repo "$GITHUB_REPOSITORY" --name "$artifact_name" --dir "$RUNNER_TEMP/lightgbm-checkpoint"
-            fi
-          fi
-          if [[ -s "$checkpoint" ]]; then
-            echo "INIT_CHECKPOINT=$checkpoint" >> "$GITHUB_ENV"
-          fi
-      - name: Require a checkpoint when resume is enabled
-        if: ${{ inputs.resume_from_checkpoint }}
-        run: |
-          set -euo pipefail
-          test -s "$RUNNER_TEMP/lightgbm-checkpoint/lightgbm-answer-quality-checkpoint.joblib" || {
-            echo "Resume was requested but no persistent LightGBM checkpoint was restored; refusing to train from scratch." >&2
-            exit 1
+          run_meta=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CHECKPOINT_RUN_ID")
+          [[ "$(jq -r '.path' <<<"$run_meta")" == ".github/workflows/direct-answer-lightgbm-training.yml" ]] || {
+            echo "Selected checkpoint run is not Direct Answer LightGBM Training." >&2; exit 1;
           }
+          [[ "$(jq -r '.conclusion' <<<"$run_meta")" == "success" ]] || {
+            echo "Selected checkpoint run did not finish successfully." >&2; exit 1;
+          }
+          mkdir -p "$RUNNER_TEMP/lightgbm-checkpoint"
+          restored=false
+          for artifact_name in paida2-direct-answer-lightgbm-checkpoint paida2-direct-answer-lightgbm-checkpoint-v3; do
+            if gh run download "$CHECKPOINT_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+              --name "$artifact_name" --dir "$RUNNER_TEMP/lightgbm-checkpoint"; then
+              restored=true
+              echo "Restored checkpoint artifact '$artifact_name' from exact run $CHECKPOINT_RUN_ID"
+              break
+            fi
+          done
+          [[ "$restored" == "true" ]] || {
+            echo "The selected run does not contain a recognized LightGBM checkpoint artifact." >&2; exit 1;
+          }
+          checkpoint="$RUNNER_TEMP/lightgbm-checkpoint/lightgbm-answer-quality-checkpoint.joblib"
+          test -s "$checkpoint" || {
+            echo "The selected checkpoint artifact does not contain the expected checkpoint file." >&2; exit 1;
+          }
+          echo "INIT_CHECKPOINT=$checkpoint" >> "$GITHUB_ENV"
       - name: Build the same deterministic multi-document Direct Answer dataset
         env:
           SEED: ${{ inputs.seed }}
@@ -218,18 +220,6 @@ jobs:
           fi
           python experiments/method-b/train_lightgbm_answer_quality.py "${args[@]}" \
             2>&1 | tee report/console.log
-      - name: Stage persistent checkpoint for next run
-        if: ${{ always() && hashFiles('artifacts/lightgbm-answer-quality-checkpoint.joblib') != '' }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/lightgbm-checkpoint"
-          cp artifacts/lightgbm-answer-quality-checkpoint.joblib "$RUNNER_TEMP/lightgbm-checkpoint/lightgbm-answer-quality-checkpoint.joblib"
-      - name: Save persistent checkpoint
-        if: ${{ always() && hashFiles('artifacts/lightgbm-answer-quality-checkpoint.joblib') != '' }}
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/lightgbm-checkpoint
-          key: paida2-direct-answer-lightgbm-checkpoint-v3-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Upload LightGBM checkpoint
         if: ${{ always() && hashFiles('artifacts/lightgbm-answer-quality-checkpoint.joblib') != '' }}
         uses: actions/upload-artifact@v4
