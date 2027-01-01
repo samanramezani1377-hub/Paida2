@@ -16,7 +16,7 @@ MODEL = "intfloat/multilingual-e5-small"
 DIM = 384
 FEATURE_DIM = 4 * DIM + 1
 CHECKPOINT_VERSION = 1
-TRAINING_PLAN = "direct-answer-lightgbm-frozen-e5-question-cost-bootstrap-v5"
+TRAINING_PLAN = "direct-answer-lightgbm-frozen-e5-question-cost-bootstrap-v6"
 
 
 def load_examples(path):
@@ -48,8 +48,8 @@ def select_unseen_bootstrap_rows(rows, bootstrap_rows, bootstrap_hash, trained_h
     hashes.append(bootstrap_hash)
     return rows + bootstrap_rows, hashes, len(bootstrap_rows)
 
-def select_replay_rows(rows, seed, fraction=0.10):
-    """Select a deterministic, group-complete rehearsal sample from newly trained bootstrap rows."""
+def select_replay_rows(rows, seed, fraction=1.0):
+    """Select a deterministic, group-complete rehearsal sample; default to full history replay."""
     if not 0 < fraction <= 1:
         raise ValueError("replay fraction must be in (0, 1]")
     grouped = {}
@@ -108,7 +108,8 @@ def validate_resume_checkpoint(state):
         return "same_plan_resume"
     if plan in ("direct-answer-lightgbm-frozen-e5-v1",
                 "direct-answer-lightgbm-frozen-e5-question-cost-bootstrap-v3",
-                "direct-answer-lightgbm-frozen-e5-question-cost-bootstrap-v4"):
+                "direct-answer-lightgbm-frozen-e5-question-cost-bootstrap-v4",
+                "direct-answer-lightgbm-frozen-e5-question-cost-bootstrap-v5"):
         return "legacy_checkpoint_warm_start"
     raise ValueError(f"unsupported checkpoint training plan: {plan!r}")
 
@@ -436,10 +437,11 @@ def main():
         raise ValueError("base dataset hash differs from the checkpoint; refusing an unsafe continuation")
     previous_tree_count = (
         int(previous_state["classifier"].booster_.num_trees()) if previous_state else 0)
-    # The checkpoint already contains the full base training history. Rehearse only
-    # a deterministic 10% group-complete slice on continuation, rotating by tree count.
+    # Rehearse the complete immutable base training set on every continuation.
+    # A 10% replay slice made the bootstrap cap effectively ~1% of the full base
+    # training mass and could let the new fit drift away from the original objective.
     base_replay_rows = (
-        select_replay_rows(base_train_rows, args.seed + previous_tree_count)
+        select_replay_rows(base_train_rows, args.seed + previous_tree_count, fraction=1.0)
         if previous_state else base_train_rows)
     rows = base_eval_rows + base_replay_rows
     previous_replay_rows = [
@@ -463,7 +465,7 @@ def main():
         bootstrap_rows = [
             dict(row, _training_source="bootstrap")
             for row in raw_bootstrap_rows
-            if row.get("review_status") in ("human-reviewed-approved", "verified")
+            if row.get("review_status") in ("human-reviewed-approved", "verified", "source-human-labelled")
         ]
         bootstrap_quarantined_count += len(raw_bootstrap_rows) - len(bootstrap_rows)
         bootstrap_approved_count += len(bootstrap_rows)
@@ -535,7 +537,7 @@ def main():
         eval_set=[(x[indices["validation"]], y[indices["validation"]])],
         eval_sample_weight=[validation_weights],
         eval_metric=make_group_average_precision_metric(groups["validation"]),
-        callbacks=[lgb.early_stopping(100, first_metric_only=True, verbose=False), lgb.log_evaluation(50)],
+        callbacks=[lgb.early_stopping(200, first_metric_only=True, verbose=False), lgb.log_evaluation(50)],
         **fit_kwargs)
 
     candidate_tree_count = int(classifier.booster_.num_trees())
@@ -602,7 +604,7 @@ def main():
         "feature_dimension": FEATURE_DIM, "classifier": selected_classifier,
         "best_iteration": best_iteration, "seed": args.seed, "training_plan": TRAINING_PLAN,
         "early_stopping_metric": "validation_group_average_precision",
-        "early_stopping_rounds": 100,
+        "early_stopping_rounds": 200,
         "training_objective": "question-level asymmetric answer/abstention cost with a group-precision floor",
         "false_abstention_cost": args.false_abstention_cost,
         "wrong_answer_cost": args.wrong_answer_cost,
@@ -611,7 +613,7 @@ def main():
         "dataset_sha256": dataset_hash, "bootstrap_dataset_hashes": committed_bootstrap_hashes,
         "bootstrap_new_rows_this_run": new_bootstrap_count if accepted_candidate else 0,
         "bootstrap_replay_rows": committed_replay_buffer,
-        "bootstrap_replay_fraction": 0.10,
+        "bootstrap_replay_fraction": 1.0,
         "bootstrap_group_weight_fraction_of_base": 0.10,
         "bootstrap_group_weight_multiplier": (
             float(next((value for value in group_multipliers.values() if value != 1.0), 1.0))),
@@ -701,7 +703,7 @@ def main():
         f"- Candidate validation group AP: {candidate_group_ap}",
         f"- Candidate accepted: {accepted_candidate}",
         f"- Trees: previous={previous_tree_count}, added={added_tree_count}, total={total_tree_count}, requested cap={previous_tree_count + args.n_estimators}",
-        "- Early-stopping metric: validation group average precision (100-round patience)",
+        "- Early-stopping metric: validation group average precision (200-round patience)",
         f"- Resume mode: {resume_mode}",
         f"- Bootstrap: attempted new rows={new_bootstrap_count}, committed new rows={new_bootstrap_count if accepted_candidate else 0}, replay rows used={len(previous_replay_rows)}, saved for next run={len(committed_replay_buffer)}",
         f"- Question-level costs: false abstention={args.false_abstention_cost}, wrong answer={args.wrong_answer_cost}",
