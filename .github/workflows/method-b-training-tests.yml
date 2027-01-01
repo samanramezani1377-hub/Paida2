@@ -1,0 +1,46 @@
+name: Method B Training Tests
+on:
+  push:
+    paths:
+      - "experiments/method-b/**"
+      - ".github/workflows/method-b-training-tests.yml"
+  pull_request:
+    paths:
+      - "experiments/method-b/**"
+      - ".github/workflows/method-b-training-tests.yml"
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: experiments/method-b/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r experiments/method-b/requirements.txt
+      - name: Compile Method B modules
+        run: |
+          python -m py_compile \
+            experiments/method-b/prepare_answer_quality_data.py \
+            experiments/method-b/train_lightgbm_answer_quality.py \
+            experiments/method-b/test_lightgbm_answer_quality.py \
+            experiments/method-b/prepare_external_answer_quality_data.py \
+            experiments/method-b/test_prepare_external_answer_quality_data.py \
+            experiments/method-b/direct_answer_proxy.py
+      - name: Run Method B unit tests
+        working-directory: experiments/method-b
+        run: |
+          python -m unittest -v \
+            test_lightgbm_answer_quality \
+            test_answer_quality \
+            test_prepare_answer_quality_data \
+            test_prepare_external_answer_quality_data
