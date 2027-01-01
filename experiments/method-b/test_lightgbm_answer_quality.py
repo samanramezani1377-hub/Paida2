@@ -101,6 +101,15 @@ class LightGBMAnswerQualityTests(unittest.TestCase):
         }
         self.assertEqual(t.validate_resume_checkpoint(state), "same_plan_resume")
 
+    def test_validation_average_precision_metric_uses_ranking_and_maximizes(self):
+        name, value, higher_is_better = t.validation_average_precision_metric(
+            np.asarray([0, 1, 0, 1]), np.asarray([0.1, 0.9, 0.8, 0.2]))
+        self.assertEqual(name, "validation_average_precision")
+        self.assertAlmostEqual(value, 0.5)
+        self.assertTrue(higher_is_better)
+        with self.assertRaisesRegex(ValueError, "invalid validation"):
+            t.validation_average_precision_metric(np.asarray([0, 1]), np.asarray([0.2]))
+
     def test_feature_layout_is_frozen_e5_pair_features(self):
         q = np.ones(384, dtype=np.float32)
         p = np.full(384, 2.0, dtype=np.float32)
