@@ -101,6 +101,13 @@ class LightGBMAnswerQualityTests(unittest.TestCase):
         }
         self.assertEqual(t.validate_resume_checkpoint(state), "same_plan_resume")
 
+    def test_resume_refuses_to_save_checkpoint_after_near_zero_tree_progress(self):
+        self.assertEqual(t.require_checkpoint_progress(600, 625), 25)
+        with self.assertRaisesRegex(RuntimeError, "refusing to save a checkpoint"):
+            t.require_checkpoint_progress(600, 601)
+        with self.assertRaisesRegex(RuntimeError, "refusing to save a checkpoint"):
+            t.require_checkpoint_progress(600, 624)
+
     def test_validation_average_precision_metric_uses_ranking_and_maximizes(self):
         name, value, higher_is_better = t.validation_average_precision_metric(
             np.asarray([0, 1, 0, 1]), np.asarray([0.1, 0.9, 0.8, 0.2]))
