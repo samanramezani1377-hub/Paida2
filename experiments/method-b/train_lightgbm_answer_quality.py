@@ -410,7 +410,7 @@ def main():
     parser.add_argument("--target-precision", type=float, default=.90)
     parser.add_argument("--positive-weight", type=float, default=2.0,
                         help="additional multiplier for positive evidence within each question group")
-    parser.add_argument("--false-abstention-cost", type=float, default=4.0)
+    parser.add_argument("--false-abstention-cost", type=float, default=6.0)
     parser.add_argument("--wrong-answer-cost", type=float, default=10.0)
     parser.add_argument("--n-estimators", type=int, default=600)
     parser.add_argument("--comparison-checkpoint", default="")
