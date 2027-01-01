@@ -52,10 +52,7 @@ jobs:
       - name: Prepare fixed-input candidate pools (no Vespa or index artifact)
         run: |
           set -euo pipefail
-          python3 tools/prepare_direct_answer_candidates.py \\
-            --input queries/direct-answer.jsonl \\
-            --output queries/direct-answer-fixed.jsonl \\
-            --max-pages 20
+          python3 tools/prepare_direct_answer_candidates.py --input queries/direct-answer.jsonl --output queries/direct-answer-fixed.jsonl --max-pages 20
 
       - name: Cache Python packages
         uses: actions/cache@v4
