@@ -265,12 +265,16 @@ class WorkflowSafetyContractTests(unittest.TestCase):
 
         path = ROOT / "queries/direct-answer.jsonl"
         cases = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-        self.assertEqual(len(cases), 100)
+        self.assertEqual(len(cases), 200)
         self.assertEqual(len({case["id"] for case in cases}), 100)
-        self.assertEqual(sum(case["answerable"] for case in cases), 80)
-        self.assertEqual(sum(not case["answerable"] for case in cases), 20)
+        self.assertEqual(sum(case["answerable"] for case in cases), 160)
+        self.assertEqual(sum(not case["answerable"] for case in cases), 40)
         self.assertGreaterEqual(len({case["category"] for case in cases}), 8)
         self.assertTrue(all(case["pages"] for case in cases))
+        page_urls = [page["url"] for case in cases for page in case["pages"]]
+        self.assertEqual(len(page_urls), 200)
+        self.assertEqual(len(set(page_urls)), 200)
+        self.assertEqual(len({case["query"] for case in cases}), 200)
         self.assertTrue(all(case["accepted_answers"] or case["expected_facts"] for case in cases if case["answerable"]))
 
     def test_method_b_training_is_manual_and_independent(self):
