@@ -82,7 +82,7 @@ class LightGBMAnswerQualityTests(unittest.TestCase):
             "embedding_dimension": t.DIM, "feature_dimension": t.FEATURE_DIM,
             "classifier": model, "training_plan": "direct-answer-lightgbm-frozen-e5-v1",
         }
-        self.assertEqual(t.validate_resume_checkpoint(state), "legacy_v1_warm_start")
+        self.assertEqual(t.validate_resume_checkpoint(state), "legacy_checkpoint_warm_start")
         state["feature_dimension"] = 384
         with self.assertRaisesRegex(ValueError, "structural/model compatibility"):
             t.validate_resume_checkpoint(state)
@@ -101,12 +101,27 @@ class LightGBMAnswerQualityTests(unittest.TestCase):
         }
         self.assertEqual(t.validate_resume_checkpoint(state), "same_plan_resume")
 
-    def test_resume_refuses_to_save_checkpoint_after_near_zero_tree_progress(self):
-        self.assertEqual(t.require_checkpoint_progress(600, 625), 25)
-        with self.assertRaisesRegex(RuntimeError, "refusing to save a checkpoint"):
-            t.require_checkpoint_progress(600, 601)
-        with self.assertRaisesRegex(RuntimeError, "refusing to save a checkpoint"):
-            t.require_checkpoint_progress(600, 624)
+    def test_group_average_precision_scores_one_max_candidate_per_question(self):
+        rows = [
+            self.row("q1", 1, True), self.row("q1", 0, True),
+            self.row("q2", 1, True), self.row("q2", 0, True),
+            self.row("q3", 0, False), self.row("q3", 0, False),
+            self.row("q4", 0, False),
+        ]
+        scores = np.asarray([.1, .95, .8, .2, .4, .3, .1])
+        # q1 is ranked first by its maximum candidate score, then q2.
+        self.assertAlmostEqual(t.group_average_precision(rows, scores), 1.0)
+
+    def test_group_average_precision_rejects_inconsistent_group_labels(self):
+        rows = [self.row("q1", 1, True), self.row("q1", 0, False)]
+        with self.assertRaisesRegex(ValueError, "answerability label differs"):
+            t.group_average_precision(rows, np.asarray([.8, .2]))
+
+    def test_resumed_candidate_must_beat_baseline_group_ap(self):
+        self.assertTrue(t.candidate_improves_baseline(None, .2))
+        self.assertTrue(t.candidate_improves_baseline(.2, .2001))
+        self.assertFalse(t.candidate_improves_baseline(.2, .2))
+        self.assertFalse(t.candidate_improves_baseline(.2, .1999))
 
     def test_validation_average_precision_metric_uses_ranking_and_maximizes(self):
         name, value, higher_is_better = t.validation_average_precision_metric(
