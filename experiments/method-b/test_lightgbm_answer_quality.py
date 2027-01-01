@@ -123,6 +123,41 @@ class LightGBMAnswerQualityTests(unittest.TestCase):
         self.assertFalse(t.candidate_improves_baseline(.2, .2))
         self.assertFalse(t.candidate_improves_baseline(.2, .1999))
 
+    def test_non_improving_candidate_does_not_consume_bootstrap_history(self):
+        previous = {
+            "bootstrap_dataset_hashes": ["old-hash"],
+            "bootstrap_replay_rows": [self.row("old-replay", 1, True)],
+        }
+        hashes, replay = t.committed_bootstrap_history(
+            previous, False, ["old-hash", "new-hash"],
+            [self.row("old-replay", 1, True), self.row("new-replay", 0, False)])
+        self.assertEqual(hashes, ["old-hash"])
+        self.assertEqual(replay, previous["bootstrap_replay_rows"])
+
+    def test_improved_candidate_commits_new_bootstrap_history(self):
+        previous = {"bootstrap_dataset_hashes": ["old-hash"],
+                    "bootstrap_replay_rows": [self.row("old-replay", 1, True)]}
+        new_replay = [self.row("new-replay", 0, False)]
+        hashes, replay = t.committed_bootstrap_history(
+            previous, True, ["old-hash", "new-hash"], new_replay)
+        self.assertEqual(hashes, ["old-hash", "new-hash"])
+        self.assertEqual(replay, new_replay)
+
+    def test_v3_checkpoint_is_accepted_as_legacy_warm_start(self):
+        rng = np.random.default_rng(37)
+        x = rng.normal(size=(40, 1537)).astype(np.float32)
+        y = np.asarray([0, 1] * 20)
+        model = lgb.LGBMClassifier(n_estimators=3, objective="binary",
+                                   num_leaves=3, verbosity=-1, n_jobs=1).fit(x, y)
+        state = {
+            "version": t.CHECKPOINT_VERSION, "family": "lightgbm_direct_answer",
+            "classifier_type": "lightgbm", "model": t.MODEL,
+            "embedding_dimension": t.DIM, "feature_dimension": t.FEATURE_DIM,
+            "classifier": model,
+            "training_plan": "direct-answer-lightgbm-frozen-e5-question-cost-bootstrap-v3",
+        }
+        self.assertEqual(t.validate_resume_checkpoint(state), "legacy_checkpoint_warm_start")
+
     def test_validation_average_precision_metric_uses_ranking_and_maximizes(self):
         name, value, higher_is_better = t.validation_average_precision_metric(
             np.asarray([0, 1, 0, 1]), np.asarray([0.1, 0.9, 0.8, 0.2]))
