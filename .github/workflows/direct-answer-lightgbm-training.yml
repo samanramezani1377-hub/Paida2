@@ -71,6 +71,8 @@ jobs:
             experiments/method-b/prepare_answer_quality_data.py \
             experiments/method-b/train_lightgbm_answer_quality.py \
             experiments/method-b/test_lightgbm_answer_quality.py \
+            experiments/method-b/prepare_external_answer_quality_data.py \
+            experiments/method-b/test_prepare_external_answer_quality_data.py \
             experiments/method-b/direct_answer_proxy.py
           cd experiments/method-b
           python -m unittest -v test_lightgbm_answer_quality test_answer_quality test_prepare_answer_quality_data test_prepare_external_answer_quality_data
