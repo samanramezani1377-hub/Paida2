@@ -260,13 +260,13 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn('"kalm-nano-r2"', comparison)
         self.assertNotIn('"method-b"', comparison)
 
-    def test_direct_answer_dataset_has_one_hundred_diverse_cases(self):
+    def test_direct_answer_dataset_has_two_hundred_unique_cases_and_documents(self):
         import json
 
         path = ROOT / "queries/direct-answer.jsonl"
         cases = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
         self.assertEqual(len(cases), 200)
-        self.assertEqual(len({case["id"] for case in cases}), 100)
+        self.assertEqual(len({case["id"] for case in cases}), 200)
         self.assertEqual(sum(case["answerable"] for case in cases), 160)
         self.assertEqual(sum(not case["answerable"] for case in cases), 40)
         self.assertGreaterEqual(len({case["category"] for case in cases}), 8)
