@@ -1,5 +1,5 @@
 //! Evidence-backed, extractive answers from original Paida2 page text.
-//! Vespa keeps the primary page ranking; E5 only scores answer-sized evidence.
+//! Vespa keeps primary retrieval ranking; E5 or an evaluation reranker scores evidence.
 
 use crate::process::persian::query_terms;
 use serde::Serialize;
@@ -141,7 +141,7 @@ pub fn should_try_answer(query: &str) -> bool {
     (explicit || fact) && (2..=MAX_QUERY_TERMS).contains(&count)
 }
 
-/// Return unique answer-sized fragments for one batched E5 request.
+/// Return unique answer-sized fragments for one batched semantic-scoring request.
 pub fn answer_candidate_texts(query: &str, pages: &[AnswerPage]) -> Vec<String> {
     let q = meaningful_query_terms(query);
     let mut seen = HashSet::new();
@@ -179,8 +179,8 @@ pub fn extract_direct_answer(query: &str, pages: &[AnswerPage]) -> Option<Direct
     extract_direct_answer_scored(query, pages, &HashMap::new())
 }
 
-/// Extract only source text. Semantic scores are cosine similarities returned by
-/// the existing multilingual-e5-small service, keyed by the exact candidate text.
+/// Extract only source text. Semantic scores are E5 cosine similarities or
+/// KaLM P(yes) adapter scores, keyed by the exact candidate text.
 pub fn extract_direct_answer_scored(
     query: &str,
     pages: &[AnswerPage],

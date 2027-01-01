@@ -37,7 +37,7 @@ def main():
         baseline_meta = reports["baseline-e5"]["metadata"]
         kalm_meta = reports["kalm-nano-r2"]["metadata"]
         comparable = all(
-            baseline_meta.get(key) == method_meta.get(key)
+            baseline_meta.get(key) == kalm_meta.get(key)
             for key in ("snapshot_id", "evaluation_scope", "mode", "dataset_sha256")
         )
         comparison["comparable"] = comparable

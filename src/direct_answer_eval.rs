@@ -1,4 +1,4 @@
-//! Manual Direct Answer evaluation. Fixed evidence uses E5 directly; end-to-end uses Vespa and E5.
+//! Manual Direct Answer evaluation. E5 is the baseline; the alternate track can use a KaLM reranker adapter.
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::Path, sync::Arc, time::Instant};
