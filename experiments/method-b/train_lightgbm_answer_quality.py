@@ -238,7 +238,7 @@ def validation_average_precision_metric(y_true, y_pred):
     if labels.ndim != 1 or scores.shape != labels.shape or not np.isfinite(scores).all():
         raise ValueError("invalid validation labels or prediction scores")
     value = float(average_precision_score(labels, scores)) if np.any(labels == 1) else 0.0
-    return "validation_average_precision", value, True
+    return "validation_group_average_precision", value, True
 
 
 def group_average_precision(rows, scores):
@@ -545,7 +545,7 @@ def main():
         "classifier_type": "lightgbm", "model": MODEL, "embedding_dimension": DIM,
         "feature_dimension": FEATURE_DIM, "classifier": selected_classifier,
         "best_iteration": best_iteration, "seed": args.seed, "training_plan": TRAINING_PLAN,
-        "early_stopping_metric": "validation_average_precision",
+        "early_stopping_metric": "validation_group_average_precision",
         "early_stopping_rounds": 100,
         "training_objective": "question-level asymmetric answer/abstention cost with a group-precision floor",
         "false_abstention_cost": args.false_abstention_cost,
@@ -595,7 +595,7 @@ def main():
             "candidate_new_tree_count": candidate_tree_count - previous_tree_count,
             "requested_total_tree_cap": previous_tree_count + args.n_estimators,
             "tree_target_reached": total_tree_count >= previous_tree_count + args.n_estimators,
-            "early_stopping_metric": "validation_average_precision",
+            "early_stopping_metric": "validation_group_average_precision",
             "previous_tree_count": previous_tree_count, "new_tree_count": added_tree_count,
             "total_tree_count": total_tree_count, "total_iteration_count": total_iteration_count,
             "resume_mode": resume_mode, "base_dataset_replayed": bool(previous_state),
@@ -635,7 +635,7 @@ def main():
         f"- Candidate validation group AP: {candidate_group_ap}",
         f"- Candidate accepted: {accepted_candidate}",
         f"- Trees: previous={previous_tree_count}, added={added_tree_count}, total={total_tree_count}, requested cap={previous_tree_count + args.n_estimators}",
-        "- Early-stopping metric: validation average precision (100-round patience)",
+        "- Early-stopping metric: validation group average precision (100-round patience)",
         f"- Resume mode: {resume_mode}",
         f"- Bootstrap: new rows={new_bootstrap_count}, replay rows used={len(previous_replay_rows)}, saved for next run={len(next_replay_buffer)}",
         f"- Question-level costs: false abstention={args.false_abstention_cost}, wrong answer={args.wrong_answer_cost}",
