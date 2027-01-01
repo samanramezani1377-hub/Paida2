@@ -217,7 +217,8 @@ jobs:
       - name: Validate KaLM reranker proxy and comparison helper syntax
         run: |
           set -euo pipefail
-          python3 -m py_compile tools/kalm_reranker_proxy.py experiments/method-b/shared_embedding_cache.py tools/compare_direct_answer_reports.py
+          python3 -m py_compile tools/kalm_reranker_proxy.py experiments/method-b/shared_embedding_cache.py tools/compare_direct_answer_reports.py tools/prepare_direct_answer_candidates.py
+          python3 -m unittest tools.test_direct_answer_candidates
           python3 -m unittest tools.test_kalm_reranker_proxy
           python3 -m unittest tools.test_workflow_contract
 
@@ -265,6 +266,9 @@ jobs:
               unset PAIDA_RERANKER_THRESHOLD
             fi
 
+            if [[ "$EVALUATION_MODE" == "fixed" ]]; then dataset="queries/direct-answer-fixed.jsonl"; else dataset="queries/direct-answer.jsonl"; fi
+            DATASET_SHA256=$(sha256sum "$dataset" | cut -c1-64)
+
             target/release/paida direct-answer-eval \
               --dataset "$dataset" \
               --mode "$EVALUATION_MODE" \
@@ -274,8 +278,6 @@ jobs:
               --output "$output_dir/direct-answer-console.json" \
               > "$output_dir/evaluator-stdout.log" 2>&1
 
-            if [[ "$EVALUATION_MODE" == "fixed" ]]; then dataset="queries/direct-answer-fixed.jsonl"; else dataset="queries/direct-answer.jsonl"; fi
-            DATASET_SHA256=$(sha256sum "$dataset" | cut -c1-64)
             python3 - "$output_dir/direct-answer-console.json" "$output_dir/direct-answer-metrics.json" \
               "$SNAPSHOT_ID" "$EVALUATION_SCOPE" "$EVALUATION_MODE" "$model" "$DATASET_SHA256" <<'PY'
           import json,sys
