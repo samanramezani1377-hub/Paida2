@@ -16,7 +16,7 @@ MODEL = "intfloat/multilingual-e5-small"
 DIM = 384
 FEATURE_DIM = 4 * DIM + 1
 CHECKPOINT_VERSION = 1
-TRAINING_PLAN = "direct-answer-lightgbm-frozen-e5-question-cost-bootstrap-v3"
+TRAINING_PLAN = "direct-answer-lightgbm-frozen-e5-question-cost-bootstrap-v4"
 
 
 def load_examples(path):
@@ -119,8 +119,9 @@ def validate_resume_checkpoint(state):
     plan = state.get("training_plan")
     if plan == TRAINING_PLAN:
         return "same_plan_resume"
-    if plan == "direct-answer-lightgbm-frozen-e5-v1":
-        return "legacy_v1_warm_start"
+    if plan in ("direct-answer-lightgbm-frozen-e5-v1",
+                "direct-answer-lightgbm-frozen-e5-question-cost-bootstrap-v3"):
+        return "legacy_checkpoint_warm_start"
     raise ValueError(f"unsupported checkpoint training plan: {plan!r}")
 
 
@@ -251,6 +252,41 @@ def validation_average_precision_metric(y_true, y_pred):
         raise ValueError("invalid validation labels or prediction scores")
     value = float(average_precision_score(labels, scores)) if np.any(labels == 1) else 0.0
     return "validation_average_precision", value, True
+
+
+def group_average_precision(rows, scores):
+    """Average precision after reducing candidate scores to one max score per question."""
+    scores = np.asarray(scores, dtype=np.float64)
+    if scores.ndim != 1 or len(scores) != len(rows) or not np.isfinite(scores).all():
+        raise ValueError("invalid group-AP rows or prediction scores")
+    group_scores = {}
+    group_labels = {}
+    for row, score in zip(rows, scores):
+        case_id = row["case_id"]
+        answerable = bool(row["answerable"])
+        if case_id in group_labels and group_labels[case_id] != answerable:
+            raise ValueError("answerability label differs within a question group")
+        group_labels[case_id] = answerable
+        group_scores[case_id] = max(group_scores.get(case_id, -np.inf), float(score))
+    labels = np.asarray([int(group_labels[key]) for key in group_scores], dtype=np.int64)
+    values = np.asarray([group_scores[key] for key in group_scores], dtype=np.float64)
+    return float(average_precision_score(labels, values)) if np.any(labels == 1) else 0.0
+
+
+def make_group_average_precision_metric(validation_rows):
+    """LightGBM metric aligned with the product decision unit: one result per question."""
+    def metric(y_true, y_pred):
+        del y_true
+        return "validation_group_average_precision", group_average_precision(
+            validation_rows, np.asarray(y_pred, dtype=np.float64)), True
+    return metric
+
+
+def candidate_improves_baseline(baseline_score, candidate_score, min_delta=1e-12):
+    """Reject resumed boosters that do not strictly improve held-out group ranking."""
+    if baseline_score is None:
+        return True
+    return float(candidate_score) > float(baseline_score) + float(min_delta)
 
 
 def score_diagnostics(y, scores):
@@ -438,29 +474,51 @@ def main():
     validation_weights = build_group_cost_weights(
         groups["validation"], args.false_abstention_cost,
         args.wrong_answer_cost, args.positive_weight)
+    previous_classifier = previous_state["classifier"] if previous_state else None
+    baseline_group_ap = None
+    if previous_classifier is not None:
+        baseline_validation_scores = previous_classifier.predict_proba(
+            x[indices["validation"]])[:, 1]
+        baseline_group_ap = group_average_precision(
+            groups["validation"], baseline_validation_scores)
+
     if previous_state:
-        fit_kwargs = {"init_model": previous_state["classifier"].booster_}
+        fit_kwargs = {"init_model": previous_classifier.booster_}
     else:
         fit_kwargs = {}
     classifier.fit(
         x[train_indices], train_y, sample_weight=sample_weights,
         eval_set=[(x[indices["validation"]], y[indices["validation"]])],
         eval_sample_weight=[validation_weights],
-        eval_metric=validation_average_precision_metric,
+        eval_metric=make_group_average_precision_metric(groups["validation"]),
         callbacks=[lgb.early_stopping(100, first_metric_only=True, verbose=False), lgb.log_evaluation(50)],
         **fit_kwargs)
 
-    total_tree_count = int(classifier.booster_.num_trees())
-    total_iteration_count = int(classifier.booster_.current_iteration())
-    added_tree_count = total_tree_count - previous_tree_count
+    candidate_tree_count = int(classifier.booster_.num_trees())
+    candidate_iteration_count = int(classifier.booster_.current_iteration())
+    candidate_best_iteration = int(classifier.best_iteration_ or candidate_iteration_count)
+    if candidate_best_iteration > candidate_iteration_count:
+        raise RuntimeError("LightGBM best_iteration exceeds the actual booster iteration count")
+    candidate_validation_scores = classifier.predict_proba(
+        x[indices["validation"]], num_iteration=candidate_best_iteration)[:, 1]
+    candidate_group_ap = group_average_precision(
+        groups["validation"], candidate_validation_scores)
+    accepted_candidate = candidate_improves_baseline(baseline_group_ap, candidate_group_ap)
+
+    # A non-improving attempt must not consume bootstrap hashes or replace the
+    # checkpoint. Keep the prior classifier and rehearsal buffer intact.
+    selected_classifier = classifier if accepted_candidate else previous_classifier
+    if selected_classifier is None:
+        raise RuntimeError("fresh training did not produce a classifier")
+    total_tree_count = int(selected_classifier.booster_.num_trees())
+    total_iteration_count = int(selected_classifier.booster_.current_iteration())
+    added_tree_count = total_tree_count - previous_tree_count if accepted_candidate else 0
     if added_tree_count < 0:
         raise RuntimeError("continued LightGBM booster lost trees from its checkpoint")
-    if previous_state:
-        added_tree_count = require_checkpoint_progress(previous_tree_count, total_tree_count)
-    best_iteration = int(classifier.best_iteration_ or total_iteration_count)
-    if best_iteration > total_iteration_count:
-        raise RuntimeError("LightGBM best_iteration exceeds the actual booster iteration count")
-    model_scores = {s: classifier.predict_proba(x[indices[s]], num_iteration=best_iteration)[:, 1]
+    best_iteration = (candidate_best_iteration if accepted_candidate else
+                      int((previous_state or {}).get("best_iteration") or previous_tree_count or total_iteration_count))
+    model_scores = {s: selected_classifier.predict_proba(
+                        x[indices[s]], num_iteration=best_iteration)[:, 1]
                     for s in ("train", "validation", "test")}
     lightgbm_result = evaluate_model(
         groups, indices, y, model_scores, args.target_precision,
@@ -490,10 +548,15 @@ def main():
         }
 
     ready = lightgbm_result["deployment_ready"]
+    committed_bootstrap_hashes = (trained_bootstrap_hashes if accepted_candidate else
+                                  list((previous_state or {}).get("bootstrap_dataset_hashes", [])))
+    committed_replay_buffer = (next_replay_buffer if accepted_candidate else previous_replay_rows)
+    run_status = ("no_improvement" if previous_state and not accepted_candidate else
+                  ("complete" if ready else "calibration_failed"))
     state = {
         "version": CHECKPOINT_VERSION, "family": "lightgbm_direct_answer",
         "classifier_type": "lightgbm", "model": MODEL, "embedding_dimension": DIM,
-        "feature_dimension": FEATURE_DIM, "classifier": classifier,
+        "feature_dimension": FEATURE_DIM, "classifier": selected_classifier,
         "best_iteration": best_iteration, "seed": args.seed, "training_plan": TRAINING_PLAN,
         "early_stopping_metric": "validation_average_precision",
         "early_stopping_rounds": 100,
@@ -502,15 +565,19 @@ def main():
         "wrong_answer_cost": args.wrong_answer_cost,
         "positive_weight": args.positive_weight,
         "target_group_precision": args.target_precision,
-        "dataset_sha256": dataset_hash, "bootstrap_dataset_hashes": trained_bootstrap_hashes,
-        "bootstrap_new_rows_this_run": new_bootstrap_count,
-        "bootstrap_replay_rows": next_replay_buffer,
+        "dataset_sha256": dataset_hash, "bootstrap_dataset_hashes": committed_bootstrap_hashes,
+        "bootstrap_new_rows_this_run": new_bootstrap_count if accepted_candidate else 0,
+        "bootstrap_replay_rows": committed_replay_buffer,
         "bootstrap_replay_fraction": 0.10,
         "bootstrap_replay_rows_used_this_run": len(previous_replay_rows),
         "bootstrap_replay_rows_saved_for_next_run": len(next_replay_buffer),
         "resume_mode": resume_mode,
         "previous_tree_count": previous_tree_count,
         "new_tree_count": added_tree_count,
+        "candidate_new_tree_count": candidate_tree_count - previous_tree_count,
+        "candidate_group_average_precision": candidate_group_ap,
+        "baseline_group_average_precision": baseline_group_ap,
+        "candidate_accepted": accepted_candidate,
         "total_tree_count": total_tree_count,
         "total_iteration_count": total_iteration_count,
         "base_dataset_replayed": bool(previous_state),
@@ -524,16 +591,21 @@ def main():
         "continued_from_checkpoint": bool(previous_state),
         "deployment_threshold": lightgbm_result["threshold"],
         "phase": "complete" if ready else "calibration_failed",
-        "status": "complete" if ready else "calibration_failed", "fitted": True,
+        "status": run_status, "fitted": True,
     }
     atomic_dump(state, args.checkpoint_out)
 
     report = {
         "metadata": {
             "status": state["status"], "deployment_ready": ready, "model": MODEL,
+            "candidate_accepted": accepted_candidate,
+            "baseline_validation_group_ap": baseline_group_ap,
+            "candidate_validation_group_ap": candidate_group_ap,
             "classifier_family": "LightGBM", "embedding_model_frozen": True,
             "embedding_dimension": DIM, "feature_dimension": FEATURE_DIM,
             "best_iteration": best_iteration, "requested_additional_estimators": args.n_estimators,
+            "candidate_best_iteration": candidate_best_iteration,
+            "candidate_new_tree_count": candidate_tree_count - previous_tree_count,
             "requested_total_tree_cap": previous_tree_count + args.n_estimators,
             "tree_target_reached": total_tree_count >= previous_tree_count + args.n_estimators,
             "early_stopping_metric": "validation_average_precision",
@@ -572,6 +644,9 @@ def main():
         "# Direct Answer LightGBM comparison", "",
         f"- Deployment ready: {ready}", f"- Frozen embedding model: {MODEL}",
         f"- Best iteration: {best_iteration}",
+        f"- Baseline validation group AP: {baseline_group_ap if baseline_group_ap is not None else 'n/a'}",
+        f"- Candidate validation group AP: {candidate_group_ap}",
+        f"- Candidate accepted: {accepted_candidate}",
         f"- Trees: previous={previous_tree_count}, added={added_tree_count}, total={total_tree_count}, requested cap={previous_tree_count + args.n_estimators}",
         "- Early-stopping metric: validation average precision (100-round patience)",
         f"- Resume mode: {resume_mode}",
