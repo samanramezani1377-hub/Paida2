@@ -216,6 +216,44 @@ class LightGBMAnswerQualityTests(unittest.TestCase):
         self.assertAlmostEqual(float(weights[:2].sum() / weights[2:4].sum()), .4)
         self.assertAlmostEqual(float(weights[2:4].sum() / weights[4:].sum()), 1.0)
 
+    def test_bootstrap_groups_are_capped_by_question_cost_mass(self):
+        rows = []
+        for i in range(10):
+            rows.extend([
+                dict(self.row(f"base-{i}", 1, True), _training_source="base"),
+                dict(self.row(f"base-{i}", 0, True), _training_source="base"),
+            ])
+        for i in range(20):
+            rows.extend([
+                dict(self.row(f"boot-{i}", 1, True), _training_source="bootstrap"),
+                dict(self.row(f"boot-{i}", 0, True), _training_source="bootstrap"),
+            ])
+        multipliers = t.bootstrap_group_multipliers(
+            rows, false_abstention_cost=4.0, wrong_answer_cost=10.0,
+            positive_multiplier=2.0, base_mass_fraction=0.10)
+        base_mass = sum(14.0 for key in multipliers if key.startswith("base-"))
+        bootstrap_mass = sum(14.0 * multipliers[key] for key in multipliers
+                             if key.startswith("boot-"))
+        self.assertAlmostEqual(bootstrap_mass / base_mass, 0.10)
+
+    def test_group_average_precision_report_includes_all_splits(self):
+        rows_by_split = {
+            "train": [self.row("tr1", 1, True), self.row("tr2", 0, False)],
+            "validation": [self.row("va1", 1, True), self.row("va2", 0, False, "validation")],
+            "test": [self.row("te1", 1, True), self.row("te2", 0, False, "test")],
+        }
+        indices = {key: np.asarray([i], dtype=np.int64) for key in rows_by_split}
+        labels = np.asarray([1, 0, 1, 0, 1, 0])
+        scores = {
+            "train": np.asarray([.9, .1]),
+            "validation": np.asarray([.8, .2]),
+            "test": np.asarray([.7, .3]),
+        }
+        result = t.evaluate_model(rows_by_split, indices, labels, scores, .5, 4.0, 10.0)
+        self.assertEqual(set(result["group_average_precision"]), {"train", "validation", "test"})
+        self.assertEqual(result["group_average_precision"], {
+            "train": 1.0, "validation": 1.0, "test": 1.0})
+
     def test_group_metrics_distinguish_wrong_answers_from_abstentions(self):
         rows = [self.row("q1", 1, True), self.row("q1", 0, True),
                 self.row("q2", 0, False), self.row("q3", 0, False)]
