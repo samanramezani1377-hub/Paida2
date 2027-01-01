@@ -230,21 +230,28 @@ def build_group_cost_weights(rows, false_abstention_cost, wrong_answer_cost, pos
     return weights.astype(np.float32)
 
 
-def bootstrap_group_multipliers(rows, base_mass_fraction=0.10):
+def bootstrap_group_multipliers(rows, false_abstention_cost, wrong_answer_cost,
+                                positive_multiplier, base_mass_fraction=0.10):
     """Cap total curated-group weight relative to the base replay groups."""
     if not 0 < base_mass_fraction <= 1:
         raise ValueError("base mass fraction must be in (0, 1]")
     sources = {}
+    answerability = {}
     for row in rows:
         source = row.get("_training_source", "base")
-        sources.setdefault(row["case_id"], source)
-        if sources[row["case_id"]] != source:
-            raise ValueError("training source differs within a question group")
-    base_count = sum(source == "base" for source in sources.values())
-    bootstrap_count = sum(source == "bootstrap" for source in sources.values())
-    if not base_count or not bootstrap_count:
+        case_id = row["case_id"]
+        sources.setdefault(case_id, source)
+        answerability.setdefault(case_id, bool(row["answerable"]))
+        if sources[case_id] != source or answerability[case_id] != bool(row["answerable"]):
+            raise ValueError("training source/answerability differs within a question group")
+    def group_mass(case_id):
+        return (false_abstention_cost * positive_multiplier if answerability[case_id] else 0.0) + wrong_answer_cost
+    base_mass = sum(group_mass(case_id) for case_id, source in sources.items() if source == "base")
+    bootstrap_mass = sum(group_mass(case_id) for case_id, source in sources.items()
+                         if source == "bootstrap")
+    if not base_mass or not bootstrap_mass:
         return {case_id: 1.0 for case_id in sources}
-    bootstrap_multiplier = base_mass_fraction * base_count / bootstrap_count
+    bootstrap_multiplier = base_mass_fraction * base_mass / bootstrap_mass
     return {case_id: (bootstrap_multiplier if source == "bootstrap" else 1.0)
             for case_id, source in sources.items()}
 
@@ -495,7 +502,9 @@ def main():
     train_indices = indices["train"]
     train_y = y[train_indices]
     train_rows = groups["train"]
-    group_multipliers = bootstrap_group_multipliers(train_rows, base_mass_fraction=0.10)
+    group_multipliers = bootstrap_group_multipliers(
+        train_rows, args.false_abstention_cost, args.wrong_answer_cost,
+        args.positive_weight, base_mass_fraction=0.10)
     sample_weights = build_group_cost_weights(
         train_rows, args.false_abstention_cost, args.wrong_answer_cost, args.positive_weight,
         group_multipliers=group_multipliers)
