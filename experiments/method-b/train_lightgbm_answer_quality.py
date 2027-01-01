@@ -232,13 +232,13 @@ def choose_diagnostic_threshold(y, scores):
 
 
 def validation_average_precision_metric(y_true, y_pred):
-    """Use validation ranking quality, not majority-dominated binary log loss, for early stopping."""
+    """Candidate-level AP diagnostic retained for compatibility and focused tests."""
     labels = np.asarray(y_true, dtype=np.int64)
     scores = np.asarray(y_pred, dtype=np.float64)
     if labels.ndim != 1 or scores.shape != labels.shape or not np.isfinite(scores).all():
         raise ValueError("invalid validation labels or prediction scores")
     value = float(average_precision_score(labels, scores)) if np.any(labels == 1) else 0.0
-    return "validation_group_average_precision", value, True
+    return "validation_average_precision", value, True
 
 
 def group_average_precision(rows, scores):
