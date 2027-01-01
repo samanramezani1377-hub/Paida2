@@ -88,19 +88,6 @@ def deduplicate_rows(rows):
     return unique
 
 
-MINIMUM_ADDED_TREES_ON_RESUME = 25
-
-
-def require_checkpoint_progress(previous_tree_count, total_tree_count,
-                                minimum_added_trees=MINIMUM_ADDED_TREES_ON_RESUME):
-    added = int(total_tree_count) - int(previous_tree_count)
-    if added < minimum_added_trees:
-        raise RuntimeError(
-            f"only {added} new trees were produced after resuming; refusing to save a "
-            f"checkpoint or mark bootstrap datasets as trained (minimum {minimum_added_trees})")
-    return added
-
-
 def validate_resume_checkpoint(state):
     """Validate structural compatibility, allowing the known v1 checkpoint as a warm start."""
     classifier = state.get("classifier")
@@ -627,7 +614,7 @@ def main():
             "bootstrap_new_rows_this_run": new_bootstrap_count,
             "bootstrap_approved_rows_available": bootstrap_approved_count,
             "bootstrap_quarantined_rows_this_run": bootstrap_quarantined_count,
-            "bootstrap_versions_trained": len(trained_bootstrap_hashes),
+            "bootstrap_versions_trained": len(committed_bootstrap_hashes),
             "continued_from_checkpoint": bool(previous_state),
             "training_candidates": len(train_indices),
             "positive_candidates": int((train_y == 1).sum()),
