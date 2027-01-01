@@ -110,6 +110,18 @@ class LightGBMAnswerQualityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid validation"):
             t.validation_average_precision_metric(np.asarray([0, 1]), np.asarray([0.2]))
 
+    def test_continuation_adds_requested_rounds_to_restored_booster(self):
+        rng = np.random.default_rng(31)
+        x = rng.normal(size=(80, 12))
+        y = np.asarray([0, 1] * 40)
+        previous = lgb.LGBMClassifier(n_estimators=3, objective="binary",
+                                      num_leaves=3, verbosity=-1, n_jobs=1).fit(x, y)
+        continued = lgb.LGBMClassifier(n_estimators=4, objective="binary", metric="None",
+                                       num_leaves=3, verbosity=-1, n_jobs=1)
+        continued.fit(x, y, init_model=previous.booster_)
+        self.assertEqual(previous.booster_.num_trees(), 3)
+        self.assertEqual(continued.booster_.num_trees(), 7)
+
     def test_feature_layout_is_frozen_e5_pair_features(self):
         q = np.ones(384, dtype=np.float32)
         p = np.full(384, 2.0, dtype=np.float32)
