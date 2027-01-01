@@ -221,6 +221,7 @@ class WorkflowSafetyContractTests(unittest.TestCase):
         self.assertIn("Prepare fixed-input candidate pools (no Vespa or index artifact)", workflow)
         self.assertIn("tools/prepare_direct_answer_candidates.py", workflow)
         self.assertIn('--max-pages 20', workflow)
+        self.assertIn('python3 tools/prepare_direct_answer_candidates.py --input queries/direct-answer.jsonl --output queries/direct-answer-fixed.jsonl --max-pages 20', workflow)
         self.assertIn('dataset="queries/direct-answer-fixed.jsonl"', workflow)
         self.assertIn('if: inputs.mode != \'fixed\'', workflow)
         self.assertIn('if: inputs.mode != \'fixed\'', workflow)
