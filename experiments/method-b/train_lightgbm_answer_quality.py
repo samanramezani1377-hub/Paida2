@@ -230,6 +230,16 @@ def choose_diagnostic_threshold(y, scores):
     return max(options)[2] if options else None
 
 
+def validation_average_precision_metric(y_true, y_pred):
+    """Use validation ranking quality, not majority-dominated binary log loss, for early stopping."""
+    labels = np.asarray(y_true, dtype=np.int64)
+    scores = np.asarray(y_pred, dtype=np.float64)
+    if labels.ndim != 1 or scores.shape != labels.shape or not np.isfinite(scores).all():
+        raise ValueError("invalid validation labels or prediction scores")
+    value = float(average_precision_score(labels, scores)) if np.any(labels == 1) else 0.0
+    return "validation_average_precision", value, True
+
+
 def score_diagnostics(y, scores):
     positive, negative = scores[y == 1], scores[y == 0]
 
@@ -407,7 +417,7 @@ def main():
         train_rows, args.false_abstention_cost, args.wrong_answer_cost, args.positive_weight)
 
     classifier = lgb.LGBMClassifier(
-        objective="binary", n_estimators=args.n_estimators, learning_rate=.025,
+        objective="binary", metric="None", n_estimators=args.n_estimators, learning_rate=.025,
         num_leaves=15, max_depth=5, min_child_samples=35,
         subsample=.85, subsample_freq=1, colsample_bytree=.75,
         reg_alpha=1.0, reg_lambda=5.0, max_bin=127, n_jobs=2,
@@ -423,8 +433,8 @@ def main():
         x[train_indices], train_y, sample_weight=sample_weights,
         eval_set=[(x[indices["validation"]], y[indices["validation"]])],
         eval_sample_weight=[validation_weights],
-        eval_metric="binary_logloss",
-        callbacks=[lgb.early_stopping(50, verbose=False), lgb.log_evaluation(50)],
+        eval_metric=validation_average_precision_metric,
+        callbacks=[lgb.early_stopping(50, first_metric_only=True, verbose=False), lgb.log_evaluation(50)],
         **fit_kwargs)
 
     total_tree_count = int(classifier.booster_.num_trees())
@@ -470,6 +480,7 @@ def main():
         "classifier_type": "lightgbm", "model": MODEL, "embedding_dimension": DIM,
         "feature_dimension": FEATURE_DIM, "classifier": classifier,
         "best_iteration": best_iteration, "seed": args.seed, "training_plan": TRAINING_PLAN,
+        "early_stopping_metric": "validation_average_precision",
         "training_objective": "question-level asymmetric answer/abstention cost with a group-precision floor",
         "false_abstention_cost": args.false_abstention_cost,
         "wrong_answer_cost": args.wrong_answer_cost,
@@ -507,6 +518,9 @@ def main():
             "classifier_family": "LightGBM", "embedding_model_frozen": True,
             "embedding_dimension": DIM, "feature_dimension": FEATURE_DIM,
             "best_iteration": best_iteration, "requested_additional_estimators": args.n_estimators,
+            "requested_total_tree_cap": previous_tree_count + args.n_estimators,
+            "tree_target_reached": total_tree_count >= previous_tree_count + args.n_estimators,
+            "early_stopping_metric": "validation_average_precision",
             "previous_tree_count": previous_tree_count, "new_tree_count": added_tree_count,
             "total_tree_count": total_tree_count, "total_iteration_count": total_iteration_count,
             "resume_mode": resume_mode, "base_dataset_replayed": bool(previous_state),
@@ -542,7 +556,8 @@ def main():
         "# Direct Answer LightGBM comparison", "",
         f"- Deployment ready: {ready}", f"- Frozen embedding model: {MODEL}",
         f"- Best iteration: {best_iteration}",
-        f"- Trees: previous={previous_tree_count}, added={added_tree_count}, total={total_tree_count}",
+        f"- Trees: previous={previous_tree_count}, added={added_tree_count}, total={total_tree_count}, requested cap={previous_tree_count + args.n_estimators}",
+        "- Early-stopping metric: validation average precision",
         f"- Resume mode: {resume_mode}",
         f"- Bootstrap: new rows={new_bootstrap_count}, replay rows used={len(previous_replay_rows)}, saved for next run={len(next_replay_buffer)}",
         f"- Question-level costs: false abstention={args.false_abstention_cost}, wrong answer={args.wrong_answer_cost}",
