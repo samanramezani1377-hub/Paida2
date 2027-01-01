@@ -26,6 +26,13 @@ jobs:
       PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
     steps:
       - uses: actions/checkout@v4
+      - name: Free runner disk space
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker image prune --all --force
+          df -h /
       - name: Set the indexing time budget
         run: echo "PAIDA_BUILD_DEADLINE=$(( $(date +%s) + 290 * 60 ))" >> "$GITHUB_ENV"
       - name: Automatically select the newest valid source dataset
@@ -241,6 +248,13 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 90
+      # The bundle is uploaded; drop local copies before downloading it again.
+      - name: Release disk space before bundle verification
+        run: |
+          set -euo pipefail
+          sudo rm -rf "$RUNNER_TEMP/paida2-main-index/vespa-var"
+          rm -f "$RUNNER_TEMP/snapshot/vespa-index.tar.zst" "$RUNNER_TEMP/snapshot/source-dataset.dump"
+          df -h /
       - name: Download and independently verify the published bundle
         uses: actions/download-artifact@v4
         with:

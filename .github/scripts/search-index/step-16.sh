@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+bash "$GITHUB_WORKSPACE/tools/settle_vespa.sh" "$RUNNER_TEMP/paida2-main-index/vespa-var"
 docker stop --time 180 paida2-main-vespa
 snapshot="$RUNNER_TEMP/snapshot"
 test -s "$snapshot/paida2-judge-snapshot.dump"

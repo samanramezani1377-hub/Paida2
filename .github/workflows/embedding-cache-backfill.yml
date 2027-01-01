@@ -17,6 +17,13 @@ jobs:
       PGPASSWORD: paida_snapshot_temp_only
     steps:
       - uses: actions/checkout@v4
+      - name: Free runner disk space
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker image prune --all --force
+          df -h /
       - name: Automatically select the newest valid source dataset
         id: database
         env:
