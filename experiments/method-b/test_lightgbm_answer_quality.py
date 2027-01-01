@@ -70,6 +70,29 @@ class LightGBMAnswerQualityTests(unittest.TestCase):
         self.assertEqual(len([g for g in selected_groups if g.startswith("False-")]), 2)
         self.assertTrue(all(len(group) == 2 for group in selected_groups.values()))
 
+    def test_default_replay_uses_the_complete_group_history(self):
+        rows = []
+        for i in range(7):
+            rows.extend([self.row(f"base-{i}", 1, True),
+                         self.row(f"base-{i}", 0, True)])
+        replay = t.select_replay_rows(rows, seed=41)
+        self.assertEqual(replay, rows)
+
+    def test_v5_checkpoint_is_accepted_as_legacy_warm_start(self):
+        rng = np.random.default_rng(39)
+        x = rng.normal(size=(40, 1537)).astype(np.float32)
+        y = np.asarray([0, 1] * 20)
+        model = lgb.LGBMClassifier(n_estimators=3, objective="binary",
+                                   num_leaves=3, verbosity=-1, n_jobs=1).fit(x, y)
+        state = {
+            "version": t.CHECKPOINT_VERSION, "family": "lightgbm_direct_answer",
+            "classifier_type": "lightgbm", "model": t.MODEL,
+            "embedding_dimension": t.DIM, "feature_dimension": t.FEATURE_DIM,
+            "classifier": model,
+            "training_plan": "direct-answer-lightgbm-frozen-e5-question-cost-bootstrap-v5",
+        }
+        self.assertEqual(t.validate_resume_checkpoint(state), "legacy_checkpoint_warm_start")
+
     def test_legacy_v1_checkpoint_is_only_accepted_as_structural_warm_start(self):
         rng = np.random.default_rng(23)
         x = rng.normal(size=(40, 1537)).astype(np.float32)
