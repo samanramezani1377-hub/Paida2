@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Evaluate both tracks, fixed evidence only, or full end-to-end search"
+        description: "Fixed candidate-pool comparison (no Vespa), both fixed + end-to-end, or end-to-end only"
         required: true
-        default: both
+        default: fixed
         type: choice
         options:
           - both
@@ -48,6 +48,14 @@ jobs:
           echo "HF_HOME=$HF_HOME" >> "$GITHUB_ENV"
           echo "SNAPSHOT_STORE=$RUNNER_TEMP/paida2-direct-answer" >> "$GITHUB_ENV"
           df -h /
+
+      - name: Prepare fixed-input candidate pools (no Vespa or index artifact)
+        run: |
+          set -euo pipefail
+          python3 tools/prepare_direct_answer_candidates.py \\
+            --input queries/direct-answer.jsonl \\
+            --output queries/direct-answer-fixed.jsonl \\
+            --max-pages 20
 
       - name: Cache Python packages
         uses: actions/cache@v4
@@ -258,7 +266,7 @@ jobs:
             fi
 
             target/release/paida direct-answer-eval \
-              --dataset queries/direct-answer.jsonl \
+              --dataset "$dataset" \
               --mode "$EVALUATION_MODE" \
               --vespa-url "$PAIDA_VESPA_URL" \
               --embedding-url "$embedding_url" \
@@ -266,7 +274,8 @@ jobs:
               --output "$output_dir/direct-answer-console.json" \
               > "$output_dir/evaluator-stdout.log" 2>&1
 
-            DATASET_SHA256=$(sha256sum queries/direct-answer.jsonl | cut -c1-64)
+            if [[ "$EVALUATION_MODE" == "fixed" ]]; then dataset="queries/direct-answer-fixed.jsonl"; else dataset="queries/direct-answer.jsonl"; fi
+            DATASET_SHA256=$(sha256sum "$dataset" | cut -c1-64)
             python3 - "$output_dir/direct-answer-console.json" "$output_dir/direct-answer-metrics.json" \
               "$SNAPSHOT_ID" "$EVALUATION_SCOPE" "$EVALUATION_MODE" "$model" "$DATASET_SHA256" <<'PY'
           import json,sys
