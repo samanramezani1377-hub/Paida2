@@ -434,7 +434,7 @@ def main():
         eval_set=[(x[indices["validation"]], y[indices["validation"]])],
         eval_sample_weight=[validation_weights],
         eval_metric=validation_average_precision_metric,
-        callbacks=[lgb.early_stopping(50, first_metric_only=True, verbose=False), lgb.log_evaluation(50)],
+        callbacks=[lgb.early_stopping(100, first_metric_only=True, verbose=False), lgb.log_evaluation(50)],
         **fit_kwargs)
 
     total_tree_count = int(classifier.booster_.num_trees())
@@ -481,6 +481,7 @@ def main():
         "feature_dimension": FEATURE_DIM, "classifier": classifier,
         "best_iteration": best_iteration, "seed": args.seed, "training_plan": TRAINING_PLAN,
         "early_stopping_metric": "validation_average_precision",
+        "early_stopping_rounds": 100,
         "training_objective": "question-level asymmetric answer/abstention cost with a group-precision floor",
         "false_abstention_cost": args.false_abstention_cost,
         "wrong_answer_cost": args.wrong_answer_cost,
