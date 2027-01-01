@@ -9,9 +9,9 @@ on:
         default: true
         type: boolean
       checkpoint_run_id:
-        description: "Exact successful LightGBM run whose checkpoint must be restored (default is the known 600-tree baseline)"
+        description: "Exact successful LightGBM run whose checkpoint must be restored (default is the latest accepted 635-tree checkpoint)"
         required: true
-        default: "53033594784"
+        default: "53066204138"
         type: string
       comparison_run_id:
         description: "Direct Answer Quality run ID with an SGD checkpoint; 0 disables SGD comparison"
@@ -120,7 +120,7 @@ jobs:
           }
           mkdir -p "$RUNNER_TEMP/lightgbm-checkpoint"
           restored=false
-          for artifact_name in paida2-direct-answer-lightgbm-checkpoint-v4 paida2-direct-answer-lightgbm-checkpoint-v3 paida2-direct-answer-lightgbm-checkpoint; do
+          for artifact_name in paida2-direct-answer-lightgbm-checkpoint-v5 paida2-direct-answer-lightgbm-checkpoint-v4 paida2-direct-answer-lightgbm-checkpoint-v3 paida2-direct-answer-lightgbm-checkpoint; do
             if gh run download "$CHECKPOINT_RUN_ID" --repo "$GITHUB_REPOSITORY" \
               --name "$artifact_name" --dir "$RUNNER_TEMP/lightgbm-checkpoint"; then
               restored=true
@@ -228,7 +228,7 @@ jobs:
         if: ${{ always() && hashFiles('artifacts/lightgbm-answer-quality-checkpoint.joblib') != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: paida2-direct-answer-lightgbm-checkpoint-v4
+          name: paida2-direct-answer-lightgbm-checkpoint-v5
           path: artifacts/lightgbm-answer-quality-checkpoint.joblib
           if-no-files-found: error
           retention-days: 90
