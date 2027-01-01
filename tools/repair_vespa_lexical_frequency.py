@@ -56,7 +56,7 @@ def update_document(vespa_url: str, document_id: str, fields: dict) -> None:
             # Document v1: PUT is a partial update; POST would put a whole document.
             response = session().put(endpoint, json=payload, timeout=120)
             if response.status_code in (429, 500, 502, 503, 504, 507):
-                last_error = RuntimeError(f"transient Vespa HTTP {response.status_code}: {response.text[:300]}")
+                last_error = RuntimeError(f"transient Vespa HTTP {response.status_code}: {response.text[:2000]}")
                 time.sleep(min(2 ** attempt, 20))
                 continue
             if response.status_code >= 400:

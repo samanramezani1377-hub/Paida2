@@ -25,6 +25,13 @@ jobs:
       PAIDA_VESPA_URL: http://127.0.0.1:8080
     steps:
       - uses: actions/checkout@v4
+      - name: Free runner disk space
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker image prune --all --force
+          df -h /
       - name: Select the latest immutable Paida2 source dataset
         id: database
         env:
@@ -118,11 +125,16 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m py_compile tools/repair_vespa_lexical_frequency.py
+          df -h /
+          ( while sleep 60; do date -u +%T; df -h /; done ) &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true' EXIT
           python3 tools/repair_vespa_lexical_frequency.py \
             --database-url "$PAIDA_DATABASE_URL" \
             --vespa-url "$PAIDA_VESPA_URL" \
             --state-file "$RUNNER_TEMP/index-state.json" \
-            --batch-size 256 --workers 24
+            --batch-size 256 --workers 24 2>&1 | tee "$RUNNER_TEMP/lexical-repair.log"
+          df -h /
       - name: Stop Vespa and package the repaired resumable checkpoint
         run: |
           set -euo pipefail
@@ -154,6 +166,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/lexical-repair-diagnostics"
           docker logs --timestamps paida2-main-vespa > "$RUNNER_TEMP/lexical-repair-diagnostics/vespa.log" 2>&1 || true
+          df -h / > "$RUNNER_TEMP/lexical-repair-diagnostics/disk.txt" || true
+          cp "$RUNNER_TEMP/lexical-repair.log" "$RUNNER_TEMP/lexical-repair-diagnostics/" 2>/dev/null || true
+          # Annotations are readable through the API without downloading logs.
+          disk=$(df -h / | tail -n 1 | tr '%' 'p')
+          error=$(grep -E 'Error|Lexical repair' "$RUNNER_TEMP/lexical-repair.log" 2>/dev/null | tail -n 3 | tr '\n%' ' p' | cut -c1-3500 || true)
+          echo "::error title=Lexical repair diagnostics::disk: $disk | $error"
           cp "$RUNNER_TEMP/index-state.json" "$RUNNER_TEMP/lexical-repair-diagnostics/" 2>/dev/null || true
       - name: Upload failure diagnostics
         if: failure()
