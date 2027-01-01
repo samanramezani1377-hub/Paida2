@@ -276,6 +276,15 @@ def candidate_improves_baseline(baseline_score, candidate_score, min_delta=1e-12
     return float(candidate_score) > float(baseline_score) + float(min_delta)
 
 
+def committed_bootstrap_history(previous_state, candidate_accepted, trained_hashes, next_replay_rows):
+    """Only mark new bootstrap data as consumed when its candidate model is accepted."""
+    if candidate_accepted:
+        return list(trained_hashes), list(next_replay_rows)
+    previous_state = previous_state or {}
+    return (list(previous_state.get("bootstrap_dataset_hashes", [])),
+            list(previous_state.get("bootstrap_replay_rows", [])))
+
+
 def score_diagnostics(y, scores):
     positive, negative = scores[y == 1], scores[y == 0]
 
@@ -535,9 +544,8 @@ def main():
         }
 
     ready = lightgbm_result["deployment_ready"]
-    committed_bootstrap_hashes = (trained_bootstrap_hashes if accepted_candidate else
-                                  list((previous_state or {}).get("bootstrap_dataset_hashes", [])))
-    committed_replay_buffer = (next_replay_buffer if accepted_candidate else previous_replay_rows)
+    committed_bootstrap_hashes, committed_replay_buffer = committed_bootstrap_history(
+        previous_state, accepted_candidate, trained_bootstrap_hashes, next_replay_buffer)
     run_status = ("no_improvement" if previous_state and not accepted_candidate else
                   ("complete" if ready else "calibration_failed"))
     state = {
@@ -557,7 +565,7 @@ def main():
         "bootstrap_replay_rows": committed_replay_buffer,
         "bootstrap_replay_fraction": 0.10,
         "bootstrap_replay_rows_used_this_run": len(previous_replay_rows),
-        "bootstrap_replay_rows_saved_for_next_run": len(next_replay_buffer),
+        "bootstrap_replay_rows_saved_for_next_run": len(committed_replay_buffer),
         "resume_mode": resume_mode,
         "previous_tree_count": previous_tree_count,
         "new_tree_count": added_tree_count,
