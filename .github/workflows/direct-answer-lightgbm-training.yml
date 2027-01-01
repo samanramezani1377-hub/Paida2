@@ -16,7 +16,7 @@ on:
       comparison_run_id:
         description: "Direct Answer Quality run ID with an SGD checkpoint; 0 disables SGD comparison"
         required: true
-        default: "52874615000"
+        default: "0"
         type: string
       seed:
         description: "Dataset seed; keep 20261229 to reproduce the previous dataset"
