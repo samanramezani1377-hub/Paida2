@@ -242,7 +242,8 @@ class LightGBMAnswerQualityTests(unittest.TestCase):
             "validation": [self.row("va1", 1, True), self.row("va2", 0, False, "validation")],
             "test": [self.row("te1", 1, True), self.row("te2", 0, False, "test")],
         }
-        indices = {key: np.asarray([i], dtype=np.int64) for key in rows_by_split}
+        indices = {"train": np.asarray([0, 1]), "validation": np.asarray([2, 3]),
+                   "test": np.asarray([4, 5])}
         labels = np.asarray([1, 0, 1, 0, 1, 0])
         scores = {
             "train": np.asarray([.9, .1]),
