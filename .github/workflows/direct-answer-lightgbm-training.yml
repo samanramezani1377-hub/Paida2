@@ -36,7 +36,7 @@ on:
         type: choice
         options: ["1.0", "1.5", "2.0", "3.0"]
       n_estimators:
-        description: "Maximum additional rounds on top of the restored checkpoint; early stopping uses validation average precision and may stop earlier"
+        description: "Maximum additional rounds on top of the restored checkpoint; early stopping uses question-level group average precision and may stop earlier"
         required: true
         default: "600"
         type: choice
@@ -120,7 +120,7 @@ jobs:
           }
           mkdir -p "$RUNNER_TEMP/lightgbm-checkpoint"
           restored=false
-          for artifact_name in paida2-direct-answer-lightgbm-checkpoint paida2-direct-answer-lightgbm-checkpoint-v3; do
+          for artifact_name in paida2-direct-answer-lightgbm-checkpoint-v4 paida2-direct-answer-lightgbm-checkpoint-v3 paida2-direct-answer-lightgbm-checkpoint; do
             if gh run download "$CHECKPOINT_RUN_ID" --repo "$GITHUB_REPOSITORY" \
               --name "$artifact_name" --dir "$RUNNER_TEMP/lightgbm-checkpoint"; then
               restored=true
@@ -228,7 +228,7 @@ jobs:
         if: ${{ always() && hashFiles('artifacts/lightgbm-answer-quality-checkpoint.joblib') != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: paida2-direct-answer-lightgbm-checkpoint-v3
+          name: paida2-direct-answer-lightgbm-checkpoint-v4
           path: artifacts/lightgbm-answer-quality-checkpoint.joblib
           if-no-files-found: error
           retention-days: 90
