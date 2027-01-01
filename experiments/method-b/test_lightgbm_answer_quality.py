@@ -105,7 +105,7 @@ class LightGBMAnswerQualityTests(unittest.TestCase):
         name, value, higher_is_better = t.validation_average_precision_metric(
             np.asarray([0, 1, 0, 1]), np.asarray([0.1, 0.9, 0.8, 0.2]))
         self.assertEqual(name, "validation_average_precision")
-        self.assertAlmostEqual(value, 0.5)
+        self.assertAlmostEqual(value, 5.0 / 6.0)
         self.assertTrue(higher_is_better)
         with self.assertRaisesRegex(ValueError, "invalid validation"):
             t.validation_average_precision_metric(np.asarray([0, 1]), np.asarray([0.2]))
