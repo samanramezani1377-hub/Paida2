@@ -27,7 +27,8 @@ class PersianWebRetrievalDataTests(unittest.TestCase):
         self.assertEqual({row["label"] for row in rows}, {0, 1})
         self.assertTrue(all(row["answerable"] for row in rows))
         self.assertTrue(all(row["split"] == "train" for row in rows))
-        self.assertTrue(all(row["review_status"] == "human-reviewed-approved" for row in rows))
+        self.assertTrue(all(row["review_status"] == "source-human-labelled" for row in rows))
+        self.assertTrue(all(row["review_method"] == "published_dataset_qrels" for row in rows))
         self.assertEqual(stats["answerable_groups"], 1)
         self.assertEqual(len({row["case_id"] for row in rows}), 1)
 
