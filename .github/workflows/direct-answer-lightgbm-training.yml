@@ -77,12 +77,16 @@ jobs:
       - name: Validate inputs
         env:
           COMPARISON_RUN_ID: ${{ inputs.comparison_run_id }}
+          CHECKPOINT_RUN_ID: ${{ inputs.checkpoint_run_id }}
           SEED: ${{ inputs.seed }}
         run: |
           set -euo pipefail
           [[ "$SEED" =~ ^[0-9]+$ ]] || { echo "seed must be a non-negative integer" >&2; exit 1; }
           [[ "$COMPARISON_RUN_ID" == "0" || "$COMPARISON_RUN_ID" =~ ^[0-9]+$ ]] || {
             echo "comparison_run_id must be 0 or a numeric run ID" >&2; exit 1;
+          }
+          [[ "$CHECKPOINT_RUN_ID" =~ ^[0-9]+$ ]] || {
+            echo "checkpoint_run_id must be a numeric LightGBM run ID" >&2; exit 1;
           }
       - name: Restore optional SGD comparison checkpoint
         if: ${{ inputs.comparison_run_id != '0' }}
