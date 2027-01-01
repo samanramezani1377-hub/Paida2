@@ -108,8 +108,8 @@ def convert_web_records(query_records, corpus_records, qrel_records, seed, max_q
                 "label": label, "answerable": True, "split": "train",
                 "dataset": WEB_REPO, "source_doc_id": did,
                 "candidate_kind": "human_relevant_document" if label else "human_labelled_hard_negative",
-                "candidate_index": index, "review_status": "human-reviewed-approved",
-                "review_method": "source_dataset_human_query_document_relevance",
+                "candidate_index": index, "review_status": "source-human-labelled",
+                "review_method": "published_dataset_qrels",
                 "evidence_origin": "public_persian_web_qrels",
             })
         stats["candidate_rows"] = len(output)
