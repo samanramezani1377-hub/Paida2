@@ -50,7 +50,7 @@ concurrency:
 jobs:
   train:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 240
     env:
       PAIDA_EMBEDDING_URL: http://127.0.0.1:8081
     steps:
@@ -73,7 +73,7 @@ jobs:
             experiments/method-b/test_lightgbm_answer_quality.py \
             experiments/method-b/direct_answer_proxy.py
           cd experiments/method-b
-          python -m unittest -v test_lightgbm_answer_quality test_answer_quality test_prepare_answer_quality_data
+          python -m unittest -v test_lightgbm_answer_quality test_answer_quality test_prepare_answer_quality_data test_prepare_external_answer_quality_data
       - name: Validate inputs
         env:
           COMPARISON_RUN_ID: ${{ inputs.comparison_run_id }}
@@ -145,9 +145,15 @@ jobs:
           python experiments/method-b/prepare_answer_quality_data.py \
             --output "$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl" \
             --seed "$SEED"
+          python experiments/method-b/prepare_external_answer_quality_data.py \\
+            --output "$RUNNER_TEMP/lightgbm-answer-quality-data/external-persian-bootstrap.jsonl" \\
+            --seed "$SEED" --max-web-queries 15000 --max-pquad-questions 15000
           test -s "$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl"
           test -s "$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl.manifest.json"
+          test -s "$RUNNER_TEMP/lightgbm-answer-quality-data/external-persian-bootstrap.jsonl"
+          test -s "$RUNNER_TEMP/lightgbm-answer-quality-data/external-persian-bootstrap.jsonl.manifest.json"
           echo "DATASET_PATH=$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl" >> "$GITHUB_ENV"
+          echo "EXTERNAL_BOOTSTRAP_DATASET_PATH=$RUNNER_TEMP/lightgbm-answer-quality-data/external-persian-bootstrap.jsonl" >> "$GITHUB_ENV"
           echo "BOOTSTRAP_DATASET_PATH=$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v1.jsonl" >> "$GITHUB_ENV"
           if [[ -s "$RUNNER_TEMP/lightgbm-checkpoint/lightgbm-answer-quality-checkpoint.joblib" ]]; then
             echo "INIT_CHECKPOINT=$RUNNER_TEMP/lightgbm-checkpoint/lightgbm-answer-quality-checkpoint.joblib" >> "$GITHUB_ENV"
@@ -160,6 +166,8 @@ jobs:
           path: |
             ${{ runner.temp }}/lightgbm-answer-quality-data/multi-document-training.jsonl
             ${{ runner.temp }}/lightgbm-answer-quality-data/multi-document-training.jsonl.manifest.json
+            ${{ runner.temp }}/lightgbm-answer-quality-data/external-persian-bootstrap.jsonl
+            ${{ runner.temp }}/lightgbm-answer-quality-data/external-persian-bootstrap.jsonl.manifest.json
             experiments/method-b/data/curated-evidence-bootstrap-v1.jsonl
             experiments/method-b/data/curated-evidence-bootstrap-v2.jsonl
             experiments/method-b/data/curated-evidence-bootstrap-v3.jsonl
@@ -207,6 +215,7 @@ jobs:
             --wrong-answer-cost 10
             --n-estimators "$N_ESTIMATORS"
             --bootstrap-dataset "$BOOTSTRAP_DATASET_PATH"
+            --bootstrap-dataset "$EXTERNAL_BOOTSTRAP_DATASET_PATH"
             --bootstrap-dataset "$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v2.jsonl"
             --bootstrap-dataset "$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v3.jsonl"
             --bootstrap-dataset "$GITHUB_WORKSPACE/experiments/method-b/data/curated-evidence-bootstrap-v4.jsonl"
