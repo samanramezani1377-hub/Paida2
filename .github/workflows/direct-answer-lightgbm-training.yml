@@ -149,7 +149,7 @@ jobs:
             --seed "$SEED"
           python experiments/method-b/prepare_external_answer_quality_data.py \
             --output "$RUNNER_TEMP/lightgbm-answer-quality-data/external-persian-bootstrap.jsonl" \
-            --seed "$SEED" --max-web-queries 15000
+            --seed "$SEED" --max-web-queries 1500
           test -s "$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl"
           test -s "$RUNNER_TEMP/lightgbm-answer-quality-data/multi-document-training.jsonl.manifest.json"
           test -s "$RUNNER_TEMP/lightgbm-answer-quality-data/external-persian-bootstrap.jsonl"
@@ -168,7 +168,6 @@ jobs:
           path: |
             ${{ runner.temp }}/lightgbm-answer-quality-data/multi-document-training.jsonl
             ${{ runner.temp }}/lightgbm-answer-quality-data/multi-document-training.jsonl.manifest.json
-            ${{ runner.temp }}/lightgbm-answer-quality-data/external-persian-bootstrap.jsonl
             ${{ runner.temp }}/lightgbm-answer-quality-data/external-persian-bootstrap.jsonl.manifest.json
             experiments/method-b/data/curated-evidence-bootstrap-v1.jsonl
             experiments/method-b/data/curated-evidence-bootstrap-v2.jsonl
