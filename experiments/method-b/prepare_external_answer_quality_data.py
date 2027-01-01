@@ -138,8 +138,8 @@ def flatten_pquad(payload):
                 question = str(qa.get("question", "")).strip()
                 if not question:
                     continue
-                impossible = bool(qa.get("is_impossible", qa.get("is_unanswerable", False)))
                 answers = qa.get("answers", []) or []
+                impossible = bool(qa.get("is_impossible", qa.get("is_unanswerable", not bool(answers))))
                 answer = str(answers[0].get("text", "")).strip() if answers else ""
                 if not impossible and not answer:
                     continue
