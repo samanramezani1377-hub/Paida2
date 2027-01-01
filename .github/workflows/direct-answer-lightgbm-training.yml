@@ -31,7 +31,7 @@ on:
         type: choice
         options: ["1.0", "1.5", "2.0", "3.0"]
       n_estimators:
-        description: "Additional boosting rounds on top of the restored checkpoint; early stopping may stop earlier"
+        description: "Maximum additional rounds on top of the restored checkpoint; early stopping uses validation average precision and may stop earlier"
         required: true
         default: "600"
         type: choice
